@@ -61,7 +61,7 @@ type NetworkRelease = { earn: Address } & Record<Exclude<ReleaseKey, 'earn'>, Ad
 /** Every hosted network's registry entry; a new network or shared contract needs its entry. */
 const canonicalReleases: Readonly<Record<HostedEnvironmentId, NetworkRelease>> = {
   mainnet: {
-    earn: getAddress('0x508E90000De7c1Ac1842F83f24b028a585E9F106'),
+    earn: getAddress('0x1aBC0AF878fa97baad738A2549b354Ec175fb3Cb'),
     erc4626Engine: getAddress('0x176859D2983ff25F095BF767F4F49dDd02a1Be62'),
     rewards: getAddress('0x67b7424ab48b5bd8D38EF737b892974B57bE235e'),
     zoneRouterFactory: getAddress('0x3cb721597397B132386e58c33a7794c52f69e0ec'),
