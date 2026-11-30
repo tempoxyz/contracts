@@ -247,11 +247,17 @@ describe('running the Bridge card E2E', () => {
     })
   })
 
-  test('refuses to run without a cardholder', () => {
-    const result = runCard({ cardholder: '', code: 0, output: 'ran' })
-    expect(result.status).toBe(1)
-    expect(result.stdout).toContain('::error title=No cardholder::')
+  test('reports blocked, without running, when there is no cardholder', () => {
+    const result = runCard({ cardholder: '', code: 1, output: 'ran' })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('::warning title=Bridge card E2E blocked::')
     expect(result.stdout).not.toContain('ran')
+    expect(result.summary).toMatchInlineSnapshot(`
+      "## Bridge card E2E · moderato · BLOCKED
+
+      No END_USER_PRIVATE_KEY for the cardholder.
+      "
+    `)
   })
 })
 

@@ -126,7 +126,7 @@ it uploads `e2e/.results/` as an artifact. For `profiles/e2e-moderato/profile.js
 [Bridge card E2E](../spend/bridge/README.md) (`pnpm --filter e2e bridge:moderato`) in the same
 queue, with `END_USER_PRIVATE_KEY` as the cardholder and no SpenderFactory governance key. It never
 passes `--admit`: a Portal role the run lacks fails the job as blocked and lists the grant in the
-summary.
+summary. Without `END_USER_PRIVATE_KEY` the job reports blocked and passes.
 
 `--local` deploys the profile on the disposable stack through the shared lifecycle, replacing only
 external dependencies (chain, venue or engine, TIP-403 policy, Zone ID, router assets and pool) with

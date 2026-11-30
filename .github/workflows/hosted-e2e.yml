@@ -205,9 +205,11 @@ jobs:
           TEMPO_API_KEY: ${{ secrets.TEMPO_API_KEY }}
         run: |
           set -uo pipefail
+          # Like the e2e job's third-party cases, the run is blocked, not failed, without the end user.
           if [[ -z "$CARDHOLDER_PRIVATE_KEY" ]]; then
-            echo '::error title=No cardholder::factory-release-moderato has no END_USER_PRIVATE_KEY'
-            exit 1
+            echo '::warning title=Bridge card E2E blocked::factory-release-moderato has no END_USER_PRIVATE_KEY for the cardholder'
+            printf '## Bridge card E2E · moderato · BLOCKED\n\nNo END_USER_PRIVATE_KEY for the cardholder.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
           pnpm --filter e2e bridge:moderato 2>&1 | tee "$RUNNER_TEMP/bridge-card.log"
           status=${PIPESTATUS[0]}
