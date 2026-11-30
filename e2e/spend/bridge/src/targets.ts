@@ -4,8 +4,9 @@
 // - local: a disposable L1 and Zone in Docker (network.ts). The run deploys a fresh program and,
 //   as the Zone's admin, enables pathUSD, registers the program's ZoneRouter as a gateway and admits
 //   its accounts, then runs the deployment preflight against it.
-// - moderato: Tempo's testnet L1 and its hosted Zone 3, reached through Tempo API. The program is
-//   deployed once (`--deploy`) and recorded in targets/moderato.json; a record without a CardSpender
+// - moderato: Tempo's testnet L1 and its hosted Zone 3, reached through Tempo API. The program and its
+//   Spend router come from the e2e-moderato profile's deployment record when it has them; otherwise the
+//   program is deployed once (`--deploy`) and recorded in targets/moderato.json; a record without a CardSpender
 //   and router gets them from script/spend/bridge/deploy/DeployZoneRouter.s.sol, through the ZoneRouterFactory
 //   ROUTER_FACTORY names, the only factory whose routers the program accepts. A run changes the Zone's Portal
 //   only with `--admit`: otherwise, when the router, cardholder, program wallet or refund recipient
@@ -717,17 +718,32 @@ async function deployRouterFlows(
 // moderato
 // ---------------------------------------------------------------------------------------------
 
+/** The e2e-moderato deployment record: its Earn stack, and the card program and Spend router it deploys. */
+const moderatoDeployment = resolve(root, 'profiles/e2e-moderato/deployment.json')
+
+/** The record's addresses; the program fields are absent until the profile deploys its card program. */
+function moderatoAddresses() {
+  type Addresses = Partial<Record<string, Address>>
+  return (JSON.parse(readFileSync(moderatoDeployment, 'utf8')) as { addresses: Addresses })
+    .addresses
+}
+
 const moderato = {
   chainId: tempoModerato.id,
   rpcUrl: tempoModerato.rpcUrls.default.http[0],
   zone: { id: 3, chainId: 1_424_310_003 },
-  // Tempo Earn's e2e-moderato stack on Zone 3 (tempoxyz/contracts profiles/e2e-moderato).
-  earn: {
-    vault: '0x0eb6bc4711Bf400684Df14616e049F4b889eb025',
-    asset: '0x20c00000000000000000000024c6653e25eaE22B',
-    earnShare: '0x20C00000000000000000000054a015ca544260f8',
-    funder: '0x0959330AF09aA996174FBd2Ad6938be58d6EfDBe',
-  } satisfies EarnTarget,
+  // Tempo Earn's e2e-moderato stack on Zone 3, read from its deployment record.
+  earn: (() => {
+    const { asset, earnShare, earnVault } = moderatoAddresses()
+    if (!asset || !earnShare || !earnVault)
+      throw new Error(`${moderatoDeployment} records no Earn stack`)
+    return {
+      vault: earnVault,
+      asset,
+      earnShare,
+      funder: '0x0959330AF09aA996174FBd2Ad6938be58d6EfDBe',
+    } satisfies EarnTarget
+  })(),
 }
 
 /** Tries per synchronous L1 send, resending the same signed bytes after a transport failure. */
@@ -876,6 +892,17 @@ export async function hosted(
       receiver?: Address
       settler?: Address
     }
+  // The profile's card program and Spend router, when the e2e-moderato deployment has them.
+  const deployment = moderatoAddresses()
+  if (deployment.cardProgram && deployment.zoneRouter) {
+    Object.assign(record, {
+      program: deployment.cardProgram,
+      provider: deployment.cardProvider,
+      cardFactory: deployment.cardFactory,
+      router: deployment.zoneRouter,
+      routerFactory: deployment.zoneRouterFactory,
+    })
+  }
   // A record without a program or router: deploy the CardSpender and its router for the record's
   // spender ID and record them, dropping any retired receiver and settler fields.
   if (
