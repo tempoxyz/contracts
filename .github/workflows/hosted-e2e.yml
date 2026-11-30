@@ -197,8 +197,8 @@ jobs:
           workspace: e2e
           caches: 'false'
 
-      # No SpenderFactory governance key: the run allows the Earn vault for the program only when it
-      # is not yet allowed, and otherwise skips the Earn steps.
+      # No SpenderFactory governance key, so the run never allows the Earn vault for the program: when
+      # the vault is not allowed already, it skips the Earn steps.
       - name: Run the Bridge card E2E
         env:
           CARDHOLDER_PRIVATE_KEY: ${{ secrets.END_USER_PRIVATE_KEY }}
