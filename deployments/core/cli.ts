@@ -19,6 +19,7 @@ import { depositEarnProfile, type ProfileDepositResult } from './deposit.js'
 import { loadPendingDeployment } from './pending.js'
 import { activationActions, presentEarnDeploymentPlan } from './plan.js'
 import { deploymentIntentHash } from './profile.js'
+import { redactRpcCredentials } from '../chain/rpc-credentials.js'
 import { rpcConfiguration, sanitizedDiagnostic } from '../chain/runtime.js'
 import {
   loadDeploymentEnvironment,
@@ -446,7 +447,8 @@ if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
   try {
     await main()
   } catch (error) {
-    console.error(sanitizedDiagnostic(error))
+    // Print only the message, without configured RPC URLs or credentials: RPC errors carry them.
+    console.error(redactRpcCredentials(sanitizedDiagnostic(error), '', process.env))
     process.exitCode = 1
   }
 }
