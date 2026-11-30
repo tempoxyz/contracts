@@ -579,7 +579,8 @@ async function localEarn(
   mkdirSync(localnetDirectory, { recursive: true })
   const runDirectory = mkdtempSync(resolve(localnetDirectory, 'bridge-earn-'))
   const broadcastDirectory = resolve(runDirectory, 'broadcast')
-  const profile = loadProfile(localEarnProfile).profile
+  // Only its Earn stack: the local run deploys its own card program and Spend router.
+  const profile = { ...loadProfile(localEarnProfile).profile, cards: null, zoneRouter: null }
   const common = {
     account: deployer.address,
     broadcastDirectory,
