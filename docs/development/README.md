@@ -201,8 +201,9 @@ pnpm solar-verify update --function EarnFees.claim
 
 To move to a newer verifier, write its commit to `solar-verify.lock`, rebuild, run
 `pnpm solar-verify update` (every contract; the slow ones take hours), review the baseline diff
-for results that got worse, and commit both. `check` and `plan` refuse a baseline generated at
-another commit.
+for results that got worse, and commit both. Until every contract has rerun, the baseline keeps the
+old commit, which `check` and `plan` refuse. A verifier error (a crash, or no result) fails
+`update` and is never recorded.
 
 ## Test map
 

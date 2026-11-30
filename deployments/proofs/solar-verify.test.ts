@@ -105,6 +105,17 @@ describe('compare', () => {
     )
   })
 
+  test('fails on a counterexample, a refusal, or an error after a timeout in the baseline', () => {
+    for (const status of ['failed', 'unsupported', 'error'] as const)
+      expect(
+        compare(contract, actual({ 'C.slow': result(status, 'assert w') })).failures,
+        status,
+      ).toEqual([expect.stringMatching(/^C\.slow: /)])
+    expect(
+      compare(contract, actual({ 'C.hard': result('error', 'no output') })).failures,
+    ).toHaveLength(1)
+  })
+
   test('compares only the selected functions', () => {
     const only = new Map([['C.a', verified]])
     expect(compare(contract, only, ['C.a'])).toEqual({ failures: [], warnings: [] })
@@ -136,6 +147,30 @@ describe('verifier output', () => {
       'C.h': { messages: [], status: 'timeout' },
     })
     expect(parseRows('error: could not start z3')).toBeUndefined()
+    // A row without its obligation count could pass for a function with nothing to prove.
+    expect(() => parseRows('JSON [{"fn":"C.f","status":"verified","msgs":[]}]')).toThrow('checks')
+  })
+
+  test('never records a verifier error', () => {
+    expect(() =>
+      contractBaseline('src/C.sol', new Map([['C.f', result('error', 'no output')]])),
+    ).toThrow()
+    expect(() =>
+      readBaseline(
+        JSON.stringify({
+          contracts: {
+            C: {
+              accepted: { 'C.f': { messages: ['x'], status: 'error' } },
+              file: 'src/C.sol',
+              verified: [],
+            },
+          },
+          functionTimeoutSeconds: 300,
+          solar: 'a'.repeat(40),
+          solverTimeoutMs: 120000,
+        }),
+      ),
+    ).toThrow('accepted non-verified status')
   })
 
   test('writes baseline entries sorted, split into verified and accepted', () => {
@@ -172,6 +207,12 @@ describe('plan', () => {
 
   test('reads imports, skipping comments', () => {
     expect(importPaths(sources['src/a/A.sol']!)).toEqual(['../b/B.sol', 'dep/D.sol'])
+    // Comments neither hide nor fake an import, and a path may hold comment markers.
+    expect(
+      importPaths(
+        '/* a */ import "a.sol";\nimport "b//c.sol"; // import "d.sol";\n/* x\nimport "e.sol";\n*/import "f/*g.sol";',
+      ),
+    ).toEqual(['a.sol', 'b//c.sol', 'f/*g.sol'])
     expect(importPaths('import * as X from "x.sol";\nimport "y.sol" as Y;')).toEqual([
       'x.sol',
       'y.sol',

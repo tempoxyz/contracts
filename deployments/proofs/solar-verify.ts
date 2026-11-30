@@ -4,7 +4,14 @@ import { availableParallelism } from 'node:os'
 import { posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { array, exactKeys, nonemptyString, object, positiveInteger } from '../core/parse.js'
+import {
+  array,
+  exactKeys,
+  nonemptyString,
+  nonnegativeInteger,
+  object,
+  positiveInteger,
+} from '../core/parse.js'
 
 /**
  * The `solar-verify` regression guard: runs Solar's deductive verifier over every contract with
@@ -49,7 +56,7 @@ export type Status = 'verified' | 'failed' | 'unknown' | 'unsupported' | 'timeou
 /** What became of one function: its status and its failing obligations, without line numbers. */
 export type Result = { messages: string[]; status: Status }
 /** An accepted non-verified result: the baseline tolerates it, and nothing new. */
-export type Accepted = { messages: string[]; status: Exclude<Status, 'verified'> }
+export type Accepted = { messages: string[]; status: Exclude<Status, 'verified' | 'error'> }
 export type ContractBaseline = {
   accepted: Record<string, Accepted>
   file: string
@@ -112,7 +119,25 @@ export function specContracts(): Record<string, string> {
 
 /** The paths a Solidity source imports, as written. */
 export function importPaths(source: string): string[] {
-  const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+  // Comments become spaces (newlines kept) and strings stay whole, so neither hides nor fakes an import.
+  let code = ''
+  let index = 0
+  while (index < source.length) {
+    const opening = source.slice(index, index + 2)
+    const quote = source[index]!
+    if (opening === '//' || opening === '/*') {
+      const close = opening === '//' ? source.indexOf('\n', index) : source.indexOf('*/', index + 2)
+      const end = close < 0 ? source.length : opening === '//' ? close : close + 2
+      code += source.slice(index, end).replace(/[^\n]/g, ' ')
+      index = end
+    } else if (quote === '"' || quote === "'") {
+      let end = index + 1
+      while (end < source.length && source[end] !== quote && source[end] !== '\n')
+        end += source[end] === '\\' ? 2 : 1
+      code += source.slice(index, end + 1)
+      index = end + 1
+    } else code += source[index++]
+  }
   return [...code.matchAll(/^\s*import\s+(?:[^'";]*?\s+from\s+)?["']([^"']+)["']/gm)].map(
     ([, path]) => path!,
   )
@@ -187,9 +212,11 @@ export function parseRows(output: string): Row[] | undefined {
   return array(JSON.parse(line.slice(5)), 'rows').map((value, index) => {
     const row = object(value, `rows[${index}]`)
     return {
-      checks: typeof row.checks === 'number' ? row.checks : 0,
+      checks: nonnegativeInteger(row.checks, `rows[${index}].checks`),
       fn: nonemptyString(row.fn, `rows[${index}].fn`),
-      msgs: array(row.msgs, `rows[${index}].msgs`).map((msg) => String(msg)),
+      msgs: array(row.msgs, `rows[${index}].msgs`).map((msg) =>
+        nonemptyString(msg, `rows[${index}].msgs`),
+      ),
       status: nonemptyString(row.status, `rows[${index}].status`),
     }
   })
@@ -252,8 +279,17 @@ export function compare(
     if (!result) warnings.push(`${fn}: no longer listed by the verifier; drop it from the baseline`)
     else if (result.status === 'verified')
       warnings.push(`${fn}: now verifies (baseline: ${accepted.status}); tighten the baseline`)
-    // A timeout says nothing about which obligations fail, so either side's timeout is accepted.
-    else if (result.status !== 'timeout' && accepted.status !== 'timeout') {
+    else if (result.status === 'error')
+      failures.push(
+        `${fn}: the verifier gave no result (baseline: ${accepted.status}), ${describe(result)}`,
+      )
+    // A timeout says nothing about which obligations fail, so a timeout now is accepted, and after a
+    // timeout in the baseline only a solver's unknown is; a counterexample or refusal is new.
+    else if (result.status === 'timeout') continue
+    else if (accepted.status === 'timeout') {
+      if (result.status !== 'unknown')
+        failures.push(`${fn}: new non-verified result (baseline: timeout), now ${describe(result)}`)
+    } else {
       const fresh = result.messages.filter((message) => !accepted.messages.includes(message))
       if (fresh.length > 0 || (result.status === 'failed' && accepted.status !== 'failed'))
         failures.push(
@@ -289,8 +325,11 @@ export function readBaseline(text = read(baselinePath)): Baseline {
       const where = `${path}.accepted.${fn}`
       const result = object(raw, where)
       exactKeys(result, where, ['messages', 'status'])
-      if (result.status === 'verified' || !statuses.includes(result.status as Status))
-        throw new Error(`${where}.status must be a non-verified status`)
+      if (
+        ['verified', 'error'].includes(String(result.status)) ||
+        !statuses.includes(result.status as Status)
+      )
+        throw new Error(`${where}.status must be an accepted non-verified status`)
       accepted[fn] = {
         messages: array(result.messages, `${where}.messages`).map((message) =>
           nonemptyString(message, `${where}.messages`),
@@ -343,6 +382,8 @@ export function contractBaseline(
   const verified: string[] = []
   for (const [fn, { messages, status }] of sorted)
     if (status === 'verified') verified.push(fn)
+    else if (status === 'error')
+      throw new Error(`${fn}: a verifier error is never a baseline result`)
     else accepted[fn] = { messages, status }
   return { accepted, file, verified }
 }
@@ -428,7 +469,7 @@ async function verify(options: {
       const result: Result = timedOut
         ? { messages: [], status: 'timeout' }
         : (results(parseRows(output) ?? []).get(fn) ?? {
-            messages: [output.trim().split('\n').slice(-5).join(' ')],
+            messages: [output.trim().split('\n').slice(-5).join(' ') || 'no output'],
             status: 'error',
           })
       found.get(contract)!.set(fn, result)
@@ -476,7 +517,7 @@ async function main(argv: string[]) {
     const changed =
       from === undefined
         ? undefined
-        : (await gitDiff(from)).split('\n').filter((path) => path.length > 0)
+        : (await gitDiff(from)).split('\0').filter((path) => path.length > 0)
     const problems = staleness(readBaseline(), contracts, commit)
     if (problems.length > 0) throw new Error(`stale ${baselinePath}:\n${problems.join('\n')}`)
     console.log(JSON.stringify(plan({ changed, contracts, includeSlow, remapped: remappings() })))
@@ -504,6 +545,13 @@ async function main(argv: string[]) {
       functionTimeoutSeconds: previous?.functionTimeoutSeconds ?? defaultFunctionTimeoutSeconds,
       solverTimeoutMs: previous?.solverTimeoutMs ?? defaultSolverTimeoutMs,
     }
+    // After a pin bump every contract reruns, and the baseline keeps its old commit until all have.
+    const bumped = previous !== undefined && previous.solar !== commit
+    if (bumped && named.length > 0)
+      throw new Error(
+        `${baselinePath} was generated at solar ${previous.solar}; after bumping ${lockPath}, update every contract`,
+      )
+    let stamp = bumped ? previous.solar : commit
     // Saved after every function into the baseline as it is on disk, so an interrupted run keeps
     // its results and a concurrent update of other contracts keeps its own.
     const save = (found: Found, listed: Listed) => {
@@ -517,7 +565,8 @@ async function main(argv: string[]) {
         // A whole-contract update drops what the verifier no longer lists; --function keeps the rest.
         if (!functions)
           for (const fn of merged.keys()) if (!listed.get(name)!.has(fn)) merged.delete(fn)
-        for (const [fn, result] of actual) merged.set(fn, result)
+        // A verifier error (a crash, no output) is reported below, never recorded.
+        for (const [fn, result] of actual) if (result.status !== 'error') merged.set(fn, result)
         next[name] = contractBaseline(contracts[name]!, merged)
       }
       const ordered = Object.fromEntries(
@@ -525,7 +574,7 @@ async function main(argv: string[]) {
           .filter(([name]) => contracts[name] !== undefined)
           .sort(([left], [right]) => (left < right ? -1 : 1)),
       )
-      const baseline: Baseline = { solar: commit, ...settings, contracts: ordered }
+      const baseline: Baseline = { solar: stamp, ...settings, contracts: ordered }
       writeFileSync(path, `${JSON.stringify(baseline, null, 2)}\n`)
     }
     const found = await verify({
@@ -536,12 +585,21 @@ async function main(argv: string[]) {
       progress: save,
       ...settings,
     })
+    const errors = [...found.values()].flatMap((results) =>
+      [...results].filter(([, { status }]) => status === 'error'),
+    )
+    for (const [fn, { messages }] of errors)
+      annotate('error', fn.split('.')[0]!, `${fn}: ${messages[0]}`)
+    if (errors.length === 0 && bumped) {
+      stamp = commit
+      save(found, new Map([...found].map(([name, results]) => [name, new Set(results.keys())])))
+    }
     const written = readBaseline()
     for (const name of found.keys()) {
       const { accepted, verified } = written.contracts[name]!
       log(`${name}: ${verified.length} verified, ${Object.keys(accepted).length} accepted`)
     }
-    return 0
+    return errors.length > 0 ? 1 : 0
   }
 
   const baseline = readBaseline()
@@ -581,7 +639,8 @@ function annotate(level: 'error' | 'warning', contract: string, message: string)
 
 function gitDiff(from: string) {
   return new Promise<string>((resolve, reject) => {
-    const child = spawn('git', ['diff', '--name-only', '--no-renames', from, 'HEAD'], { cwd: root })
+    const args = ['diff', '--name-only', '-z', '--no-renames', from, 'HEAD']
+    const child = spawn('git', args, { cwd: root })
     let output = ''
     child.stdout.on('data', (chunk: Buffer) => (output += chunk))
     child.on('error', reject)
