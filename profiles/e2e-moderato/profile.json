@@ -17,5 +17,14 @@
       "pool": "0x3085A8003f340CD51C72D9e1a1298CDafB171B02",
       "customerId": "0x854d737cc21243623d5cbcb10f5516092756ec95be7dcf7f56693f361f181dba"
     }
+  },
+  "zoneRouter": {
+    "zoneId": 3,
+    "ops": ["spend"],
+    "spenders": ["0xFb274db99BAf67782c59c0f66D2C274Dfe992E05"]
+  },
+  "cards": {
+    "provider": "bridge",
+    "spenderId": "0x280787832f0123fd0b43e2a04e445714f11a1989b55195c3e59b8c1e39bde01f"
   }
 }

@@ -75,8 +75,8 @@ const canonicalReleases: Readonly<Record<HostedEnvironmentId, NetworkRelease>> =
     rewards: getAddress('0x67b7424ab48b5bd8D38EF737b892974B57bE235e'),
     zoneRouterFactory: getAddress('0x5159CE52c4440DD0124E4918cABa6abF1c0bB70a'),
     sendSpender: getAddress('0x3d86d4Cb4A094499009acD635121561dF1188174'),
-    cardFactory: null,
-    tempoSpend: null,
+    cardFactory: getAddress('0x1FD32ea145494cEd629e5Ae88dd8cBFfD2092633'),
+    tempoSpend: getAddress('0x7FAb68a2D0e9390E9904A311581234e8124C6963'),
   },
 }
 
