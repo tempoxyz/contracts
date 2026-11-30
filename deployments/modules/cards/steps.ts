@@ -31,7 +31,7 @@ import {
   type StepAuthority,
 } from '../module.js'
 import { releaseCreationCode } from '../zone-router/releases.js'
-import { canonicalBridgeClone, configuredCards } from './profile.js'
+import { canonicalBridgeClone, configuredCards, type CardProgramIntent } from './profile.js'
 
 /** Bridge's role holders on its `SpenderFactory`; no key for either is ever configured here. */
 export const bridgeAuthority = {
@@ -78,13 +78,14 @@ export const cardReleases = {
 }
 
 /**
- * The card capability's lifecycle hooks: before any key is used, the network's released
- * `CardFactory` and "TS" handler are in the registry and hold code, so no card contract is broadcast
- * for a program the deploy cannot finish or hand off.
+ * The card capability's lifecycle hooks. Before any key is used, the network's released
+ * `CardFactory` and "TS" handler are in the registry and hold code, and Bridge's `SpenderFactory`
+ * holds code and has created the program's canonical clone, so no contract is broadcast for a program
+ * the deploy cannot finish or hand off. Inspection reports whether Bridge lets the program spend.
  */
 export const cardsModule: CapabilityModule = {
   async preflight(client, profile, outputs = {}) {
-    // A recorded program needs neither release again, so verify and deposit never depend on them.
+    // A recorded program passed these checks, so verify and deposit never depend on them again.
     if (!profile.cards || outputs.cardProgram) return
     const { cardFactory } = cardReleases.cardFactory(profile.chainId)
     const code = await client.getCode({ address: cardFactory })
@@ -92,7 +93,76 @@ export const cardsModule: CapabilityModule = {
       throw new Error(`Released CardFactory ${cardFactory} has no code; run pnpm release first`)
     // enable-card-program hands the program to Bridge through this handler.
     await requireHandlerCode(client, cardReleases.tempoSpend(profile.chainId))
+    await requireBridgeClone(client, profile.cards)
   },
+  async inspect(client, profile, outputs) {
+    if (!profile.cards || !outputs.cardProgram) return undefined
+    const { spenderFactory, spenderId } = profile.cards
+    const handler = (() => {
+      try {
+        return cardReleases.tempoSpend(profile.chainId)
+      } catch {
+        return undefined
+      }
+    })()
+    const blockers = await (async () => {
+      if (!handler)
+        return [`No release "TS" handler is in this network's registry; run pnpm release <network>`]
+      const code = await client.getCode({ address: handler })
+      if (!code || code === '0x')
+        return [`Release "TS" handler ${handler} has no code; run pnpm release <network>`]
+      if (await cardProgramEnabled(client, { factory: spenderFactory, handler, spenderId }))
+        return []
+      return [
+        `Bridge has not registered the release "TS" handler ${handler} or let it serve the program; re-run pnpm earn deploy for the handoff`,
+      ]
+    })()
+    return {
+      cards: {
+        label: 'Card program',
+        status: blockers.length === 0 ? 'ready' : 'blocked',
+        blockers,
+        details: { program: outputs.cardProgram, handler: handler ?? null },
+      },
+    }
+  },
+}
+
+/**
+ * Refuses a Bridge `SpenderFactory` with no code, or one that has no clone for the spender ID or a clone
+ * other than the canonical one `BridgeProvider` and the "TS" handler require.
+ */
+export async function requireBridgeClone(
+  client: Pick<ChainClient, 'getCode' | 'readContract'>,
+  cards: Pick<CardProgramIntent, 'spenderFactory' | 'spenderId'>,
+) {
+  const { spenderFactory, spenderId } = cards
+  const factoryCode = await client.getCode({ address: spenderFactory })
+  if (!factoryCode || factoryCode === '0x')
+    throw new Error(
+      `Bridge SpenderFactory ${spenderFactory} has no code; correct bridgeSpenderFactories in deployments/core/releases.ts`,
+    )
+  // The factory reverts for an ID it has no clone for.
+  const clone = await client
+    .readContract({
+      address: spenderFactory,
+      abi: bridgeSpenderFactoryAbi,
+      functionName: 'getSpenderAddress',
+      args: [spenderId],
+    })
+    .catch(() => undefined)
+  if (!clone)
+    throw new Error(
+      `Bridge SpenderFactory ${spenderFactory} has no clone for spender ID ${spenderId}; Bridge creates it with createSpender(${spenderId})`,
+    )
+  const canonical = canonicalBridgeClone(spenderFactory, spenderId)
+  if (getAddress(clone) !== canonical)
+    throw new Error(
+      `Spender ID ${spenderId} has clone ${clone}, not the canonical ${canonical} the "TS" handler requires; use a spender ID Bridge created with createSpender`,
+    )
+  const cloneCode = await client.getCode({ address: clone })
+  if (!cloneCode || cloneCode === '0x')
+    throw new Error(`Bridge clone ${clone} for spender ID ${spenderId} has no code`)
 }
 
 /**
