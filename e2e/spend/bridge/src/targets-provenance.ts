@@ -106,7 +106,7 @@ export async function assertRouter(
 
 /** Rebuilds trusted local sources; stale outputs or RPC-supplied membership are not release evidence. */
 export function reviewedArtifacts(root: string) {
-  const build = (directory: string, paths: string[], names: string[]) =>
+  const build = (directory: string, paths: string[], names: string[], profile = 'default') =>
     Safety.withReport(root, (out) => {
       const artifacts = resolve(out, '..', 'artifacts')
       execFileSync(
@@ -115,7 +115,7 @@ export function reviewedArtifacts(root: string) {
         {
           cwd: directory,
           stdio: 'ignore',
-          env: Safety.childEnvironment({ FOUNDRY_PROFILE: 'default' }),
+          env: Safety.childEnvironment({ FOUNDRY_PROFILE: profile }),
         },
       )
       return Object.fromEntries(
@@ -134,8 +134,20 @@ export function reviewedArtifacts(root: string) {
     ],
     ['CardFactory', 'CardSpender', 'BridgeProvider', 'ZoneRouterFactory'],
   )
+  // Releases compile under the deploy profile: the CardFactory, each BridgeProvider and the programs
+  // a release CardFactory creates.
+  const releasedCards = build(
+    root,
+    [
+      'src/spend/CardFactory.sol',
+      'src/spend/providers/bridge/BridgeProvider.sol',
+      'src/zone/ZoneRouterFactory.sol',
+    ],
+    ['CardFactory', 'CardSpender', 'BridgeProvider', 'ZoneRouterFactory'],
+    'deploy',
+  )
   const router = build(root, ['src/zone/ZoneRouterFactory.sol'], ['ZoneRouterFactory'])
-  return { cards, router }
+  return { cards, releasedCards, router }
 }
 
 /** Proves reviewed factory/provider code and every binding before a persisted target receives authority. */
@@ -150,9 +162,11 @@ export async function assertProgram(
   const code = async (address: Address) => client.getCode({ address })
   const factoryCode = await code(program.routerFactory)
   if (
-    ![artifacts.cards.ZoneRouterFactory!, artifacts.router.ZoneRouterFactory!].some((artifact) =>
-      Safety.matchesRuntime(factoryCode, artifact),
-    )
+    ![
+      artifacts.cards.ZoneRouterFactory!,
+      artifacts.releasedCards.ZoneRouterFactory!,
+      artifacts.router.ZoneRouterFactory!,
+    ].some((artifact) => Safety.matchesRuntime(factoryCode, artifact))
   )
     throw new Error(
       'Router factory runtime is not a reviewed local build; refusing target authority',
@@ -162,7 +176,12 @@ export async function assertProgram(
     ['BridgeProvider', program.provider, [program.factory, program.spenderId, program.clone]],
     ['CardSpender', program.program, [program.provider, program.routerFactory, program.clone]],
   ] as const) {
-    if (!Safety.matchesRuntime(await code(address), artifacts.cards[name]!, values))
+    const runtime = await code(address)
+    if (
+      ![artifacts.cards[name]!, artifacts.releasedCards[name]!].some((artifact) =>
+        Safety.matchesRuntime(runtime, artifact, values),
+      )
+    )
       throw new Error(
         `${name} runtime or immutable bindings differ from the reviewed build; refusing target authority`,
       )
