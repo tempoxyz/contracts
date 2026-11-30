@@ -1,8 +1,15 @@
 name: Set up solar-verify
 description: >-
-  Put solar-verify, built from the paradigmxyz/solar commit solar-verify.lock pins, and the pinned z3
-  on PATH. The binary is cached by that commit; a miss builds it with cargo and saves it, unless
-  build is 'false'.
+  Install solar-verify, built from the paradigmxyz/solar commit solar-verify.lock pins, and the pinned
+  z3; callers pass both outputs to pnpm solar-verify as SOLAR_VERIFY and SOLAR_VERIFY_Z3. The binary
+  is cached by that commit; a miss builds it with cargo and saves it, unless build is 'false'.
+outputs:
+  solar-verify:
+    description: The solar-verify executable.
+    value: ${{ github.workspace }}/.solar-verify/solar-verify
+  z3:
+    description: The z3 executable.
+    value: ${{ steps.z3.outputs.z3 }}
 inputs:
   build:
     description: "'false' fails on a cache miss instead of building, for jobs that follow a build job."
@@ -47,8 +54,5 @@ runs:
         path: .solar-verify
         key: ${{ steps.cache.outputs.cache-primary-key }}
 
-    - name: Use the build
-      shell: bash
-      run: echo "SOLAR_VERIFY=$PWD/.solar-verify/solar-verify" >> "$GITHUB_ENV"
-
-    - uses: ./.github/actions/z3
+    - id: z3
+      uses: ./.github/actions/z3

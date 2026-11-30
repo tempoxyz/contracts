@@ -124,11 +124,15 @@ jobs:
           forge-cache: symbolic
           node: 'false'
 
-      - uses: ./.github/actions/z3
+      - id: z3
+        uses: ./.github/actions/z3
 
       # Include compiler-generated ABI and memory initialization loops in the proof bound.
       - name: Prove fee arithmetic and conversion properties
+        env:
+          Z3_BIN: ${{ steps.z3.outputs.bin }}
         run: >-
+          PATH="$Z3_BIN:$PATH"
           forge test --symbolic --match-contract EarnFeeMathFuzzTest --match-test '^prove'
           --symbolic-solver z3 --symbolic-timeout 60 --symbolic-loop 32 -vv
 

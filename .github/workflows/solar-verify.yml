@@ -107,13 +107,16 @@ jobs:
         with:
           workspace: '@tempoxyz/contracts'
 
-      - uses: ./.github/actions/solar-verify
+      - id: verifier
+        uses: ./.github/actions/solar-verify
         with:
           build: 'false'
 
       - name: Check against the baseline
         env:
           CONTRACT: ${{ matrix.contract }}
+          SOLAR_VERIFY: ${{ steps.verifier.outputs.solar-verify }}
+          SOLAR_VERIFY_Z3: ${{ steps.verifier.outputs.z3 }}
         run: pnpm solar-verify check --contract "$CONTRACT"
 
   result:

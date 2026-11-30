@@ -54,6 +54,11 @@ describe('solar-verify workflows', () => {
     expect(workflow).toContain(
       "uses: ./.github/actions/solar-verify\n        with:\n          build: 'false'",
     )
+    expect(workflow).toContain('SOLAR_VERIFY: ${{ steps.verifier.outputs.solar-verify }}')
+    expect(workflow).toContain('SOLAR_VERIFY_Z3: ${{ steps.verifier.outputs.z3 }}')
+    // The Actions scan rejects composite actions that write variable values to GITHUB_ENV or GITHUB_PATH.
+    for (const action of [setup, read('.github/actions/z3/action.yml')])
+      expect(action).not.toMatch(/GITHUB_(ENV|PATH)/)
     expect(read('solar-verify.lock')).toMatch(/^[0-9a-f]{40}\n$/)
   })
 
