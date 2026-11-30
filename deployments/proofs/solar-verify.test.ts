@@ -22,8 +22,12 @@ import {
   type Result,
 } from './solar-verify.js'
 
-const verified: Result = { messages: [], status: 'verified' }
-const result = (status: Result['status'], ...messages: string[]): Result => ({ messages, status })
+const verified: Result = { checks: 2, messages: [], status: 'verified' }
+const result = (status: Result['status'], ...messages: string[]): Result => ({
+  checks: 0,
+  messages,
+  status,
+})
 const contract: ContractBaseline = {
   accepted: {
     'C.hard': { messages: ['postcondition not satisfied: x == 1'], status: 'unknown' },
@@ -142,9 +146,9 @@ describe('verifier output', () => {
       'verification results:: 1 verified, 1 errors',
     ].join('\n')
     expect(Object.fromEntries(results(parseRows(output)!))).toEqual({
-      'C.f': { messages: ['assert x'], status: 'unknown' },
-      'C.g': { messages: [], status: 'error' },
-      'C.h': { messages: [], status: 'timeout' },
+      'C.f': { checks: 4, messages: ['assert x'], status: 'unknown' },
+      'C.g': { checks: 0, messages: [], status: 'error' },
+      'C.h': { checks: 9, messages: [], status: 'timeout' },
     })
     expect(parseRows('error: could not start z3')).toBeUndefined()
     // A row without its obligation count could pass for a function with nothing to prove.
@@ -213,6 +217,9 @@ describe('plan', () => {
         '/* a */ import "a.sol";\nimport "b//c.sol"; // import "d.sol";\n/* x\nimport "e.sol";\n*/import "f/*g.sol";',
       ),
     ).toEqual(['a.sol', 'b//c.sol', 'f/*g.sol'])
+    expect(
+      importPaths('pragma solidity 0.8.38; import"x.sol"; import {\n  A\n} from\n  "y.sol";'),
+    ).toEqual(['x.sol', 'y.sol'])
     expect(importPaths('import * as X from "x.sol";\nimport "y.sol" as Y;')).toEqual([
       'x.sol',
       'y.sol',

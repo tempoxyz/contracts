@@ -36,6 +36,8 @@ export const defaultSolverTimeoutMs = 120_000
 export const defaultFunctionTimeoutSeconds = 300
 /** `check` allows this multiple of the baseline's limit per function, so a slower machine stays green. */
 export const checkHeadroom = 2
+/** The commit a baseline names while an update after a pin bump is unfinished; never current. */
+export const unfinished = '0'.repeat(40)
 /**
  * Changes to these paths (exact, or as a prefix ending in `/`) can change any result, so `plan`
  * selects every contract for them.
@@ -54,7 +56,7 @@ export const globalInputs: readonly string[] = [
 
 export type Status = 'verified' | 'failed' | 'unknown' | 'unsupported' | 'timeout' | 'error'
 /** What became of one function: its status and its failing obligations, without line numbers. */
-export type Result = { messages: string[]; status: Status }
+export type Result = { checks: number; messages: string[]; status: Status }
 /** An accepted non-verified result: the baseline tolerates it, and nothing new. */
 export type Accepted = { messages: string[]; status: Exclude<Status, 'verified' | 'error'> }
 export type ContractBaseline = {
@@ -119,7 +121,9 @@ export function specContracts(): Record<string, string> {
 
 /** The paths a Solidity source imports, as written. */
 export function importPaths(source: string): string[] {
-  // Comments become spaces (newlines kept) and strings stay whole, so neither hides nor fakes an import.
+  // Splits the source into statements at semicolons outside comments and strings; comments become
+  // spaces and strings stay whole, so neither hides nor fakes an import.
+  const statements: string[] = []
   let code = ''
   let index = 0
   while (index < source.length) {
@@ -128,7 +132,7 @@ export function importPaths(source: string): string[] {
     if (opening === '//' || opening === '/*') {
       const close = opening === '//' ? source.indexOf('\n', index) : source.indexOf('*/', index + 2)
       const end = close < 0 ? source.length : opening === '//' ? close : close + 2
-      code += source.slice(index, end).replace(/[^\n]/g, ' ')
+      code += ' '
       index = end
     } else if (quote === '"' || quote === "'") {
       let end = index + 1
@@ -136,11 +140,16 @@ export function importPaths(source: string): string[] {
         end += source[end] === '\\' ? 2 : 1
       code += source.slice(index, end + 1)
       index = end + 1
+    } else if (quote === ';') {
+      statements.push(code.trim())
+      code = ''
+      index++
     } else code += source[index++]
   }
-  return [...code.matchAll(/^\s*import\s+(?:[^'";]*?\s+from\s+)?["']([^"']+)["']/gm)].map(
-    ([, path]) => path!,
-  )
+  return statements.flatMap((statement) => {
+    const path = /^import\b[^'"]*["']([^"']+)["']/.exec(statement)?.[1]
+    return path === undefined ? [] : [path]
+  })
 }
 
 /** An import as a repository path: relative to its file, else by the longest matching remapping. */
@@ -245,7 +254,8 @@ export function results(rows: readonly Row[]): Map<string, Result> {
       ...(previous?.messages ?? []),
       ...(silent ? [] : row.msgs.map(normalizeMessage)),
     ])
-    merged.set(row.fn, { messages: [...messages].sort(), status: worst })
+    const checks = (previous?.checks ?? 0) + row.checks
+    merged.set(row.fn, { checks, messages: [...messages].sort(), status: worst })
   }
   return merged
 }
@@ -262,7 +272,7 @@ export function compare(
 ): { failures: string[]; warnings: string[] } {
   const failures: string[] = []
   const warnings: string[] = []
-  const describe = ({ messages, status }: Result) =>
+  const describe = ({ messages, status }: Omit<Result, 'checks'>) =>
     [status, ...messages.map((message) => `  - ${message}`)].join('\n')
   const inScope = (fn: string) => functions === undefined || functions.includes(fn)
   for (const fn of baseline?.verified ?? []) {
@@ -360,7 +370,9 @@ export function staleness(
   commit: string,
 ): string[] {
   const problems: string[] = []
-  if (baseline.solar !== commit)
+  if (baseline.solar === unfinished)
+    problems.push('an update after a solar-verify.lock bump did not finish; rerun it')
+  else if (baseline.solar !== commit)
     problems.push(`the baseline was generated at solar ${baseline.solar}, not ${commit}`)
   for (const [name, file] of Object.entries(contracts)) {
     const entry = baseline.contracts[name]
@@ -396,10 +408,11 @@ function run(args: readonly string[], timeoutMs: number) {
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
-    let output = ''
+    // Decoded once at the end, so a character split across chunks stays whole.
+    const chunks: Buffer[] = []
     let timedOut = false
-    child.stdout.on('data', (chunk: Buffer) => (output += chunk))
-    child.stderr.on('data', (chunk: Buffer) => (output += chunk))
+    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk))
+    child.stderr.on('data', (chunk: Buffer) => chunks.push(chunk))
     const timer = setTimeout(() => {
       timedOut = true
       try {
@@ -414,7 +427,7 @@ function run(args: readonly string[], timeoutMs: number) {
     })
     child.on('close', () => {
       clearTimeout(timer)
-      resolve({ output, timedOut })
+      resolve({ output: Buffer.concat(chunks).toString('utf8'), timedOut })
     })
   })
 }
@@ -451,9 +464,12 @@ async function verify(options: {
         throw new Error(`solar-verify lists no ${fn} in ${file}`)
     for (const [fn, result] of listedResults) {
       if (functions && !functions.includes(fn)) continue
-      const settled =
-        result.status === 'unsupported' ||
-        (result.status === 'verified' && rows.every((row) => row.fn !== fn || row.checks === 0))
+      // Every overload of the name must be settled, or the solver runs them all.
+      const settled = rows
+        .filter((row) => row.fn === fn)
+        .every(
+          (row) => row.status === 'unsupported' || (row.status === 'verified' && row.checks === 0),
+        )
       if (settled) contractResults.set(fn, result)
       else tasks.push({ contract, file, fn })
     }
@@ -467,8 +483,9 @@ async function verify(options: {
       const args = ['--json', '--timeout', String(solverTimeoutMs), '--only', fn, ...imports, file]
       const { output, timedOut } = await run(args, functionTimeoutSeconds * 1000)
       const result: Result = timedOut
-        ? { messages: [], status: 'timeout' }
+        ? { checks: 0, messages: [], status: 'timeout' }
         : (results(parseRows(output) ?? []).get(fn) ?? {
+            checks: 0,
             messages: [output.trim().split('\n').slice(-5).join(' ') || 'no output'],
             status: 'error',
           })
@@ -545,13 +562,13 @@ async function main(argv: string[]) {
       functionTimeoutSeconds: previous?.functionTimeoutSeconds ?? defaultFunctionTimeoutSeconds,
       solverTimeoutMs: previous?.solverTimeoutMs ?? defaultSolverTimeoutMs,
     }
-    // After a pin bump every contract reruns, and the baseline keeps its old commit until all have.
+    // After a pin bump every contract reruns, and the baseline names no commit until all have.
     const bumped = previous !== undefined && previous.solar !== commit
     if (bumped && named.length > 0)
       throw new Error(
         `${baselinePath} was generated at solar ${previous.solar}; after bumping ${lockPath}, update every contract`,
       )
-    let stamp = bumped ? previous.solar : commit
+    let stamp = bumped ? unfinished : commit
     // Saved after every function into the baseline as it is on disk, so an interrupted run keeps
     // its results and a concurrent update of other contracts keeps its own.
     const save = (found: Found, listed: Listed) => {
@@ -560,8 +577,10 @@ async function main(argv: string[]) {
       for (const [name, actual] of found) {
         const kept = next[name]
         const merged = new Map<string, Result>()
-        for (const fn of kept?.verified ?? []) merged.set(fn, { messages: [], status: 'verified' })
-        for (const [fn, accepted] of Object.entries(kept?.accepted ?? {})) merged.set(fn, accepted)
+        for (const fn of kept?.verified ?? [])
+          merged.set(fn, { checks: 0, messages: [], status: 'verified' })
+        for (const [fn, accepted] of Object.entries(kept?.accepted ?? {}))
+          merged.set(fn, { ...accepted, checks: 0 })
         // A whole-contract update drops what the verifier no longer lists; --function keeps the rest.
         if (!functions)
           for (const fn of merged.keys()) if (!listed.get(name)!.has(fn)) merged.delete(fn)
@@ -641,11 +660,13 @@ function gitDiff(from: string) {
   return new Promise<string>((resolve, reject) => {
     const args = ['diff', '--name-only', '-z', '--no-renames', from, 'HEAD']
     const child = spawn('git', args, { cwd: root })
-    let output = ''
-    child.stdout.on('data', (chunk: Buffer) => (output += chunk))
+    const chunks: Buffer[] = []
+    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk))
     child.on('error', reject)
     child.on('close', (code) =>
-      code === 0 ? resolve(output) : reject(new Error(`git diff ${from} HEAD failed`)),
+      code === 0
+        ? resolve(Buffer.concat(chunks).toString('utf8'))
+        : reject(new Error(`git diff ${from} HEAD failed`)),
     )
   })
 }
