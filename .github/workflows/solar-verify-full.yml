@@ -1,0 +1,28 @@
+name: Solar verify (full)
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+# A full run takes hours: a newer push to main replaces an older push's run, whose changes it also
+# checks, and the nightly run keeps its own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  # Every contract with specifications, the slow ones included. Not a required check: a regression
+  # fails this run on main.
+  verify:
+    name: Solar verify
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/solar-verify.yml
+    with:
+      scope: all

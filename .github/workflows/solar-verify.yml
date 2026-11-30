@@ -1,0 +1,144 @@
+name: Solar verify
+
+# The solar-verify regression guard (docs/development/README.md#formal-specifications): every
+# function of a contract with specifications keeps the result test/solar-verify-baseline.json records,
+# so a proof that passes today keeps passing. A pull request (scope 'changed') checks the contracts
+# whose source or imports it changes, apart from the slow ones, and Required / Core requires it; a
+# push to main, the nightly run, and a manual run (scope 'all') check every contract.
+on:
+  workflow_call:
+    inputs:
+      scope:
+        description: "'changed' checks the contracts a pull request can affect, apart from the slow ones; 'all' checks every contract."
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Select contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      contracts: ${{ steps.plan.outputs.contracts }}
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+
+      # Depth 2 includes a pull request merge commit's base parent, which the change is diffed against.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@tempoxyz/contracts'
+
+      # Also fails when the baseline is stale: generated at another solar commit, or missing a
+      # contract with specifications.
+      - name: Select contracts
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          set -euo pipefail
+          if [[ "$SCOPE" == changed && "$EVENT" == pull_request ]]; then
+            contracts=$(pnpm -s solar-verify plan --changed-from HEAD^1 | tail -n 1)
+          else
+            contracts=$(pnpm -s solar-verify plan --include-slow | tail -n 1)
+          fi
+          echo "Contracts to check: $contracts"
+          echo "contracts=$contracts" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build solar-verify
+    needs: plan
+    if: ${{ needs.plan.outputs.contracts != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/solar-verify
+
+  check:
+    name: Check ${{ matrix.contract }}
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    # The slow contracts run one function per solver process for hours; the rest take minutes.
+    timeout-minutes: ${{ inputs.scope == 'changed' && 60 || 345 }}
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        contract: ${{ fromJSON(needs.plan.outputs.contracts) }}
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/solar-cache
+
+      # The verifier resolves imports into lib/ through foundry.toml's remappings.
+      - name: Install Solidity dependencies
+        run: scripts/solidity-deps.sh
+
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@tempoxyz/contracts'
+
+      - uses: ./.github/actions/solar-verify
+        with:
+          build: 'false'
+
+      - name: Check against the baseline
+        env:
+          CONTRACT: ${{ matrix.contract }}
+        run: pnpm solar-verify check --contract "$CONTRACT"
+
+  result:
+    name: Result
+    if: ${{ always() }}
+    needs: [plan, build, check]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+
+      # With no contract selected, the build and checks are skipped and this passes; otherwise every
+      # job must pass.
+      - name: Require every selected contract to keep its results
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          CONTRACTS: ${{ needs.plan.outputs.contracts }}
+          RESULTS: ${{ needs.build.result }} ${{ needs.check.result }}
+        run: |
+          set -euo pipefail
+          test "$PLAN_RESULT" = success
+          if [[ "$CONTRACTS" == '[]' ]]; then
+            echo 'The change affects no contract with specifications'
+            exit 0
+          fi
+          for result in $RESULTS; do test "$result" = success; done

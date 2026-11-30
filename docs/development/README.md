@@ -133,28 +133,76 @@ from the report. Coverage is informational and not a required check.
 ## Formal specifications
 
 Earn, the Zone router and the card contracts carry formal specifications for `solar-verify`, Solar's
-deductive verifier ([paradigmxyz/solar#2530](https://github.com/paradigmxyz/solar/pull/2530)). The
+deductive verifier. It is not in a solar release yet:
+[`solar-verify.lock`](../../solar-verify.lock) pins the commit of
+[paradigmxyz/solar#2764](https://github.com/paradigmxyz/solar/pull/2764) it is built from, apart from the
+compiler release `solar.lock` pins. The
 specs are NatSpec in the contracts themselves: `@custom:ensures`, `@custom:requires`,
 `@custom:invariant`, `@custom:ghost`, `@custom:trusted` and the rest, with loop invariants, asserts
 and ghost updates as `///` comments inside function bodies, written against the contracts' own
 constants and expressions. Spec-only helper functions are never called, so the specs change no
 behavior, but like any source edit they change a contract's compiled output (its metadata hash at
 least) and so the release addresses derived from it. Keep spec-only helpers inside the contract
-that uses them, not in a library or another file. The verifier reads the flattened source as it
-is, with no patches or generated files.
+that uses them, not in a library or another file. The verifier reads each source file as it is,
+resolving imports through `foundry.toml`'s remappings, with no patches or generated files.
+
+Build the pinned verifier once and put Z3 on `PATH` (or name it in `SOLAR_VERIFY_Z3`); CI uses the
+`z3-solver` wheel [`.github/actions/z3`](../../.github/actions/z3/action.yml) pins. Its README
+documents the spec language.
 
 ```bash
 # from the repository root
-forge flatten src/earn/core/EarnVault.sol -o /tmp/EarnVault.sol
-solar-verify --jobs 8 --timeout 120000 /tmp/EarnVault.sol                         # every function
-solar-verify --timeout 120000 --only EarnVault.contribute /tmp/EarnVault.sol      # one function
+git init -q ~/solar-verify
+git -C ~/solar-verify fetch -q --depth 1 https://github.com/paradigmxyz/solar "$(cat solar-verify.lock)"
+git -C ~/solar-verify checkout -q FETCH_HEAD
+cargo build --release --locked -p solar-verify --manifest-path ~/solar-verify/Cargo.toml
+export SOLAR_VERIFY=~/solar-verify/target/release/solar-verify
+
+# one function, straight from the verifier
+"$SOLAR_VERIFY" --timeout 120000 --only EarnVault.contribute $(forge remappings) src/earn/core/EarnVault.sol
 ```
 
-Build `solar-verify` from that pull request (`cargo build --release -p solar-verify`) and put Z3 on
-`PATH`; its README documents the spec language. A proof covers the flattened source under the
-trusted base the verifier documents (trusted library summaries, interfaces on external calls), not
-deployed bytecode. A function or property the verifier can't prove says so in its NatSpec
-("Not proved:"). When a change breaks a spec, fix the code or the spec in the same change.
+A proof covers the source under the trusted base the verifier documents (trusted library summaries,
+interfaces on external calls), not deployed bytecode. A function or property the verifier can't
+prove says so in its NatSpec ("Not proved:"). When a change breaks a spec, fix the code or the spec
+in the same change.
+
+### Proof baseline
+
+[`test/solar-verify-baseline.json`](../../test/solar-verify-baseline.json) records, for every
+function of every contract with specifications, what the pinned verifier proves: verified, or an
+accepted non-verified result (unsupported, unknown, failed, or timeout) with its failing
+obligations, without line numbers. [`pnpm solar-verify`](../../deployments/proofs/solar-verify.ts)
+runs the verifier one function per process (`--jobs` at a time, all cores by default) with a
+120-second solver timeout and a 300-second limit per function, and compares:
+
+```bash
+pnpm solar-verify check                                # every contract but the slow ones
+pnpm solar-verify check --contract EarnVault           # one contract
+pnpm solar-verify check --function EarnFees.claim      # one function
+pnpm solar-verify check --include-slow                 # everything, as the full CI run does
+```
+
+`check` fails when a function the baseline lists as verified no longer verifies (a timeout
+included), when a function the baseline does not list fails to verify, or when an accepted function
+fails an obligation the baseline does not list. It warns when a result improves, so the baseline can
+be tightened. It allows each function twice the baseline's limit, so a slower machine does not fail
+proofs that pass. EarnFees, VedaEngine and EarnMerkleRewardDistributor take hours as a whole and run only
+in the full check.
+
+After a change that improves or deliberately gives up a result, rewrite that contract's entry and
+commit it with the change; `--function` rewrites only the functions named, which keeps the slow
+contracts' updates short. A contract with new specifications needs an entry too.
+
+```bash
+pnpm solar-verify update --contract EarnVault
+pnpm solar-verify update --function EarnFees.claim
+```
+
+To move to a newer verifier, write its commit to `solar-verify.lock`, rebuild, run
+`pnpm solar-verify update` (every contract; the slow ones take hours), review the baseline diff
+for results that got worse, and commit both. `check` and `plan` refuse a baseline generated at
+another commit.
 
 ## Test map
 
@@ -186,8 +234,10 @@ ruleset also requires `Actions security / Scan GitHub Actions / Scan GitHub Acti
 
 | Workflow                  | Trigger                                                                                                                               | Runs                                                                                                                                                                                                                                                                                                                                                                        |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pull-request.yml`        | Pull request                                                                                                                          | Verify, Actions security, dependency scan, `Required / Core` over those three                                                                                                                                                                                                                                                                                               |
+| `pull-request.yml`        | Pull request                                                                                                                          | Verify, Solar verify (scope `changed`), Actions security, dependency scan, `Required / Core` over those four                                                                                                                                                                                                                                                                |
 | `verify.yml`              | Called by Pull Request and Main; manual                                                                                               | Contracts (Earn and the Zone router), PropAMM fixture, Symbolic, TypeScript checks, and TypeScript tests, under `FOUNDRY_PROFILE=ci`                                                                                                                                                                                                                                        |
+| `solar-verify.yml`        | Called by Pull Request and Solar verify (full)                                                                                        | The [proof baseline](#proof-baseline) check, one job per contract: on a pull request, the contracts the change can affect apart from the slow ones (passing when there are none); otherwise every contract                                                                                                                                                                  |
+| `solar-verify-full.yml`   | Push to `main`; nightly; manual                                                                                                       | Solar verify over every contract, the slow ones included; not a required check                                                                                                                                                                                                                                                                                              |
 | `local-zone.yml`          | Pull request; push to `main`                                                                                                          | On a pull request, two shards per engine kind and `Required / Local E2E` over them; on `main`, only a `deploy`-profile build that warms the Forge cache                                                                                                                                                                                                                     |
 | `main.yml`                | Push to `main`                                                                                                                        | Verify                                                                                                                                                                                                                                                                                                                                                                      |
 | `scan-github-actions.yml` | Called by Pull Request; weekly; manual                                                                                                | The shared GitHub Actions scan                                                                                                                                                                                                                                                                                                                                              |
@@ -203,6 +253,12 @@ ruleset also requires `Actions security / Scan GitHub Actions / Scan GitHub Acti
   `main` does not, so `main` never waits on it. Symbolic proves the
   `EarnFeeMathFuzzTest` `prove*` properties with z3 at a loop bound of 32. TypeScript checks and
   build typechecks one workspace at a time (local `pnpm check:types` runs them in parallel).
+- **Solar verify.** The pull request check diffs the merge commit against its base parent and selects
+  each contract whose import closure (relative imports and `foundry.toml`'s remappings) holds a
+  changed file, or every contract for a change to `solar-verify.lock`, the baseline, the
+  `deployments/proofs/` script, the Solar verify workflow or actions, or the Foundry configuration and
+  lock. It fails when the baseline is stale, builds the pinned verifier once per run (cached by
+  commit, so later runs restore it), and runs one job per contract, each with every core.
 - **PropAMM fixture.** The job fetches the
   [pinned PropAMM commit](../earn/modules/propamm.md#pinned-directpropamm-fixture) from the public
   source repository without a token and fails when the committed

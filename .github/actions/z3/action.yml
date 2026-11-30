@@ -1,0 +1,17 @@
+name: Install z3
+description: >-
+  Put the pinned z3 on PATH, from the z3-solver wheel checked by hash, for Forge's symbolic tests and
+  solar-verify.
+runs:
+  using: composite
+  steps:
+    # Ubuntu's z3 4.8 takes minutes on solar's output, which leaves small ABI arguments unmasked.
+    - name: Install z3
+      shell: bash
+      run: |
+        python3 -m venv "$RUNNER_TEMP/z3"
+        echo 'z3-solver==5.3.2.0 --hash=sha256:f17df07300228a383470d4b4e1ad9daf429dc94885996712a1844a8242803935' \
+          > "$RUNNER_TEMP/z3.txt"
+        "$RUNNER_TEMP/z3/bin/pip" install --require-hashes --only-binary :all: -r "$RUNNER_TEMP/z3.txt"
+        echo "$RUNNER_TEMP/z3/bin" >> "$GITHUB_PATH"
+        "$RUNNER_TEMP/z3/bin/z3" --version
