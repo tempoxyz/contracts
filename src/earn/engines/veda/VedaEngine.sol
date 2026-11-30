@@ -66,6 +66,8 @@ interface IEarnVaultPause {
 /// @custom:reentrancy-guard _entered
 /// Owner calls that stay open under the lock cannot unbind or rebind the EarnVault.
 /// @custom:lock-stable earnVault != address(0)
+/// A claim being cancelled stays cancelled while the lock is held.
+/// @custom:lock-stable _claims[cancellingId].status == ClaimStatus.Cancelled
 /// Only the base asset is ever earmarked; other assets are never settled.
 /// @custom:invariant forall address a :: a != baseAsset ==> _settled[a] == 0
 /// Every claim is bound to a nonzero Queue exactly when it exists; the reserved legacy status is never used.
@@ -82,6 +84,8 @@ interface IEarnVaultPause {
 /// @custom:ghost uint256 cancelledShares
 /// @custom:ghost uint256 minQueued
 /// @custom:ghost uint256 measuredReceived
+/// @custom:ghost address priorQueue
+/// @custom:ghost bytes32 cancellingId
 /// Solvency: an earmark is credited only within the measured base-asset balance (see _creditAndFinalize), a
 /// claim is paid only out of an earmark that covers it (claimRedeem), and a sweep never takes earmarked assets.
 /// Not proved: that settled(baseAsset) stays within the engine's base-asset balance across payouts, which
@@ -599,14 +603,13 @@ contract VedaEngine is
     /// Only the bound EarnVault calls it.
     /// @custom:ensures old(earnVault) != address(0) && msg.sender == old(earnVault)
     /// The new claim was unused, is Open and bound to the Queue active at request time.
-    /// @custom:ensures address(old(_claims[requestId].requestQueue)) == address(0)
+    /// @custom:ensures priorQueue == address(0)
     /// @custom:ensures _claims[requestId].status == ClaimStatus.Open && _claims[requestId].requestQueue == old(queue)
     /// @custom:ensures address(old(queue)) != address(0)
     /// The Queue took exactly the requested shares from the engine, and the assets it committed meet the
     /// holder's nonzero floor.
     /// @custom:ensures queuedShares == engineShares
     /// @custom:ensures minQueued > 0 && _claims[requestId].amountOfAssets >= minQueued
-    /// Not proved: the verifier does not finish this function within its time limit.
     function requestRedeem(uint256 engineShares, bytes calldata requestData)
         external
         onlyEarnVault
@@ -655,6 +658,7 @@ contract VedaEngine is
         // Bounded above, so the downcast cannot truncate.
         // forge-lint: disable-next-line(unsafe-typecast)
         uint88 amountOfAssets = uint88(trackedRequest.amountOfAssets);
+        /// @custom:ghost priorQueue = address(_claims[requestId].requestQueue)
         _claims[requestId] =
             QueueClaim({ requestQueue: requestQueue, status: ClaimStatus.Open, amountOfAssets: amountOfAssets });
         // The request used the active Queue, whose count is packed beside it.
@@ -671,12 +675,12 @@ contract VedaEngine is
     /// the shares in the cancelled request; requestRedeem bound that request's ID to the queued shares.
     /// @custom:ensures old(_claims[requestId].status) == ClaimStatus.Open && _claims[requestId].status == ClaimStatus.Cancelled
     /// @custom:ensures engineShares == returnedShares && returnedShares == cancelledShares
-    /// Not proved: the verifier does not finish this function within its time limit.
     function cancelRedeem(bytes32 requestId) external onlyEarnVault nonReentrant returns (uint256 engineShares) {
         QueueClaim storage c = _claims[requestId];
         ClaimStatus status = c.status;
         if (status != ClaimStatus.Open) revert ClaimNotOpen(requestId);
         _checkpointRate();
+        /// @custom:ghost cancellingId = requestId
         c.status = ClaimStatus.Cancelled;
         IBoringQueue requestQueue = c.requestQueue;
         uint256 sharesBefore = vault.balanceOf(address(this));
@@ -708,7 +712,6 @@ contract VedaEngine is
     /// Only an authorized forwarder credits and forwards; a non-base asset is never earmarked or claimed.
     /// @custom:ensures old(authorizedForwarder[msg.sender])
     /// @custom:ensures asset_ != baseAsset ==> claimed == 0
-    /// Not proved: the verifier does not finish this function within its time limit.
     function forwardSolved(bytes32[] calldata requestIds, address asset_, uint256 delta)
         external
         onlyForwarder
@@ -741,7 +744,6 @@ contract VedaEngine is
     ///      verify the Queue's solve event before calling; this adds no authority beyond the owner's
     ///      existing ability to authorize a forwarder, but makes the exceptional recovery explicit.
     /// @custom:ensures old(owner()) == msg.sender
-    /// Not proved: the verifier does not finish this function within its time limit.
     function recoverExternalSettlement(bytes32[] calldata requestIds)
         external
         onlyOwner
@@ -773,6 +775,12 @@ contract VedaEngine is
         _inBatch = true;
         uint256 consumed;
         uint256 stillOwed; // amounts owed to solved batch requests whose payout failed
+        /// The lock and the batch stay held, and the contract invariants hold, across every self-call.
+        /// @custom:invariant i <= requestIds.length && _entered && _inBatch
+        /// @custom:invariant forall address a :: a != baseAsset ==> _settled[a] == 0
+        /// @custom:invariant forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> address(_claims[id].requestQueue) == address(0)
+        /// @custom:invariant forall bytes32 id :: _claims[id].status != ClaimStatus.LegacyAwaitingDetails
+        /// @custom:invariant maxRateAge > 0 && !authorizedForwarder[address(0)]
         for (uint256 i = 0; i < requestIds.length; i++) {
             bytes32 id = requestIds[i];
             QueueClaim storage c = _claims[id];
