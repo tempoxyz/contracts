@@ -641,6 +641,7 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures totalClaimableEarnShares() == old(totalClaimableEarnShares()) + result.totalFeeEarnShares
     /// @custom:ensures sumClaimable == old(sumClaimable) + result.totalFeeEarnShares
     /// @custom:ensures forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a)) + _specCreditedTo(result, a)
+    /// @custom:ensures _totalClaimableEarnShares == 0 ==> old(_totalClaimableEarnShares) == 0 && forall address a :: _claimableEarnShares[a] == old(_claimableEarnShares[a])
     /// @custom:ensures result.totalFeeEarnShares == EarnFeeMath.allocatedFeeEarnShares(result)
     /// @custom:ensures result.totalFeeAssets <= result.positiveAccrualAssets
     /// @custom:ensures !old(_specFeesActive()) ==> EarnFeeMath.chargesNothing(result) && result.activeAssets == 0
@@ -1217,10 +1218,13 @@ contract EarnFees is IEarnFees {
         // Configuration ids are never reused and validation zeroes unused recipients, so their slots stay zero.
         /// @custom:invariant i <= config.fixedFeeCount && config.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS
         /// @custom:invariant forall uint256 k :: k < i ==> _specStoredFixedFee(configId, config, k)
+        /// @custom:invariant forall uint256 k :: (i <= k && k < MAX_FIXED_FEE_RECIPIENTS) ==> _feeConfigs[configId].fixedFees[k].account == address(0) && _feeConfigs[configId].fixedFees[k].rateBps == 0
         /// @custom:invariant forall uint64 c, uint256 k :: c != configId ==> _feeConfigs[c].fixedFees[k].account == old(_feeConfigs[c].fixedFees[k].account) && _feeConfigs[c].fixedFees[k].rateBps == old(_feeConfigs[c].fixedFees[k].rateBps)
         for (uint256 i = 0; i < config.fixedFeeCount; i++) {
             stored.fixedFees[i] = config.fixedFees[i];
         }
+        /// @custom:assert _specStoredFixedFee(configId, config, 0) && _specStoredFixedFee(configId, config, 1)
+        /// @custom:assert _specStoredFixedFee(configId, config, 2) && _specStoredFixedFee(configId, config, 3)
         stored.excess = StoredExcessFee({
             account: config.excess.account,
             annualTargetRateBps: config.excess.annualTargetRateBps,
@@ -1232,7 +1236,10 @@ contract EarnFees is IEarnFees {
     }
 
     /// @custom:requires config.excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS
-    /// @custom:ensures forall uint8 k :: k < MAX_FIXED_FEE_RECIPIENTS ==> remainders[k] == (k < config.excess.fixedFeeCount ? _specRemainder(configId, k) : 0)
+    /// @custom:ensures remainders[0] == (0 < config.excess.fixedFeeCount ? _specRemainder(configId, 0) : 0)
+    /// @custom:ensures remainders[1] == (1 < config.excess.fixedFeeCount ? _specRemainder(configId, 1) : 0)
+    /// @custom:ensures remainders[2] == (2 < config.excess.fixedFeeCount ? _specRemainder(configId, 2) : 0)
+    /// @custom:ensures remainders[3] == (3 < config.excess.fixedFeeCount ? _specRemainder(configId, 3) : 0)
     /// @custom:ensures remainders[MAX_FIXED_FEE_RECIPIENTS] == (config.excess.enabled ? _specRemainder(configId, 4) : 0)
     function _remainders(uint64 configId, StoredFeeConfig storage config)
         internal
@@ -1241,8 +1248,12 @@ contract EarnFees is IEarnFees {
     {
         StoredExcessFee memory excess = config.excess;
         uint256 packed = _feeRemainders[configId];
-        /// @custom:invariant i <= excess.fixedFeeCount
-        /// @custom:invariant forall uint8 k :: k < MAX_FIXED_FEE_RECIPIENTS ==> remainders[k] == (k < i ? _specRemainder(configId, k) : 0)
+        /// @custom:invariant i <= excess.fixedFeeCount && excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS
+        /// @custom:invariant packed == _feeRemainders[configId]
+        /// @custom:invariant remainders[0] == (0 < i ? _specRemainder(configId, 0) : 0)
+        /// @custom:invariant remainders[1] == (1 < i ? _specRemainder(configId, 1) : 0)
+        /// @custom:invariant remainders[2] == (2 < i ? _specRemainder(configId, 2) : 0)
+        /// @custom:invariant remainders[3] == (3 < i ? _specRemainder(configId, 3) : 0)
         /// @custom:invariant remainders[MAX_FIXED_FEE_RECIPIENTS] == 0
         for (uint256 i = 0; i < excess.fixedFeeCount; i++) {
             remainders[i] = _remainderAt(packed, i);
@@ -1271,6 +1282,11 @@ contract EarnFees is IEarnFees {
     }
 
     /// @custom:ensures result == ((packed >> (slot * REMAINDER_BITS)) & REMAINDER_MASK)
+    /// @custom:ensures slot == 0 ==> result == (packed & REMAINDER_MASK)
+    /// @custom:ensures slot == 1 ==> result == ((packed >> REMAINDER_BITS) & REMAINDER_MASK)
+    /// @custom:ensures slot == 2 ==> result == ((packed >> (2 * REMAINDER_BITS)) & REMAINDER_MASK)
+    /// @custom:ensures slot == 3 ==> result == ((packed >> (3 * REMAINDER_BITS)) & REMAINDER_MASK)
+    /// @custom:ensures slot == 4 ==> result == ((packed >> (4 * REMAINDER_BITS)) & REMAINDER_MASK)
     /// @custom:succeeds-if slot <= MAX_FIXED_FEE_RECIPIENTS
     function _remainderAt(uint256 packed, uint256 slot) internal pure returns (uint256) {
         return (packed >> (slot * REMAINDER_BITS)) & REMAINDER_MASK;
@@ -1286,7 +1302,7 @@ contract EarnFees is IEarnFees {
     }
 
     /// @custom:ensures (feesDisabled || _feeConfigs[_currentFeeConfigId].excess.openRequests == 0) ==> _specRemaindersWaived(_currentFeeConfigId)
-    /// @custom:ensures !(feesDisabled || _feeConfigs[_currentFeeConfigId].excess.openRequests == 0) ==> forall uint64 c, uint8 k :: _specRemainder(c, k) == old(_specRemainder(c, k))
+    /// @custom:ensures !(feesDisabled || _feeConfigs[_currentFeeConfigId].excess.openRequests == 0) ==> forall uint64 c :: _feeRemainders[c] == old(_feeRemainders[c])
     function _waiveCurrentRemainders() internal {
         if (!feesDisabled && _feeConfigs[_currentFeeConfigId].excess.openRequests != 0) return;
         _waiveRemainders(_currentFeeConfigId);
@@ -1294,14 +1310,14 @@ contract EarnFees is IEarnFees {
 
     /// @notice A historical configuration's remainders are waived when its last open request closes.
     /// @custom:ensures _specHistoricalAndClosed(configId) ==> _specRemaindersWaived(configId)
-    /// @custom:ensures !_specHistoricalAndClosed(configId) ==> forall uint64 c, uint8 k :: _specRemainder(c, k) == old(_specRemainder(c, k))
+    /// @custom:ensures !_specHistoricalAndClosed(configId) ==> forall uint64 c :: _feeRemainders[c] == old(_feeRemainders[c])
     function _waiveClosedHistoricalRemainders(uint64 configId) internal {
         if (configId == 0 || configId == _currentFeeConfigId || _feeConfigs[configId].excess.openRequests != 0) return;
         _waiveRemainders(configId);
     }
 
     /// @custom:ensures _specRemaindersWaived(configId)
-    /// @custom:ensures forall uint64 c, uint8 k :: (c != configId || k > MAX_FIXED_FEE_RECIPIENTS) ==> _specRemainder(c, k) == old(_specRemainder(c, k))
+    /// @custom:ensures forall uint64 c :: c != configId ==> _feeRemainders[c] == old(_feeRemainders[c])
     /// @custom:succeeds-if true
     function _waiveRemainders(uint64 configId) internal {
         uint256 packed = _feeRemainders[configId];
