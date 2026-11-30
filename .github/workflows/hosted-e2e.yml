@@ -214,6 +214,10 @@ jobs:
           fi
           pnpm --filter e2e bridge:moderato 2>&1 | tee "$RUNNER_TEMP/bridge-card.log"
           status=${PIPESTATUS[0]}
+          # A run that skips the Earn steps still passes; say so rather than pass silently.
+          if grep -q 'Earn steps skipped' "$RUNNER_TEMP/bridge-card.log"; then
+            echo '::warning title=Earn steps skipped::The Bridge card E2E skipped its Earn spend steps; the log says why.'
+          fi
           if [[ "$status" == 3 ]]; then
             echo '::error title=Bridge card E2E blocked::Public steps passed; the private steps are BLOCKED on a Zone Portal role the run never grants. The BLOCKED lines name the call the Zone administrator must make.'
             {

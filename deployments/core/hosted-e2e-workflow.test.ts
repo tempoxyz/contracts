@@ -177,7 +177,7 @@ describe('hosted E2E workflow', () => {
   })
 })
 
-describe('running the Bridge card E2E', () => {
+describe('running the Bridge card E2E', { timeout: 30_000 }, () => {
   // Runs the step with a `pnpm` that prints `output` and exits with `code`.
   const runCard = (options: { cardholder: string; code: number; output: string }) => {
     const temp = mkdtempSync(join(tmpdir(), 'hosted-e2e-card-'))
@@ -239,6 +239,19 @@ describe('running the Bridge card E2E', () => {
       - BLOCKED private steps 5-16: router 0x01 is not a callback gateway
       "
     `)
+  })
+
+  test('warns when the run skips the Earn steps', () => {
+    const result = runCard({
+      cardholder: '0x01',
+      code: 0,
+      output: '[4] Earn steps skipped: see above',
+    })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('::warning title=Earn steps skipped::')
+    expect(
+      runCard({ cardholder: '0x01', code: 0, output: 'all checks passed' }).stdout,
+    ).not.toContain('::warning')
   })
 
   test('fails on any other failure', () => {
