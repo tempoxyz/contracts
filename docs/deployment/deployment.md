@@ -463,7 +463,8 @@ pnpm e2e:profile profiles/<profile-id>/profile.json --validate-only
 ```
 
 `verify` checks the record's target, addresses, provenance, and recorded source verification, and
-reports engine and capability readiness, such as router conversion inventory. For a Zone profile it
+reports engine and capability readiness, such as router conversion inventory or a card program's
+Bridge activation ([card programs](#card-programs)). For a Zone profile it
 also requires `TEMPO_API_KEY` or `ZONE_RPC_URL` to confirm the live Zone; `--skip-zone` checks
 everything else and reports the Zone as not verified. `--validate-only` fails on what `verify` only
 reports: engine or capability readiness, custody, EarnShare issuer exclusivity, accounting
@@ -740,7 +741,11 @@ profile, against the release `CardFactory` and "TS" handler from the registry:
 `deploy-card-provider` creates its `BridgeProvider` at its release address and
 `deploy-card-program` its `CardSpender` through the release `CardFactory`, each reusing the contract
 when it exists, as Bridge's own scripts do. Before any key is used, deploy refuses a new program on a
-network whose registry lacks either release or whose release holds no code. The record holds the release `ZoneRouterFactory`
+network whose registry lacks either release or whose release holds no code, whose declared Bridge
+`SpenderFactory` holds no code, or whose `spenderId` has no clone there or a clone other than the
+canonical one the "TS" handler requires; a recorded program skips these checks. `pnpm earn verify`
+reports `Card program readiness`: blocked until Bridge's factory runs the release "TS" handler and
+lets it serve the program, the state `enable-card-program` hands off. The record holds the release `ZoneRouterFactory`
 (`cardRouterFactory`), the `CardFactory`, the provider and the program. Deploy source-verifies the
 provider, whose release address commits to its creation code and constructor arguments, so it needs
 no creation transaction, and the program against the `ProgramDeployed` event that created it, which a

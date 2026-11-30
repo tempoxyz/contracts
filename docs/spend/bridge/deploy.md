@@ -275,7 +275,10 @@ addresses as the scripts above, so either reuses what the other deployed:
 Neither ever submits a call on Bridge's factory. The profile's `enable-card-program` step checks that
 `TS` runs this release's handler and serves the program, and until then hands off the calls of
 [step 1](#1-deploy-the-handler-once) and [step 3](#3-turn-it-on-for-a-program)'s allowlist call, with
-their calldata, in the Deploy summary. Allowing a vault (`UV`) stays with step 3's script.
+their calldata, in the Deploy summary; `pnpm earn verify` reports the same state as
+`Card program readiness`. Before broadcasting anything, deploy refuses a program whose
+`spenderId` has no clone on the factory, or a clone other than the canonical one. Allowing a vault
+(`UV`) stays with step 3's script.
 
 [`release.sh`](../../../script/spend/bridge/deploy/release.sh) still runs step 1 or step 2 locally,
 with the same address and receipt checks, for example against a dev node as

@@ -155,7 +155,7 @@ describe('cards preflight', () => {
       cardsModule.preflight!({ getCode } as never, { ...profile, chainId: 42431 }),
     ).rejects.toThrow('No zoneRouterFactory release on moderato')
     await expect(
-      cardsModule.preflight!({ getCode: vi.fn(async () => '0x60') } as never, profile),
+      cardsModule.preflight!({ getCode: vi.fn(async () => '0x60'), ...chain() } as never, profile),
     ).resolves.toBeUndefined()
     await expect(
       cardsModule.preflight!({ getCode } as never, { ...profile, cards: null }),
@@ -179,6 +179,92 @@ describe('cards preflight', () => {
       await expect(
         cardsModule.preflight!({ getCode: vi.fn(async () => '0x60') } as never, profile),
       ).rejects.toThrow('No tempoSpend release on mainnet')
+    } finally {
+      registry.tempoSpend = withoutHandler
+    }
+  })
+
+  test("refuses Bridge's factory without code, or without the program's canonical clone", async () => {
+    const releasesOnly = vi.fn(async ({ address }: { address: Address }) =>
+      address === spenderFactory || address === clone ? ('0x' as const) : ('0x60' as const),
+    )
+    await expect(
+      cardsModule.preflight!({ getCode: releasesOnly, ...chain() } as never, profile),
+    ).rejects.toThrow(
+      `Bridge SpenderFactory ${spenderFactory} has no code; correct bridgeSpenderFactories in deployments/core/releases.ts`,
+    )
+    const getCode = vi.fn(async () => '0x60' as const)
+    await expect(
+      cardsModule.preflight!(
+        { getCode, ...chain({ getSpenderAddress: new Error('UnknownSpender') }) } as never,
+        profile,
+      ),
+    ).rejects.toThrow(
+      `Bridge SpenderFactory ${spenderFactory} has no clone for spender ID ${spenderId}; Bridge creates it with createSpender(${spenderId})`,
+    )
+    await expect(
+      cardsModule.preflight!(
+        { getCode, ...chain({ getSpenderAddress: address('99') }) } as never,
+        profile,
+      ),
+    ).rejects.toThrow(
+      `Spender ID ${spenderId} has clone ${address('99')}, not the canonical ${clone} the "TS" handler requires`,
+    )
+    const noClone = vi.fn(async ({ address }: { address: Address }) =>
+      address === clone ? ('0x' as const) : ('0x60' as const),
+    )
+    await expect(
+      cardsModule.preflight!({ getCode: noClone, ...chain() } as never, profile),
+    ).rejects.toThrow(`Bridge clone ${clone} for spender ID ${spenderId} has no code`)
+  })
+})
+
+describe('cards inspection', () => {
+  const client = (code: Hex, served: Address | Error) => ({
+    getCode: vi.fn(async () => code),
+    ...chain({ getSpenderHandlerWithCheckedPermissions: served }),
+  })
+
+  test('reports the program ready once Bridge serves it through the release handler', async () => {
+    await expect(
+      cardsModule.inspect!(client('0x60', handler) as never, profile, outputs),
+    ).resolves.toEqual({
+      cards: {
+        label: 'Card program',
+        status: 'ready',
+        blockers: [],
+        details: { program: outputs.cardProgram, handler },
+      },
+    })
+    await expect(
+      cardsModule.inspect!(client('0x60', handler) as never, { ...profile, cards: null }, outputs),
+    ).resolves.toBeUndefined()
+    await expect(
+      cardsModule.inspect!(client('0x60', handler) as never, profile, {}),
+    ).resolves.toBeUndefined()
+  })
+
+  test('reports what blocks the program without throwing', async () => {
+    const blockers = async (code: Hex, served: Address | Error) =>
+      (await cardsModule.inspect!(client(code, served) as never, profile, outputs))!.cards!
+    await expect(blockers('0x60', new Error('SpenderHandlerNotAllowed'))).resolves.toMatchObject({
+      status: 'blocked',
+      blockers: [
+        `Bridge has not registered the release "TS" handler ${handler} or let it serve the program; re-run pnpm earn deploy for the handoff`,
+      ],
+    })
+    await expect(blockers('0x60', address('76'))).resolves.toMatchObject({ status: 'blocked' })
+    await expect(blockers('0x', handler)).resolves.toMatchObject({
+      status: 'blocked',
+      blockers: [`Release "TS" handler ${handler} has no code; run pnpm release <network>`],
+    })
+    const withoutHandler = registry.tempoSpend
+    delete registry.tempoSpend
+    try {
+      await expect(blockers('0x60', handler)).resolves.toMatchObject({
+        status: 'blocked',
+        details: { handler: null },
+      })
     } finally {
       registry.tempoSpend = withoutHandler
     }
