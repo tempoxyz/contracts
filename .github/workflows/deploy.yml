@@ -26,6 +26,11 @@ on:
         required: true
         type: boolean
         default: false
+      commit:
+        description: The full commit SHA the reviewed dry run built; required to broadcast, which refuses any other commit
+        required: false
+        type: string
+        default: ''
 
 permissions: {}
 
@@ -67,6 +72,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # A broadcast deploys only the commit its reviewed dry run built: main can move between the two,
+      # and a moved build lands new release addresses. Runs before any key or dependency is used.
+      - name: Pin the reviewed commit
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          if [[ "$BROADCAST" == 'true' && -z "$COMMIT" ]]; then
+            echo "::error title=Deploy::A broadcast needs commit: the full SHA its dry run built ($GITHUB_SHA is main now)"
+            exit 1
+          fi
+          if [[ -n "$COMMIT" && "$COMMIT" != "$GITHUB_SHA" ]]; then
+            echo "::error title=Deploy::main is $GITHUB_SHA, not the reviewed $COMMIT; dry-run $GITHUB_SHA and dispatch again"
+            exit 1
+          fi
 
       - uses: ./.github/actions/setup
         with:
@@ -193,6 +214,10 @@ jobs:
         run: |
           {
             echo "## Stack on ${NETWORK} · $([[ "$BROADCAST" == 'true' ]] && echo broadcast || echo dry run) · ${GITHUB_SHA::7}"
+            if [[ "$BROADCAST" != 'true' ]]; then
+              echo
+              echo "To broadcast this plan, dispatch with commit \`${GITHUB_SHA}\`."
+            fi
             if [[ -f "$RUNNER_TEMP/release.json" ]]; then
               echo
               echo '| Release | Contract | Address | Transaction | Source match |'

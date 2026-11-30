@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -108,6 +108,33 @@ describe('deploy workflow', () => {
     expect(workflow).toContain('if [[ -f "$RUNNER_TEMP/release.json" ]]; then')
     expect(workflow).toContain('${{ runner.temp }}/release.json')
     expect(workflow).not.toMatch(/factory-release\b(?!-\$)|zone-router-release|card-release/)
+  })
+
+  test('broadcasts only the commit its reviewed dry run built, checked before any secret or dependency', () => {
+    const step = /^ {6}- name: Pin the reviewed commit\n[\s\S]*?(?=^ {6}- )/m.exec(workflow)?.[0]
+    expect(step).toBeDefined()
+    expect(step).not.toContain('secrets.')
+    expect(workflow.indexOf('name: Pin the reviewed commit')).toBeLessThan(
+      workflow.indexOf('uses: ./.github/actions/setup'),
+    )
+    expect(step).toContain('COMMIT: ${{ inputs.commit }}')
+    const script = step!.split('run: |\n')[1]!.replace(/^ {10}/gm, '')
+    const sha = 'a'.repeat(40)
+    const run = (variables: Record<string, string>) =>
+      spawnSync('bash', ['-c', script], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, GITHUB_SHA: sha, ...variables },
+      })
+    expect(run({ BROADCAST: 'true', COMMIT: sha }).status).toBe(0)
+    expect(run({ BROADCAST: 'false', COMMIT: '' }).status).toBe(0)
+    const moved = run({ BROADCAST: 'true', COMMIT: 'b'.repeat(40) })
+    expect(moved.status).toBe(1)
+    expect(moved.stdout).toContain(`main is ${sha}, not the reviewed ${'b'.repeat(40)}`)
+    const missing = run({ BROADCAST: 'true', COMMIT: '' })
+    expect(missing.status).toBe(1)
+    expect(missing.stdout).toContain('A broadcast needs commit')
+    // A dry run also refuses a commit main has moved past, so the plan matches what is reviewed.
+    expect(run({ BROADCAST: 'false', COMMIT: 'b'.repeat(40) }).status).toBe(1)
   })
 
   test('replaces the retired release workflows', () => {
