@@ -87,7 +87,7 @@ const canonicalReleases: Readonly<Record<HostedEnvironmentId, NetworkRelease>> =
  * Bridge program.
  */
 export const bridgeSpenderFactories: Readonly<Record<HostedEnvironmentId, Address | null>> = {
-  moderato: null,
+  moderato: getAddress('0x9fde22D142C556a7963b1bB0FF84bfA246CE2C1e'),
   mainnet: null,
 }
 
