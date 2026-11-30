@@ -33,12 +33,12 @@ describe('assertReviewedDeploymentIdentity', () => {
     expect(() => assertReviewedDeploymentIdentity(identity, altered)).not.toThrow()
   })
 
-  test('admits e2e-moderato only at its reviewed current release', () => {
+  // A committed record keeps the release it pinned, so a later release never changes this identity.
+  test('admits e2e-moderato only at its reviewed release', () => {
     const record = JSON.parse(
       readFileSync(new URL('../../profiles/e2e-moderato/deployment.json', import.meta.url), 'utf8'),
     )
     const identity = { ...record, chainId: record.target.chainId }
-    expect(identity.factories).toEqual(resolveEarnFactoryRelease(identity.chainId))
     expect(() => assertReviewedDeploymentIdentity(identity)).not.toThrow()
     expect(() => assertReviewedDeploymentIdentity({ ...identity, deployer: address })).toThrow(
       'independently reviewed identity',
