@@ -31,7 +31,10 @@ import {
 } from 'viem'
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts'
 import { zoneRouterFactoryAbi } from '@tempoxyz/contracts/abis'
-import { guardedTransactionRequest } from '@tempoxyz/contracts/deployments/node'
+import {
+  guardedTransactionRequest,
+  loadEarnProfileBundle,
+} from '@tempoxyz/contracts/deployments/node'
 import { createClient as createTempoClient, Store, http as zoneHttp } from 'viem/tempo'
 import { tempoModerato } from 'viem/tempo/chains'
 
@@ -719,32 +722,45 @@ async function deployRouterFlows(
 // moderato
 // ---------------------------------------------------------------------------------------------
 
-/** The e2e-moderato deployment record: its Earn stack, and the card program and Spend router it deploys. */
-const moderatoDeployment = resolve(root, 'profiles/e2e-moderato/deployment.json')
+const moderatoProfile = resolve(root, 'profiles/e2e-moderato/profile.json')
 
-/** The record's addresses; the program fields are absent until the profile deploys its card program. */
-function moderatoAddresses() {
-  type Addresses = Partial<Record<string, Address>>
-  return (JSON.parse(readFileSync(moderatoDeployment, 'utf8')) as { addresses: Addresses })
-    .addresses
+/**
+ * Tempo Earn's e2e-moderato stack on Zone 3, from its validated deployment record, with its fixture's
+ * funder, and the card program and Spend router the profile deploys, when it has them.
+ */
+function moderatoStack() {
+  const { profile, record } = loadEarnProfileBundle(moderatoProfile)
+  const fixture = JSON.parse(
+    readFileSync(resolve(root, 'profiles/e2e-moderato/fixture.json'), 'utf8'),
+  ) as { stablecoinFixture: { funder: Address } }
+  const addresses = record.addresses as Partial<Record<string, Address>>
+  const { asset, earnShare, earnVault, cardProgram, zoneRouter } = addresses
+  if (!asset || !earnShare || !earnVault) throw new Error('e2e-moderato records no Earn stack')
+  const earn = {
+    vault: earnVault,
+    asset,
+    earnShare,
+    funder: fixture.stablecoinFixture.funder,
+  } satisfies EarnTarget
+  if (!profile.cards || !cardProgram || !zoneRouter) return { earn }
+  return {
+    earn,
+    cards: {
+      spenderFactory: profile.cards.spenderFactory,
+      spenderId: profile.cards.spenderId,
+      program: cardProgram,
+      provider: addresses.cardProvider!,
+      cardFactory: addresses.cardFactory!,
+      router: zoneRouter,
+      routerFactory: addresses.zoneRouterFactory!,
+    },
+  }
 }
 
 const moderato = {
   chainId: tempoModerato.id,
   rpcUrl: tempoModerato.rpcUrls.default.http[0],
   zone: { id: 3, chainId: 1_424_310_003 },
-  // Tempo Earn's e2e-moderato stack on Zone 3, read from its deployment record.
-  earn: (() => {
-    const { asset, earnShare, earnVault } = moderatoAddresses()
-    if (!asset || !earnShare || !earnVault)
-      throw new Error(`${moderatoDeployment} records no Earn stack`)
-    return {
-      vault: earnVault,
-      asset,
-      earnShare,
-      funder: '0x0959330AF09aA996174FBd2Ad6938be58d6EfDBe',
-    } satisfies EarnTarget
-  })(),
 }
 
 /** Tries per synchronous L1 send, resending the same signed bytes after a transport failure. */
@@ -849,6 +865,11 @@ export async function hosted(
     )
   step(1, `Tempo Moderato at ${moderato.rpcUrl} (chain ${chainId})`)
 
+  const stack = moderatoStack()
+  if (options.deploy && stack.cards)
+    throw new Error(
+      'e2e-moderato deploys its card program and Spend router; --deploy does not apply',
+    )
   if (options.deploy) {
     const deployerPk = required(env, 'DEPLOYER_PRIVATE_KEY', 'moderato') as Hex
     await l1Public.faucet.fundSync({
@@ -893,16 +914,17 @@ export async function hosted(
       receiver?: Address
       settler?: Address
     }
-  // The profile's card program and Spend router, when the e2e-moderato deployment has them.
-  const deployment = moderatoAddresses()
-  if (deployment.cardProgram && deployment.zoneRouter) {
-    Object.assign(record, {
-      program: deployment.cardProgram,
-      provider: deployment.cardProvider,
-      cardFactory: deployment.cardFactory,
-      router: deployment.zoneRouter,
-      routerFactory: deployment.zoneRouterFactory,
-    })
+  // The profile's card program and Spend router replace the record's, for the record's own program.
+  if (stack.cards) {
+    const { spenderFactory, spenderId, ...deployed } = stack.cards
+    if (
+      getAddress(record.factory) !== getAddress(spenderFactory) ||
+      record.spenderId.toLowerCase() !== spenderId.toLowerCase()
+    )
+      throw new Error(
+        `targets/moderato.json names program ${record.spenderId} on ${record.factory}, not e2e-moderato's ${spenderId} on ${spenderFactory}`,
+      )
+    Object.assign(record, deployed)
   }
   // A record without a program or router: deploy the CardSpender and its router for the record's
   // spender ID and record them, dropping any retired receiver and settler fields.
@@ -1073,7 +1095,7 @@ export async function hosted(
 
   await l1Public.faucet.fundSync({ account: cardholder.address, timeout: 180_000 })
   // Earn is optional: a failed setup skips the Earn steps instead of the whole run.
-  const earn = await prepareEarn(l1Public, l1Wallet, program, portal, moderato.earn, env).catch(
+  const earn = await prepareEarn(l1Public, l1Wallet, program, portal, stack.earn, env).catch(
     (error) => {
       console.log(
         `    Earn: setup failed (${String((error as Error).message ?? error).split('\n')[0]})`,
