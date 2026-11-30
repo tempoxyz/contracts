@@ -5,7 +5,6 @@
 //                                               Earn steps
 //   pnpm --filter e2e bridge:moderato           Moderato and its hosted Zone 3, with the recorded
 //                                               program
-//   pnpm --filter e2e bridge:moderato --deploy  deploys that program first and records it
 //   pnpm --filter e2e bridge:moderato --admit   grants the router, cardholder, program wallet and
 //                                               refund recipient the Portal roles they lack, with
 //                                               ZONE_ADMIN_PRIVATE_KEY
@@ -980,7 +979,7 @@ async function main() {
   const t =
     target === 'local'
       ? await local(step, { earn: args.includes('--earn') })
-      : await hosted(step, { deploy: args.includes('--deploy'), admit: args.includes('--admit') })
+      : await hosted(step, { admit: args.includes('--admit') })
   const run = `${t.name}.${randomUUID()}`
   try {
     const privateResult = t.blocked.length === 0 ? await privateSpend(t, run) : undefined

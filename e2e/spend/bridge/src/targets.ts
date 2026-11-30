@@ -4,12 +4,10 @@
 // - local: a disposable L1 and Zone in Docker (network.ts). The run deploys a fresh program and,
 //   as the Zone's admin, enables pathUSD, registers the program's ZoneRouter as a gateway and admits
 //   its accounts, then runs the deployment preflight against it.
-// - moderato: Tempo's testnet L1 and its hosted Zone 3, reached through Tempo API. The program and its
-//   Spend router come from the e2e-moderato profile's deployment record when it has them; otherwise the
-//   program is deployed once (`--deploy`) and recorded in targets/moderato.json; a record without a CardSpender
-//   and router gets them from script/spend/bridge/deploy/DeployZoneRouter.s.sol, through the ZoneRouterFactory
-//   ROUTER_FACTORY names, the only factory whose routers the program accepts. A run changes the Zone's Portal
-//   only with `--admit`: otherwise, when the router, cardholder, program wallet or refund recipient
+// - moderato: Tempo's testnet L1 and its hosted Zone 3, reached through Tempo API. The card program and
+//   its Spend router are the e2e-moderato profile's (pnpm earn deploy), read from its deployment record;
+//   targets/moderato.json holds the program's settlement, program wallet and refund recipient. A run
+//   changes the Zone's Portal only with `--admit`: otherwise, when the router, cardholder, program wallet or refund recipient
 //   lacks the role the Portal requires, the private steps report BLOCKED with the call the Zone administrator must make.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -222,87 +220,11 @@ function deployProgram(
   })
 }
 
-/**
- * The CardSpender (with its BridgeProvider and CardFactory) and Spend router
- * script/spend/bridge/deploy/DeployZoneRouter.s.sol deploys for a program.
- */
+/** A program's CardSpender (with its BridgeProvider and CardFactory) and its Spend router. */
 type RouterDeployment = Pick<
   Program,
   'program' | 'provider' | 'cardFactory' | 'router' | 'routerFactory'
 >
-
-/**
- * Deploys a program's CardSpender, through the CardFactory with a BridgeProvider over its clone, and its
- * Spend-mode ZoneRouter through the router factory.
- */
-async function deployRouter(
-  l1Public: PublicClient,
-  rpcUrl: string,
-  env: {
-    deployerPk: Hex
-    factory: Address
-    clone: Address
-    spenderId: Hex
-    zoneId: number
-    routerFactory: Address
-  },
-): Promise<RouterDeployment> {
-  // The script reads the Zone factory, which forge runs only at the L1's hardfork.
-  await Provenance.assertClone(l1Public, env)
-  const zone = await l1Public.readContract({
-    address: Network.address.zoneFactory,
-    abi: zoneFactoryAbi,
-    functionName: 'zones',
-    args: [env.zoneId],
-  })
-  const foundryHardfork = await hardfork(l1Public)
-  const report = Safety.withReport(root, (out) => {
-    execFileSync(
-      'forge',
-      [
-        'script',
-        'script/spend/bridge/deploy/DeployZoneRouter.s.sol',
-        '--rpc-url',
-        rpcUrl,
-        '--broadcast',
-        '--slow',
-        '--gas-estimate-multiplier',
-        '105',
-      ],
-      {
-        cwd: root,
-        stdio: 'ignore',
-        env: forgeEnv({
-          FOUNDRY_HARDFORK: foundryHardfork,
-          DEPLOYER_PK: env.deployerPk,
-          FACTORY: env.factory,
-          SPENDER_ID: env.spenderId,
-          ZONE_ID: String(env.zoneId),
-          ROUTER_FACTORY: env.routerFactory,
-          OUT: out,
-        }),
-      },
-    )
-    return Safety.readReport(out)
-  })
-  Safety.assertReportBinding(report, {
-    factory: env.factory,
-    clone: env.clone,
-    portal: zone.portal,
-    spenderId: env.spenderId,
-    zoneId: env.zoneId,
-    routerFactory: env.routerFactory,
-  })
-  const { program, provider, cardFactory, router, routerFactory } = report as RouterDeployment
-  await Provenance.assertProgram(
-    l1Public,
-    report as Program,
-    env.zoneId,
-    Provenance.reviewedArtifacts(root),
-    zone.portal,
-  )
-  return { program, provider, cardFactory, router, routerFactory }
-}
 
 /** The L1's active hardfork as forge names it, which forge needs to run the Zone factory. */
 async function hardfork(l1Public: PublicClient) {
@@ -846,10 +768,7 @@ async function zoneAdministrator(
   }
 }
 
-export async function hosted(
-  step: Step,
-  options: { deploy: boolean; admit: boolean },
-): Promise<Prepared> {
+export async function hosted(step: Step, options: { admit: boolean }): Promise<Prepared> {
   const env = loadEnv('moderato')
   const apiKey = required(env, 'TEMPO_API_KEY', 'moderato')
   const cardholder = privateKeyToAccount(required(env, 'CARDHOLDER_PRIVATE_KEY', 'moderato') as Hex)
@@ -866,98 +785,30 @@ export async function hosted(
   step(1, `Tempo Moderato at ${moderato.rpcUrl} (chain ${chainId})`)
 
   const stack = moderatoStack()
-  if (options.deploy && stack.cards)
-    throw new Error(
-      'e2e-moderato deploys its card program and Spend router; --deploy does not apply',
-    )
-  if (options.deploy) {
-    const deployerPk = required(env, 'DEPLOYER_PRIVATE_KEY', 'moderato') as Hex
-    await l1Public.faucet.fundSync({
-      account: privateKeyToAccount(deployerPk).address,
-      timeout: 180_000,
-    })
-    const settlement = privateKeyToAccount(generatePrivateKey()).address
-    const programWallet = privateKeyToAccount(generatePrivateKey()).address
-    const { zoneToken: _zoneToken, ...deployed } = deployProgram(moderato.rpcUrl, {
-      deployerPk,
-      settlement,
-      programWallet,
-      zoneId: moderato.zone.id,
-    })
-    // The script only predicts the router; Moderato's Zone exists, so deploy it now.
-    await deploySpendRouter(l1Public, l1Wallet(privateKeyToAccount(deployerPk)), {
-      routerFactory: deployed.routerFactory,
-      program: deployed.program,
-      router: deployed.router,
-      zoneId: moderato.zone.id,
-    })
-    // The deployer doubles as the program's refund account: admitted, and a key the test holds.
-    const refundRecipient = privateKeyToAccount(deployerPk).address
-    await Provenance.assertProgram(
-      l1Public,
-      { ...deployed, settlement, programWallet },
-      moderato.zone.id,
-      Provenance.reviewedArtifacts(root),
-    )
-    Safety.saveRecord(moderatoRecord, { ...deployed, settlement, programWallet, refundRecipient })
-  }
+  if (!stack.cards) throw new Error('e2e-moderato has no deployed card program and Spend router')
   if (!existsSync(moderatoRecord))
     throw new Error(
-      'targets/moderato.json is missing: deploy once with `pnpm --filter e2e bridge:moderato --deploy`',
+      'targets/moderato.json is missing: it holds the program metadata the run reads (settlement, program wallet, refund recipient)',
     )
   const record = JSON.parse(readFileSync(moderatoRecord, 'utf8')) as Omit<
     Program,
     keyof RouterDeployment
-  > &
-    Partial<RouterDeployment> & {
-      refundRecipient: Address
-      receiver?: Address
-      settler?: Address
-    }
-  // The profile's card program and Spend router replace the record's, for the record's own program.
-  if (stack.cards) {
-    const { spenderFactory, spenderId, ...deployed } = stack.cards
-    if (
-      getAddress(record.factory) !== getAddress(spenderFactory) ||
-      record.spenderId.toLowerCase() !== spenderId.toLowerCase()
-    )
-      throw new Error(
-        `targets/moderato.json names program ${record.spenderId} on ${record.factory}, not e2e-moderato's ${spenderId} on ${spenderFactory}`,
-      )
-    Object.assign(record, deployed)
+  > & {
+    refundRecipient: Address
+    receiver?: Address
+    settler?: Address
   }
-  // A record without a program or router: deploy the CardSpender and its router for the record's
-  // spender ID and record them, dropping any retired receiver and settler fields.
+  // The profile's card program and Spend router, for the record's own program.
+  const { spenderFactory, spenderId, ...deployed } = stack.cards
   if (
-    !record.program ||
-    !record.provider ||
-    !record.cardFactory ||
-    !record.router ||
-    !record.routerFactory
-  ) {
-    const deployerPk = required(env, 'DEPLOYER_PRIVATE_KEY', 'moderato') as Hex
-    await l1Public.faucet.fundSync({
-      account: privateKeyToAccount(deployerPk).address,
-      timeout: 180_000,
-    })
-    const routed = await deployRouter(l1Public, moderato.rpcUrl, {
-      deployerPk,
-      factory: record.factory,
-      clone: record.clone,
-      spenderId: record.spenderId,
-      zoneId: moderato.zone.id,
-      routerFactory: required(env, 'ROUTER_FACTORY', 'moderato') as Address,
-    })
-    const { receiver: _receiver, settler: _settler, ...rest } = record
-    Safety.saveRecord(moderatoRecord, { ...rest, ...routed })
-    Object.assign(record, routed)
-    delete record.settler
-    console.log(
-      `    deployed: CardSpender ${routed.program} (provider ${routed.provider}) and Spend ZoneRouter ${routed.router}`,
+    getAddress(record.factory) !== getAddress(spenderFactory) ||
+    record.spenderId.toLowerCase() !== spenderId.toLowerCase()
+  )
+    throw new Error(
+      `targets/moderato.json names program ${record.spenderId} on ${record.factory}, not e2e-moderato's ${spenderId} on ${spenderFactory}`,
     )
-  }
   const { refundRecipient, receiver: _receiver, settler: _settler, ...recorded } = record
-  const program: Program = { ...recorded, ...(record as RouterDeployment) }
+  const program: Program = { ...recorded, ...deployed }
   step(
     2,
     `Bridge program (clone ${program.clone}), CardSpender (${program.program}) and Spend ZoneRouter (${program.router}) on Moderato`,
