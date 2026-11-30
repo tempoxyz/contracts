@@ -23,8 +23,13 @@ const repositoryRoot = resolve(fileURLToPath(new URL('../../../..', import.meta.
 /** The Foundry project (the repository root), where verification reads its build. */
 const root = repositoryRoot
 const profilePath = (id: string) => resolve(repositoryRoot, 'profiles', id, 'profile.json')
-// The profile alone: a router release bump leaves the hosted record stale until it redeploys.
-const profile = loadEarnProfileForRead(profilePath('e2e-moderato'))
+// The profile alone: a router release bump leaves the hosted record stale until it redeploys. Its Zone
+// router and card program read the L1 during discovery, which these Zone-only checks leave out.
+const profile = {
+  ...loadEarnProfileForRead(profilePath('e2e-moderato')),
+  cards: null,
+  zoneRouter: null,
+}
 const rpcUrl = 'http://127.0.0.1:1'
 
 test('Zone verification without a Zone RPC names the variable and what it checks', async () => {
