@@ -191,11 +191,14 @@ describe('planRelease', () => {
   })
 
   test("the TS handler needs the network's declared SpenderFactory", () => {
-    expect(Object.values(bridgeSpenderFactories).every((factory) => factory === null)).toBe(true)
-    for (const chainId of [42431, 4217, 1337])
+    expect(bridgeSpenderFactories.mainnet).toBeNull()
+    for (const chainId of [4217, 1337])
       expect(() => planRelease('tempoSpend', chainId)).toThrow(
         `No Bridge SpenderFactory is declared for chain ${chainId}`,
       )
+    expect(planRelease('tempoSpend', 42431).parameters).toEqual({
+      factory: bridgeSpenderFactories.moderato,
+    })
   })
 })
 
@@ -520,7 +523,7 @@ describe('network releases', () => {
   test('a network takes every shared contract in order, the card releases only with a Bridge SpenderFactory', () => {
     const shared = ['core', 'rewards', 'erc4626Engine', 'zoneRouterFactory', 'sendSpender']
     expect(releaseKinds).toEqual([...shared, 'cardFactory', 'tempoSpend'])
-    expect(networkReleaseKinds('moderato')).toEqual(shared)
+    expect(networkReleaseKinds('moderato')).toEqual([...shared, 'cardFactory', 'tempoSpend'])
     expect(networkReleaseKinds('mainnet')).toEqual(shared)
     expect(() => networkReleaseKinds('devnet')).toThrow('Unknown hosted network devnet')
   })
@@ -592,10 +595,11 @@ describe('registry updates', () => {
   })
 
   test('records the shared router contracts under their own keys', () => {
-    const routers = run('moderato', {
-      releases: [release('moderato', 'zoneRouterFactory'), release('moderato', 'sendSpender')],
+    // Mainnet declares no Bridge SpenderFactory, so its router group has no card releases.
+    const routers = run('mainnet', {
+      releases: [release('mainnet', 'zoneRouterFactory'), release('mainnet', 'sendSpender')],
     })
-    const [factory, spender] = predictRelease(planRelease('sendSpender', 42431), bytecode)
+    const [factory, spender] = predictRelease(planRelease('sendSpender', 4217), bytecode)
     expect(registry([routers]).updates.map((update) => [update.key, update.address])).toEqual([
       ['zoneRouterFactory', factory!.address],
       ['sendSpender', spender!.address],
@@ -603,16 +607,27 @@ describe('registry updates', () => {
   })
 
   test('records the router factory only together with the releases bound to it', () => {
-    const partial = run('moderato', {
-      releases: [release('moderato', 'core'), release('moderato', 'zoneRouterFactory')],
+    const partial = run('mainnet', {
+      releases: [release('mainnet', 'core'), release('mainnet', 'zoneRouterFactory')],
       failed: { kind: 'sendSpender' },
     })
     const { updates, skipped } = registry([partial])
     expect(updates.map((update) => update.key)).toEqual(['earn'])
     expect(skipped).toContainEqual({
-      network: 'moderato',
+      network: 'mainnet',
       kind: 'zoneRouterFactory',
       reason: 'recorded only with zoneRouterFactory, sendSpender, which bind one ZoneRouterFactory',
+    })
+    // With a Bridge SpenderFactory the CardFactory is bound to the router factory too.
+    const moderato = run('moderato', {
+      releases: [release('moderato', 'zoneRouterFactory'), release('moderato', 'sendSpender')],
+      failed: { kind: 'cardFactory' },
+    })
+    expect(registry([moderato]).skipped).toContainEqual({
+      network: 'moderato',
+      kind: 'zoneRouterFactory',
+      reason:
+        'recorded only with zoneRouterFactory, sendSpender, cardFactory, which bind one ZoneRouterFactory',
     })
   })
 

@@ -10,6 +10,7 @@ export {
 export {
   loadDeploymentEnvironment,
   loadEarnProfile,
+  loadEarnProfileBundle,
   profileDeploymentPath,
   profileRepositoryRoot,
   resolveProfilePath,

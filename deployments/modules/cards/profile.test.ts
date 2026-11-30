@@ -71,11 +71,17 @@ describe('cards profile', () => {
     expect(() => parseCards(value, 'cards', factory)).toThrow(message)
   })
 
-  test('refuses a program on a network that declares no SpenderFactory', () => {
-    expect(declaredSpenderFactory(42431)).toBeNull()
+  test('reads the declared SpenderFactory and refuses a program on a network without one', () => {
+    expect(declaredSpenderFactory(42431)).toBe(
+      getAddress('0x9fde22D142C556a7963b1bB0FF84bfA246CE2C1e'),
+    )
+    expect(declaredSpenderFactory(4217)).toBeNull()
     expect(declaredSpenderFactory(1337)).toBeNull()
     expect(() =>
-      parseEarnDeploymentProfile({ ...base, cards: { provider: 'bridge', spenderId } }, options),
+      parseEarnDeploymentProfile(
+        { ...base, chainId: 4217, cards: { provider: 'bridge', spenderId } },
+        options,
+      ),
     ).toThrow(
       'profile.json.cards needs a Bridge SpenderFactory, and none is declared for this network',
     )

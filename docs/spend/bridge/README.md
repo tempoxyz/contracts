@@ -136,12 +136,12 @@ pnpm e2e:bridge             # from the repository root
 pnpm e2e:bridge -- --earn   # also the Earn spend steps and every router flow, on a local e2e-moderato stack
 ```
 
-Moderato uses the test program recorded in `e2e/spend/bridge/targets/moderato.json` and reads
-`TEMPO_API_KEY` and an admitted `CARDHOLDER_PRIVATE_KEY` from `e2e/spend/bridge/.env.moderato` (see
-`.env.example`). `--deploy` also needs `DEPLOYER_PRIVATE_KEY`, a test-only key that deploys a new
-test program and records it in `targets/moderato.json`. A run also needs it when the record has no
-program and router, which it then deploys and records, with `ROUTER_FACTORY` (the Moderato
-`ZoneRouterFactory` whose routers the program accepts), and to allow the Earn vault for the program.
+Moderato uses the card program and Spend router the `e2e-moderato` profile deploys
+([card programs](../../../profiles/README.md#card-programs)), read from its deployment record, and the
+program's settlement, program wallet and refund recipient from `e2e/spend/bridge/targets/moderato.json`.
+It reads `TEMPO_API_KEY` and an admitted `CARDHOLDER_PRIVATE_KEY` from
+`e2e/spend/bridge/.env.moderato` (see `.env.example`), and `DEPLOYER_PRIVATE_KEY`, the
+SpenderFactory's test governance key, to allow the Earn vault for the program.
 Zone 3 enforces account admission and a closed callback gateway. A plain run never changes its
 Portal: if the router, cardholder, program wallet or refund recipient lacks a role, the private
 steps report `BLOCKED` with the call to make and the run exits with code 3 after the public steps.
@@ -149,7 +149,7 @@ steps report `BLOCKED` with the call to make and the run exits with code 3 after
 sole owner of the threshold-1 Safe that is, as in Tempo Earn's deployment tooling.
 
 ```bash
-pnpm --filter e2e bridge:moderato   # --deploy re-records the program, --admit grants roles
+pnpm --filter e2e bridge:moderato   # --admit grants the Portal roles the run lacks
 ```
 
 ## Layout
