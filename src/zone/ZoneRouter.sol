@@ -254,14 +254,16 @@ contract ZoneRouter is IWithdrawalReceiver {
 
         bool spends = mode.enabledOps & OP_SPEND != 0;
         if (spends != (mode.spenders.length != 0)) revert InvalidSpenders();
-        // Not proved: i <= mode.spenders.length, and so the stored list's length, is not provable: the loop
-        // havocs the length of the memory struct's array (storage push in a loop over it).
+        /// @custom:invariant i <= mode.spenders.length
+        /// @custom:invariant _moreSpenderList.length == (i > _INLINE_SPENDERS ? i - _INLINE_SPENDERS : 0)
         /// @custom:invariant !_moreSpenders[address(0)]
         /// @custom:invariant forall uint256 j :: j < _moreSpenderList.length ==> _moreSpenderList[j] == mode.spenders[j + 4] && _moreSpenders[_moreSpenderList[j]]
         /// @custom:invariant forall uint256 j, uint256 k :: j < k && k < i ==> mode.spenders[j] != mode.spenders[k]
         for (uint256 i = 0; i < mode.spenders.length; i++) {
             address spender = mode.spenders[i];
             if (spender == address(0) || spender.code.length == 0) revert InvalidSpenders();
+            /// @custom:invariant j <= i
+            /// @custom:invariant forall uint256 m :: m < j ==> mode.spenders[m] != spender
             for (uint256 j = 0; j < i; j++) {
                 if (mode.spenders[j] == spender) revert InvalidSpenders();
             }
