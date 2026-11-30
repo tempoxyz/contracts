@@ -121,7 +121,12 @@ It resolves the profile's network with `pnpm profiles --network`, then runs in t
 `--validate-only`) and `TEMPO_API_KEY`, on the network's public RPC (private RPC credentials could appear in a failure's
 recorded message), in the `hosted-contracts-<network>`
 queue it shares with the deploy and release workflows. Its summary lists each case's status, and
-it uploads `e2e/.results/` as an artifact.
+it uploads `e2e/.results/` as an artifact. For `profiles/e2e-moderato/profile.json` with no
+`--group` or `--validate-only`, it also runs the testnet
+[Bridge card E2E](../spend/bridge/README.md) (`pnpm --filter e2e bridge:moderato`) in the same
+queue, with `END_USER_PRIVATE_KEY` as the cardholder and no SpenderFactory governance key. It never
+passes `--admit`: a Portal role the run lacks fails the job as blocked and lists the grant in the
+summary.
 
 `--local` deploys the profile on the disposable stack through the shared lifecycle, replacing only
 external dependencies (chain, venue or engine, TIP-403 policy, Zone ID, router assets and pool) with
