@@ -686,6 +686,11 @@ broadcast, `resubmit-verification` passes `--resubmit-verification` to the relea
 deploy, for a verifier entry that differs from the recorded deployment
 ([repair limits](#source-verification)).
 
+A broadcast takes `commit`, the full SHA its reviewed dry run built, which that run's summary prints,
+and refuses to start when `main` is any other commit: a merge between the dry run and the broadcast
+would otherwise deploy a build nobody reviewed, at new release addresses. Dry-run the new head and
+dispatch again with its SHA.
+
 Every step reconciles: existing release contracts are reused, and a profile deploy keeps what its
 record and the chain already hold, so a run on an unchanged `main` sends nothing and a rerun after a
 failure resumes. Each network's profile resume state (`deployment.pending.json`, `.earn/external/`,
