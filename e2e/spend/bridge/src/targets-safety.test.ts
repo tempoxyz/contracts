@@ -18,6 +18,7 @@ import {
   createPublicClient,
   http,
   pad,
+  getAddress,
   type Hex,
 } from 'viem'
 import { getNodeError } from 'viem/utils'
@@ -171,6 +172,19 @@ describe('assertReportBinding and saveRecord', () => {
 })
 
 describe('matchesRuntime', () => {
+  it('matches a 20-byte immutable address, as solar writes it', () => {
+    const account = getAddress(`0x${'ab'.repeat(20)}`)
+    const artifact = {
+      deployedBytecode: {
+        object: `0x73${'00'.repeat(20)}60` as Hex,
+        immutableReferences: { '1': [{ start: 1, length: 20 }] },
+      },
+    }
+    const code = `0x73${account.slice(2).toLowerCase()}60` as Hex
+    expect(Safety.matchesRuntime(code, artifact, [account])).toBe(true)
+    expect(Safety.matchesRuntime(code, artifact, [getAddress(`0x${'cd'.repeat(20)}`)])).toBe(false)
+  })
+
   it('requires exact reviewed runtime and complete immutable bindings, including repeated copies', () => {
     const object = `0x60${'00'.repeat(64)}61` as Hex
     const artifact = {
@@ -513,15 +527,13 @@ function provenanceFixture() {
   const cardFactory = [program.routerFactory]
   const provider = [program.factory, program.spenderId, program.clone]
   const spender = [program.provider, program.routerFactory, program.clone]
-  const artifacts = {
-    cards: {
-      ZoneRouterFactory: artifact([]),
-      CardFactory: artifact(cardFactory),
-      BridgeProvider: artifact(provider),
-      CardSpender: artifact(spender),
-    },
-    router: { ZoneRouterFactory: artifact([]) },
+  const cards = {
+    ZoneRouterFactory: artifact([]),
+    CardFactory: artifact(cardFactory),
+    BridgeProvider: artifact(provider),
+    CardSpender: artifact(spender),
   }
+  const artifacts = { cards, releasedCards: cards, router: { ZoneRouterFactory: artifact([]) } }
   const codes: Record<string, Hex> = {
     [program.routerFactory]: runtime([]),
     [program.cardFactory]: runtime(cardFactory),

@@ -120,7 +120,8 @@ export function matchesRuntime(
       if (
         !Number.isInteger(start) ||
         start < 0 ||
-        length !== 32 ||
+        // solc writes every immutable as a 32-byte word; solar writes an address as its 20 bytes.
+        (length !== 32 && length !== 20) ||
         2 * (start + length) + 2 > code.length
       )
         return false
@@ -130,7 +131,7 @@ export function matchesRuntime(
       }
       const begin = 2 + start * 2
       const end = begin + length * 2
-      const current = `0x${code.slice(begin, end)}`.toLowerCase()
+      const current = pad(`0x${code.slice(begin, end)}`).toLowerCase()
       if (value !== undefined && current !== value) return false
       value = current
       actual = actual.slice(0, begin) + object.slice(begin, end).toLowerCase() + actual.slice(end)
