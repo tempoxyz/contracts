@@ -133,6 +133,9 @@ describe('deploy workflow', () => {
     const missing = run({ BROADCAST: 'true', COMMIT: '' })
     expect(missing.status).toBe(1)
     expect(missing.stdout).toContain('A broadcast needs commit')
+    // The refusal never offers main's SHA, which would pass without a dry run of it.
+    expect(missing.stdout).not.toContain(sha)
+    expect(workflow).toContain(`"$BROADCAST" != 'true' && "$JOB_STATUS" == 'success'`)
     // A dry run also refuses a commit main has moved past, so the plan matches what is reviewed.
     expect(run({ BROADCAST: 'false', COMMIT: 'b'.repeat(40) }).status).toBe(1)
   })

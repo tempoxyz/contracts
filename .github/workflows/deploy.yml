@@ -81,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$BROADCAST" == 'true' && -z "$COMMIT" ]]; then
-            echo "::error title=Deploy::A broadcast needs commit: the full SHA its dry run built ($GITHUB_SHA is main now)"
+            echo "::error title=Deploy::A broadcast needs commit: the full SHA a successful dry run's summary names"
             exit 1
           fi
           if [[ -n "$COMMIT" && "$COMMIT" != "$GITHUB_SHA" ]]; then
@@ -211,10 +211,13 @@ jobs:
 
       - name: Summarize
         if: ${{ always() }}
+        env:
+          JOB_STATUS: ${{ job.status }}
         run: |
           {
             echo "## Stack on ${NETWORK} · $([[ "$BROADCAST" == 'true' ]] && echo broadcast || echo dry run) · ${GITHUB_SHA::7}"
-            if [[ "$BROADCAST" != 'true' ]]; then
+            # Only a dry run that planned every step names a commit to broadcast.
+            if [[ "$BROADCAST" != 'true' && "$JOB_STATUS" == 'success' ]]; then
               echo
               echo "To broadcast this plan, dispatch with commit \`${GITHUB_SHA}\`."
             fi
