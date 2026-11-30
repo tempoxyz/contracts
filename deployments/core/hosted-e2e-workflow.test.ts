@@ -193,7 +193,8 @@ describe('running the Bridge card E2E', () => {
       let status = 0
       let stdout = ''
       try {
-        stdout = execFileSync('bash', ['-c', step('Run the Bridge card E2E')], {
+        // As the runner's default shell runs it: bash -e.
+        stdout = execFileSync('bash', ['-e', '-c', step('Run the Bridge card E2E')], {
           cwd: temp,
           encoding: 'utf8',
           stdio: 'pipe',

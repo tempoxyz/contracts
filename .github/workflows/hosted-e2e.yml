@@ -204,7 +204,8 @@ jobs:
           CARDHOLDER_PRIVATE_KEY: ${{ secrets.END_USER_PRIVATE_KEY }}
           TEMPO_API_KEY: ${{ secrets.TEMPO_API_KEY }}
         run: |
-          set -uo pipefail
+          # The runner starts bash with -e; turn it off so a blocked run (exit 3) reaches the summary.
+          set -u +e -o pipefail
           # Like the e2e job's third-party cases, the run is blocked, not failed, without the end user.
           if [[ -z "$CARDHOLDER_PRIVATE_KEY" ]]; then
             echo '::warning title=Bridge card E2E blocked::factory-release-moderato has no END_USER_PRIVATE_KEY for the cardholder'
