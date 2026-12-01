@@ -377,11 +377,11 @@ abstract contract EarnAccountingHandler is Test {
         _checkPrice(a0, s0, 0, label);
     }
 
-    /// @dev Value per EarnShare from the vault's own views, counting fee EarnShare a checkpoint would mint, may fall
-    ///      only by rounding worth less than one engine share and one asset unit across the supply after the action:
-    ///      the vault floors an entry's managed share count and the engine floors its valuation. Losses are exempt,
-    ///      and fee checkpoints are checked against the high-water mark instead, so fee EarnShare an action's own
-    ///      checkpoint minted (`feeEarnShares`, which can charge accrual that was still waiting) is left out.
+    /// @dev Value per EarnShare from the vault's own views may fall only by rounding worth less than one engine share
+    ///      and one asset unit across the supply after the action: the vault floors an entry's managed share count and
+    ///      the engine floors its valuation. Losses are exempt, and fee checkpoints are checked against the high-water
+    ///      mark instead, so fee EarnShare an action's own checkpoint minted (`feeEarnShares`) is left out. Every
+    ///      action runs after a checkpoint that left nothing to charge, so its supply holds no fee it has not minted.
     function _checkPrice(uint256 a0, uint256 s0, uint256 feeEarnShares, string memory label) internal {
         if (s0 == 0) return;
         (uint256 a1, uint256 s1,) = _snapshot();
@@ -502,10 +502,10 @@ abstract contract EarnAccountingHandler is Test {
         s.totalClaimable = fees.totalClaimableEarnShares();
     }
 
-    /// @dev The vault's assets, its supply with the fee EarnShare a checkpoint would mint, and the total claimable.
+    /// @dev The vault's assets, its EarnShare supply, and the total claimable.
     function _snapshot() internal view returns (uint256 assets, uint256 supply, uint256 claimable) {
-        supply = core.totalEarnShares() + fees.previewAccruedFees().totalFeeEarnShares;
-        assets = core.totalEarnShares() == 0 ? 0 : core.totalAssets();
+        supply = core.totalEarnShares();
+        assets = supply == 0 ? 0 : core.totalAssets();
         claimable = fees.totalClaimableEarnShares();
     }
 
