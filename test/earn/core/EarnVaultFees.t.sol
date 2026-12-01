@@ -375,6 +375,40 @@ contract EarnVaultFeesTest is Test {
         assertEq(fees.highWaterMark(), 1_499_999_997_500_000_012_500_000);
     }
 
+    function testLaterVenueShareDepositDoesNotMakeDustEntryPrincipalFeeable() public {
+        _deployWithEngineShareDecimals(_fixedConfig(fixedRecipient, 1_000), 6, 18);
+
+        vm.startPrank(user);
+        asset.approve(address(venue), 2e6);
+        assertEq(venue.deposit(2e6, user), 2e18);
+        venue.approve(address(engine), 1e12);
+        vm.stopPrank();
+        asset.mint(address(venue), 1e6);
+
+        vm.prank(user);
+        assertEq(earnVault.depositVenueShares(1e12, user, 1), 1);
+        assertEq(earnVault.totalAssets(), 1);
+        assertEq(fees.highWaterMark(), 1e6 * VALUE_PRECISION);
+
+        // The in-kind entry is priced at the dust pool's anchor, so its venue shares carry their full value per
+        // EarnShare, above the mark the floored dust value left.
+        vm.startPrank(secondUser);
+        asset.approve(address(venue), 300e6);
+        uint256 venueShares = venue.deposit(300e6, secondUser);
+        venue.approve(address(engine), venueShares);
+        earnVault.depositVenueShares(venueShares, secondUser, 1);
+        vm.stopPrank();
+
+        FeePreview memory preview = fees.previewAccruedFees();
+        assertEq(preview.positiveAccrualAssets, 0);
+        assertEq(preview.totalFeeAssets, 0);
+        // The pooled value, as for a plain deposit: the entry raised the mark instead of becoming yield.
+        assertEq(fees.highWaterMark(), 1_499_999_997_500_000_012_500_000);
+        (uint256 feeAssets, uint256 feeEarnShares) = earnVault.accrueFees();
+        assertEq(feeAssets, 0);
+        assertEq(feeEarnShares, 0);
+    }
+
     function testPreviewRedeemIncludesPendingFeeDilutionAndMatchesRedeem() public {
         _deposit(user, 100 ether);
         asset.mint(address(venue), 20 ether);
@@ -798,6 +832,29 @@ contract EarnVaultFeesTest is Test {
         assertGt(fees.claimableEarnShares(fixedRecipient), 0);
     }
 
+    function testFeeConfigOnZeroFeeVaultStartsBaselinesAtCurrentValue() public {
+        FeeConfig memory noFees;
+        _deploy(noFees);
+        _deposit(user, 100 ether);
+        asset.mint(address(venue), 10 ether);
+        assertFalse(fees.feesActive());
+        assertFalse(fees.feesDisabled());
+
+        // Growth earned while the configuration charged nothing stays uncharged: the first charging configuration
+        // starts both baselines at the current value per EarnShare.
+        earnVault.setFeeConfig(_fixedConfig(fixedRecipient, 1_000));
+        assertEq(fees.highWaterMark(), 1.1 ether * VALUE_PRECISION);
+        (uint256 feeAssets, uint256 feeEarnShares) = earnVault.accrueFees();
+        assertEq(feeAssets, 0);
+        assertEq(feeEarnShares, 0);
+        assertEq(fees.claimableEarnShares(fixedRecipient), 0);
+
+        // Only growth after the change is charged.
+        asset.mint(address(venue), 11 ether);
+        (feeAssets,) = earnVault.accrueFees();
+        assertApproxEqAbs(feeAssets, 1.1 ether, 2);
+    }
+
     function testConfigurationIsOperatorOnlyAndClaimsAreBounded() public {
         vm.prank(address(0xBAD));
         vm.expectRevert(EarnVault.NotOperator.selector);
@@ -1061,6 +1118,18 @@ contract EarnVaultDistributorTest is Test {
         asset.mint(address(venue), 10 ether);
         earnVault.accrueFees();
         assertGt(fees.claimableEarnShares(NEW_RECIPIENT), 0);
+    }
+
+    function testExecuteWithoutScheduledUpdateRevertsAndKeepsDistributorFee() public {
+        _deposit(100 ether);
+        vm.expectRevert(EarnVault.DistributorFeeUpdateNotPending.selector);
+        earnVault.executeDistributorFeeUpdate();
+
+        (address recipient, uint16 rateBps) = earnVault.distributorFee();
+        assertEq(recipient, DISTRIBUTOR_RECIPIENT);
+        assertEq(rateBps, 4_000);
+        assertEq(fees.currentFeeConfigId(), 1);
+        assertEq(fees.feeConfig(1).fixedFees[0].account, DISTRIBUTOR_RECIPIENT);
     }
 
     function testEitherAuthorityCannotExceedAggregateFixedFeeLimit() public {
