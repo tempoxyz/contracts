@@ -544,7 +544,7 @@ async function localEarn(
       earnShare: state.earnShare,
       funder: state.stablecoinFixture,
     },
-    { DEPLOYER_PRIVATE_KEY: inputs.deployerPk },
+    { BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY: inputs.deployerPk },
   )
   if (!earn) throw new Error('the local Earn stack is not ready for the program')
   return {
