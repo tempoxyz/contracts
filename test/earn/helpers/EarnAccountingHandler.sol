@@ -107,6 +107,11 @@ abstract contract EarnAccountingHandler is Test {
     /// @dev Engine errors an action may revert with: rejected or unpriceable amounts and the like.
     function _engineAllows(bytes memory reason) internal view virtual returns (bool);
 
+    /// @dev Whether the engine may refuse to quote an exact withdrawal of a valid amount, which skips the action.
+    function _engineRefusesQuote(bytes memory) internal view virtual returns (bool) {
+        return false;
+    }
+
     /// @dev Assets an atomic deposit and exit may return above the deposit, read before it: value the engine holds
     ///      for no one or a venue's carried rounding credit. Zero unless an engine says otherwise.
     function _roundTripSlack() internal view virtual returns (uint256) {
@@ -154,6 +159,7 @@ abstract contract EarnAccountingHandler is Test {
         uint256 maxAssets = _previewRedeem(balance);
         if (maxAssets == 0) return;
         assets = bound(assets, 1, maxAssets);
+        if (!_quotable(assets)) return;
         (uint256 a0, uint256 s0, uint256 c0) = _snapshot();
         vm.prank(actor);
         try core.withdrawExact(assets, actor, balance) { }
@@ -197,8 +203,8 @@ abstract contract EarnAccountingHandler is Test {
         if (minted == 0) return;
         _modeledCheckpoint();
         uint256 quoted = _previewRedeem(minted);
-        if (quoted != 0) {
-            uint256 target = bound(fraction, 1, quoted);
+        uint256 target = quoted == 0 ? 0 : bound(fraction, 1, quoted);
+        if (target != 0 && _quotable(target)) {
             vm.prank(actor);
             try core.withdrawExact(target, actor, minted) { }
             catch (bytes memory reason) {
@@ -275,9 +281,19 @@ abstract contract EarnAccountingHandler is Test {
         if (claimable == 0) return;
         amount = bound(amount, 1, claimable);
         uint256 totalBefore = fees.totalClaimableEarnShares();
+        uint256 heldBefore = earnShare.balanceOf(recipient);
         vm.prank(recipient);
-        fees.claim(recipient, amount);
+        // The amount is within the recipient's recorded claim, so any revert is unexpected.
+        try fees.claim(recipient, amount) { }
+        catch (bytes memory reason) {
+            _record(reason);
+            return;
+        }
         if (fees.totalClaimableEarnShares() != totalBefore - amount) _fail("claim moved the total by another amount");
+        if (fees.claimableEarnShares(recipient) != claimable - amount) {
+            _fail("claim moved the claim by another amount");
+        }
+        if (earnShare.balanceOf(recipient) != heldBefore + amount) _fail("claim paid another amount");
     }
 
     // Checks.
@@ -312,13 +328,15 @@ abstract contract EarnAccountingHandler is Test {
                 _fail("checkpoint charged accrual the model leaves waiting");
             }
             if (fees.highWaterMark() != s.mark) _fail("non-charging checkpoint moved the high-water mark");
+            _checkWaitingTarget(s);
             return false;
         }
-        if (m.capped) _capped(m, s);
         if (feeEarnShares != m.feeEarnShares) _fail("fee EarnShare differs from the model");
         for (uint256 i = 0; i < 3; i++) {
-            uint256 credited = fees.claimableEarnShares(recipients[i]) - s.claimable[i];
-            if (credited != m.earnShares[i]) _fail("a recipient's fee EarnShare differs from the model");
+            uint256 claimable = fees.claimableEarnShares(recipients[i]);
+            if (claimable < s.claimable[i] || claimable - s.claimable[i] != m.earnShares[i]) {
+                _fail("a recipient's fee EarnShare differs from the model");
+            }
         }
         if (fees.totalClaimableEarnShares() != s.totalClaimable + feeEarnShares) {
             _fail("total claimable moved by other than the fee EarnShare minted");
@@ -353,13 +371,28 @@ abstract contract EarnAccountingHandler is Test {
         // Fees never take the value per EarnShare below the high-water mark they were charged above.
         if (postFee < s.mark) _fail("fee checkpoint took the value per EarnShare below the old high-water mark");
         if (mark > postFee) _fail("high-water mark above the post-fee value");
-        // The new mark values the post-fee supply at no less than the old mark's value plus the charged accrual.
-        if (mark * supplyAfter < s.mark * s.supply + m.accrual * valueScale) {
-            _fail("high-water mark moved by less than the charged accrual");
-        }
+        // The mark moves by the charged accrual: the old mark's value of the supply plus the accrual, over the
+        // post-fee supply, each part rounded up, and at most the post-fee value. Accrual left uncharged stays above it.
+        uint256 expectedMark = Math.mulDiv(s.mark, s.supply, supplyAfter, Math.Rounding.Ceil)
+            + Math.mulDiv(m.accrual, valueScale, supplyAfter, Math.Rounding.Ceil);
+        if (expectedMark > postFee) expectedMark = postFee;
+        if (mark != expectedMark) _fail("high-water mark differs from the model");
+        // A target grown to below the new mark restarts there, now.
         uint256 target = _targetAt(s.base, s.startedAt);
-        uint256 expectedBase = mark > target ? mark : s.base;
-        if (fees.targetBase() != expectedBase) _fail("target base differs from the model");
+        bool restarts = mark > target;
+        if (fees.targetBase() != (restarts ? mark : s.base)) _fail("target base differs from the model");
+        if (fees.targetStartedAt() != (restarts ? block.timestamp : s.startedAt)) {
+            _fail("target start differs from the model");
+        }
+    }
+
+    /// @dev A checkpoint that charges nothing restarts the target only at a value above it, at most the high-water
+    ///      mark. Under the one configuration here the target restarts at the mark and grows from it, so it is never
+    ///      below the mark and a checkpoint that charges nothing leaves it as it was.
+    function _checkWaitingTarget(FeeState memory s) internal {
+        if (fees.targetBase() != s.base || fees.targetStartedAt() != s.startedAt) {
+            _fail("non-charging checkpoint moved the target");
+        }
     }
 
     /// @dev Models the second checkpoint of a contribution: the assets after it over the supply before it. Returns
@@ -387,7 +420,8 @@ abstract contract EarnAccountingHandler is Test {
         (uint256 a1, uint256 s1,) = _snapshot();
         s1 -= feeEarnShares;
         if (s1 == 0) return;
-        uint256 tolerance = IEarnEngine(engine).valueOf(2) + 2;
+        // One engine share's value rounded up (valueOf floors it, so it may be just under) plus one asset unit.
+        uint256 tolerance = IEarnEngine(engine).valueOf(1) + 2;
         if (Math.mulDiv(a1 + tolerance, s0, s1) < a0) _fail(string.concat(label, " lowered the value per EarnShare"));
     }
 
@@ -420,9 +454,9 @@ abstract contract EarnAccountingHandler is Test {
         uint256 fixedFees = m.feeAssets[0] + m.feeAssets[1];
         if (fixedFees > m.accrual) {
             // Carried units would charge the fixed fees past the accrual, so they are cut to it and leave nothing
-            // for the excess fee; which slot keeps a unit is read back in {_capped}.
-            m.capped = true;
-            return m;
+            // for the excess fee.
+            _capFixed(m, fixedFees);
+            fixedFees = m.accrual;
         }
 
         uint256 target = _targetAt(s.base, s.startedAt);
@@ -441,26 +475,25 @@ abstract contract EarnAccountingHandler is Test {
         _split(m, s.assets, s.supply);
     }
 
-    /// @dev Fixed fees cut to the accrual: each fixed slot's fee is what its remainder no longer carries, and they sum
-    ///      to the accrual, each at most its uncut fee.
-    function _capped(Model memory m, FeeState memory s) internal {
-        uint64 configId = fees.currentFeeConfigId();
-        uint256 total;
+    /// @dev Cuts the two fixed fees to the accrual by largest remainder: each takes its proportional share rounded
+    ///      down, and the unit left over goes to the slot with the larger fractional part (the later slot on a tie)
+    ///      that was cut. The unpaid units stay in each slot's remainder, which {_ledger} checks.
+    function _capFixed(Model memory m, uint256 uncapped) internal pure {
+        m.capped = true;
+        uint256[2] memory cut;
+        uint256[2] memory rank;
         for (uint256 i = 0; i < 2; i++) {
-            uint256 carried = s.remainders[i] + m.slotOwedBps[i];
-            uint256 remainder = fees.feeRemainder(configId, uint8(i));
-            if (remainder > carried || (carried - remainder) % BPS != 0) {
-                _fail("a capped slot's remainder moved by other than whole units");
-                return;
-            }
-            uint256 fee = (carried - remainder) / BPS;
-            if (fee > m.feeAssets[i]) _fail("a capped slot was charged more than its uncut fee");
-            m.feeAssets[i] = fee;
-            total += fee;
+            cut[i] = m.feeAssets[i] * m.accrual / uncapped;
+            rank[i] = m.feeAssets[i] * m.accrual % uncapped;
         }
-        if (total != m.accrual) _fail("capped fixed fees do not sum to the accrual");
-        m.totalFeeAssets = total;
-        _split(m, s.assets, s.supply);
+        if (cut[0] + cut[1] < m.accrual) {
+            bool firstCut = cut[0] != m.feeAssets[0];
+            bool secondCut = cut[1] != m.feeAssets[1];
+            if (secondCut && (!firstCut || rank[1] >= rank[0])) cut[1] += 1;
+            else cut[0] += 1;
+        }
+        m.feeAssets[0] = cut[0];
+        m.feeAssets[1] = cut[1];
     }
 
     function _split(Model memory m, uint256 assets, uint256 supply) internal pure {
@@ -509,11 +542,22 @@ abstract contract EarnAccountingHandler is Test {
         claimable = fees.totalClaimableEarnShares();
     }
 
-    function _previewRedeem(uint256 shares) internal view returns (uint256) {
+    /// @dev Whether an exact withdrawal of `assets` can be quoted. A refusal the engine documents skips the action;
+    ///      any other revert is recorded.
+    function _quotable(uint256 assets) internal returns (bool) {
+        try core.previewWithdraw(assets) returns (uint256) {
+            return true;
+        } catch (bytes memory reason) {
+            if (!_engineRefusesQuote(reason)) _record(reason);
+        }
+    }
+
+    /// @dev The quote for held EarnShare never reverts here, so a revert is recorded and quotes nothing.
+    function _previewRedeem(uint256 shares) internal returns (uint256) {
         try core.previewRedeem(shares) returns (uint256 assets) {
             return assets;
-        } catch {
-            return 0;
+        } catch (bytes memory reason) {
+            _record(reason);
         }
     }
 

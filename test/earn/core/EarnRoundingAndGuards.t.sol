@@ -218,10 +218,13 @@ contract EarnRoundingAndGuardsTest is Test {
         core.accrueFees();
 
         uint256 totalBefore = fees.totalClaimableEarnShares();
+        uint256[2] memory claimableBefore = [fees.claimableEarnShares(FIXED_A), fees.claimableEarnShares(FIXED_B)];
         vm.recordLogs();
         vm.prank(user);
         core.cancelRedeem(requestId, 1);
         (uint256[2] memory feeAssets, uint256[2] memory earnShares) = _cancellationAllocations(vm.getRecordedLogs());
+        assertEq(fees.claimableEarnShares(FIXED_A), claimableBefore[0] + earnShares[0]);
+        assertEq(fees.claimableEarnShares(FIXED_B), claimableBefore[1] + earnShares[1]);
 
         uint256 total = earnShares[0] + earnShares[1];
         assertGt(feeAssets[0], 0);
@@ -267,6 +270,7 @@ contract EarnRoundingAndGuardsTest is Test {
         for (uint256 i = start; i < logs.length; i++) {
             if (logs[i].topics[0] != allocated) continue;
             address recipient = address(uint160(uint256(logs[i].topics[2])));
+            require(recipient == FIXED_A || recipient == FIXED_B, "configured recipient");
             uint256 slot = recipient == FIXED_A ? 0 : 1;
             (feeAssets[slot], earnShares[slot]) = abi.decode(logs[i].data, (uint256, uint256));
             found += 1;

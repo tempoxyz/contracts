@@ -93,8 +93,9 @@ contract HoldAccountingHandler is EarnAccountingHandler {
         return true;
     }
 
-    function _engineAllows(bytes memory reason) internal pure override returns (bool) {
-        return bytes4(reason) == HoldEngine.InvalidAmount.selector;
+    /// @dev The vault never asks the engine for zero or for more than it holds, so no engine error is expected.
+    function _engineAllows(bytes memory) internal pure override returns (bool) {
+        return false;
     }
 }
 
@@ -128,22 +129,27 @@ contract PropAMMAccountingHandler is EarnAccountingHandler {
         return true;
     }
 
-    /// @dev The venue carries the engine's rounding credit into its next trade. The credit stays below the highest
-    ///      price it traded at, at most 3 here, so a trip can return less than three quote units above its deposit.
+    /// @dev The venue carries the engine's rounding credit, in quote units times the oracle's 1e8, into its next
+    ///      trade. The credit stays below the price, at most 3e8 here, so a trip can return at most two whole quote
+    ///      units above its deposit.
     function _roundTripSlack() internal pure override returns (uint256) {
-        return 3;
+        return 2;
     }
 
     function _afterWarp() internal override {
         oracle.set(oracle.price(), block.timestamp);
     }
 
-    /// @dev An amount too small to buy one base unit, or to sell for one quote unit, is refused by the engine or,
-    ///      as a trade paying nothing, by the venue.
+    /// @dev An exact withdrawal the venue's carried credit already covers needs no base, which the engine refuses
+    ///      to quote.
+    function _engineRefusesQuote(bytes memory reason) internal pure override returns (bool) {
+        return bytes4(reason) == PropAMMEngine.InvalidAmount.selector;
+    }
+
+    /// @dev An amount too small to buy one base unit is refused by the engine's quote check, and a sale paying
+    ///      nothing by the venue.
     function _engineAllows(bytes memory reason) internal pure override returns (bool) {
-        bytes4 selector = bytes4(reason);
-        return selector == PropAMMEngine.QuoteMismatch.selector || selector == PropAMMEngine.InvalidAmount.selector
-            || selector == PropAMMEngine.InsufficientBacking.selector
+        return bytes4(reason) == PropAMMEngine.QuoteMismatch.selector
             || keccak256(reason) == keccak256(abi.encodeWithSignature("Error(string)", "limit"));
     }
 }
