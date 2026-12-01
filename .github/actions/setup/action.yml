@@ -35,7 +35,7 @@ runs:
       run: scripts/solidity-deps.sh
 
     - if: inputs.forge-cache != ''
-      uses: tempoxyz/gh-actions/actions/setup-foundry@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+      uses: tempoxyz/gh-actions/actions/setup-foundry@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
       with:
         version: v1.8.6
         # Foundry's RPC cache (~/.foundry/cache) follows the caches input like every other cache.
@@ -47,7 +47,7 @@ runs:
         scope: ${{ inputs.forge-cache }}
 
     - if: inputs.node == 'true'
-      uses: tempoxyz/gh-actions/vendor/pnpm/action-setup@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+      uses: tempoxyz/gh-actions/vendor/pnpm/action-setup@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
 
     # The installed workspace, keyed by the install filter, the lockfile, the workspace install
     # policy, and the Node version. A hit skips the pnpm store and the install.
