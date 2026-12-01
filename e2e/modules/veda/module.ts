@@ -69,6 +69,7 @@ export const cases: readonly E2eCase[] = [
     default: false,
     launch: true,
     requiredCapabilities: ['asyncRedeem'],
+    requiredEngineHooks: ['queueSolver'],
     coverage: { 'queued-redeem': ['positive', 'recovery'] },
     async run(context) {
       await cancelTrackedRequest(context)

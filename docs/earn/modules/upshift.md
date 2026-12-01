@@ -3,8 +3,9 @@
 This page owns `UpshiftEngine` and `UpshiftRedeemReceiver`: their valuation, immediate and queued
 exits, authorities, failure modes, deployment, and tests. The shared engine contract is in
 [yield engines](../integrations/engines.md). Neither contract is covered by a completed audit
-([audits](../../audits.md#coverage)), and the engine has no registry kind, so the lifecycle,
-localnet, and E2E cannot deploy it.
+([audits](../../audits.md#coverage)). Its registry kind is `upshift`
+([definition](../../../deployments/modules/earn/engines/upshift.ts)), so the lifecycle binds an
+existing engine and localnet and E2E deploy it over a local fixture vault.
 
 `UpshiftEngine` ([source](../../../src/earn/engines/upshift/UpshiftEngine.sol)) holds the receipt
 tokens of one Upshift (August) tokenized vault for one EarnVault. The vault is not ERC-4626: it
@@ -149,6 +150,25 @@ a symbol; deploy the EarnVault with it as an existing engine; then the setup own
 vault's. Add the engine to the vault's sender whitelist before opening deposits when the vault
 enforces one. Set `maxNavAge` above the vault's NAV reporting interval, or deposits stop between
 reports.
+
+A profile names the deployed engine as `{ "kind": "upshift", "address": … }`. The lifecycle's
+binding inspection checks that the engine's vault reports its asset and receipt token, and reports
+deposits blocked while the vault's NAV report is older than `maxNavAge`. The lifecycle sends the
+engine one base unit, which keeps its base-asset balance slot nonzero as deposits pass through; no
+engine read counts it. Deposit quotes invert the vault's redemption value before fees, since the
+vault exposes no deposit preview.
+
+### Local fixture
+
+Localnet deploys
+[`LocalUpshiftVault`](../../../script/earn/local/contracts/LocalUpshift.sol): a fee-free vault
+over the base asset with a one-day redemption lag, operated by the deployer, that follows the same
+queue rules as the Solidity test fixture. The engine belongs to a separate setup owner, so every
+Upshift stack exercises the `bind-core` handoff. The
+[`upshift-queued-redeem`](../../../e2e/modules/upshift/module.ts) case requests a queued exit,
+checks that it cannot settle before the vault pays and stays open, has the E2E operator pay the
+date as the vault's operator, and settles it from an outside account to the stored receiver for
+exactly what the vault paid.
 
 ## Tests
 
