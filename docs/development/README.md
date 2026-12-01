@@ -187,7 +187,7 @@ pnpm solar-verify check --include-slow                 # everything, as the full
 included), when a function the baseline does not list fails to verify, or when an accepted function
 fails an obligation the baseline does not list. It warns when a result improves, so the baseline can
 be tightened. It allows each function twice the baseline's limit, so a slower machine does not fail
-proofs that pass. EarnFees, VedaEngine and EarnMerkleRewardDistributor take hours as a whole and run only
+proofs that pass. EarnFees and EarnMerkleRewardDistributor take hours as a whole and run only
 in the full check.
 
 After a change that improves or deliberately gives up a result, rewrite that contract's entry and
@@ -204,6 +204,74 @@ To move to a newer verifier, write its commit to `solar-verify.lock`, rebuild, r
 for results that got worse, and commit both. Until every contract has rerun, the baseline keeps the
 old commit, which `check` and `plan` refuse. A verifier error (a crash, or no result) fails
 `update` and is never recorded.
+
+## Nightly checks
+
+[`nightly.yml`](../../.github/workflows/nightly.yml) runs every night and on demand, and is not a
+required check.
+
+### Deep fuzz
+
+Two jobs run the Forge tests under the `audit` profile (10,000 fuzz runs, 512 invariant runs of
+depth 128): the default scope (Earn and the Zone router on the plain EVM) and the spend scope (the
+`spend-ci` tests on Tempo's hardfork). The seed is the UTC date unless a manual run names one; the
+job summary prints the command that reproduces a failure:
+
+```bash
+FOUNDRY_PROFILE=audit forge test --fuzz-seed 20261201
+FOUNDRY_PROFILE=audit forge test --fuzz-seed 20261201 --hardfork tempo:T8 --match-path 'test/spend/**' --no-match-path 'test/earn/**'
+```
+
+### Mutation testing
+
+[`pnpm mutation`](../../deployments/mutation/mutation.ts) changes one contract at a time in a
+scratch copy of the repository and checks that something notices. Its mutants delete a revert guard
+(an `if` that only reverts, or a `require`: `GDL`), flip a rounding direction (`Math.mulDiv`
+with and without `Math.Rounding.Ceil`, or an `xUp` helper and its `x` twin: `ROUND`), or
+replace a relational (`ROR`) or logical (`LCR`) operator; assembly and `_spec*` helpers are left
+alone. Each mutant is built (after one forced build of the copy) and run against its domain's tests
+and those of the domains that import it (Earn: `test/earn`, `test/zone`, `test/spend`; Zone:
+`test/zone`, `test/spend`; spend: `test/spend`), with a fixed fuzz seed and short campaigns. A
+mutant those tests miss is run through `solar-verify` in each function the
+[proof baseline](#proof-baseline) verifies that can reach it; a counterexample kills it, a timeout does
+not. A mutant that compiles to the original bytecode is equivalent and does not count.
+
+[`test/mutation-survivors.json`](../../test/mutation-survivors.json) names the seeded contracts,
+those every mutant has run for, and lists their accepted survivors, each with its contract,
+function, mutation and a short reason (an unreachable defensive check, an equivalent rewrite, a
+property no test can observe). A mutation names its operator, edit and source line, without line
+numbers, so unrelated edits keep it stable.
+
+```bash
+pnpm mutation list --contract ZoneRouter                     # the mutants, without running them
+pnpm mutation check --contract ZoneRouter                    # every mutant of one contract
+pnpm mutation check --contract EarnVault --max-mutants 100 --seed 7
+pnpm mutation update --contract ZoneRouter                   # rewrite that contract's entries
+```
+
+`check` refuses a contract that is not seeded, fails on a survivor the file does not list, and warns
+on an entry whose mutant is now killed or no longer generated. `update` drops those entries, seeds a
+contract once every mutant of it has run (a sampled run of an unseeded contract records nothing), and
+adds new survivors with an empty reason,
+which `check` refuses until each has one: kill a survivor with a test where it matters, and accept
+it only with the reason it cannot or need not be killed. `--max-mutants` takes every guard deletion
+first, then rounding flips, then operators, sampling the operator that overflows the budget by
+`--seed`. Both commands need the pinned `solar-verify` ([formal specifications](#formal-specifications))
+unless run with `--no-verify`, which overstates survivors.
+
+The nightly run mutates the seeded contracts whose import closure or suites changed since its last
+successful scheduled run (every seeded contract for a change to the mutation tooling, the survivors
+file, or the build configuration), up to 150 mutants each with the date as the seed, one job per
+contract; `plan` warns about the contracts it skips because they are not seeded. A manual run takes
+the contracts (a JSON array, empty for every seeded one), the budget (0 for every mutant) and the
+seed.
+
+The first seeds ran every mutant of CardSpender, EarnContributionController, SendSpender,
+SingleZoneEarnRouter and ZoneRouter: a reason that starts with `untested:` records a mutant no test
+kills yet, as the proof baseline records a proof that fails today. A test that kills one turns its
+entry into a warning, and `update` drops it. Seed another contract with
+`pnpm mutation update --contract <name>` (every mutant, a few seconds each, and up to
+`--verify-seconds` per proof for those the tests miss) and write a reason for each entry it adds.
 
 ## Test map
 
@@ -239,6 +307,7 @@ ruleset also requires `Actions security / Scan GitHub Actions / Scan GitHub Acti
 | `verify.yml`              | Called by Pull Request and Main; manual                                                                                               | Contracts (Earn and the Zone router), PropAMM fixture, Symbolic, TypeScript checks, and TypeScript tests, under `FOUNDRY_PROFILE=ci`                                                                                                                                                                                                                                        |
 | `solar-verify.yml`        | Called by Pull Request and Solar verify (full)                                                                                        | The [proof baseline](#proof-baseline) check, one job per contract: on a pull request, the contracts the change can affect apart from the slow ones (passing when there are none); otherwise every contract                                                                                                                                                                  |
 | `solar-verify-full.yml`   | Push to `main`; nightly; manual                                                                                                       | Solar verify over every contract, the slow ones included; not a required check                                                                                                                                                                                                                                                                                              |
+| `nightly.yml`             | Nightly; manual                                                                                                                       | The [nightly checks](#nightly-checks): Forge tests under the `audit` profile with a daily seed, and mutation testing of the contracts changed since the last successful scheduled run; not a required check                                                                                                                                                                 |
 | `local-zone.yml`          | Pull request; push to `main`                                                                                                          | On a pull request, two shards per engine kind and `Required / Local E2E` over them; on `main`, only a `deploy`-profile build that warms the Forge cache                                                                                                                                                                                                                     |
 | `main.yml`                | Push to `main`                                                                                                                        | Verify                                                                                                                                                                                                                                                                                                                                                                      |
 | `scan-github-actions.yml` | Called by Pull Request; weekly; manual                                                                                                | The shared GitHub Actions scan                                                                                                                                                                                                                                                                                                                                              |

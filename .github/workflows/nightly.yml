@@ -1,0 +1,206 @@
+name: Nightly
+
+# Checks too long for a pull request (docs/development/README.md#nightly-checks): the Forge tests
+# under the audit profile's long fuzz and invariant campaigns, with a seed that changes every day,
+# and mutation testing of the contracts changed since the last successful scheduled run. Not a
+# required check: a failure fails this run on main.
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      contracts:
+        description: 'Contracts to mutate, as a JSON array such as ["ZoneRouter"]; empty mutates every seeded contract.'
+        type: string
+        default: ''
+      max-mutants:
+        description: 'Mutants per contract, sampled by the seed; 0 runs every mutant.'
+        type: string
+        default: '150'
+      seed:
+        description: 'Fuzz and sampling seed (decimal); empty uses the UTC date.'
+        type: string
+        default: ''
+
+permissions: {}
+
+# A run takes hours; a second one waits rather than cancelling the first.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    name: Choose seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    outputs:
+      seed: ${{ steps.seed.outputs.seed }}
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+
+      # One seed for every job, so a run that crosses midnight still reproduces with one number.
+      - name: Choose seed
+        id: seed
+        env:
+          INPUT: ${{ inputs.seed }}
+        run: |
+          set -euo pipefail
+          seed=${INPUT:-$(date -u +%Y%m%d)}
+          [[ "$seed" =~ ^[0-9]{1,20}$ ]] || { echo 'seed must be a decimal number' >&2; exit 1; }
+          echo "Seed: $seed"
+          echo "seed=$seed" >> "$GITHUB_OUTPUT"
+
+  fuzz:
+    name: Deep fuzz (${{ matrix.scope }})
+    needs: seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # default: Earn and Zone tests on the plain EVM; spend: the spend-ci profile's tests on Tempo's hardfork.
+        scope: [default, spend]
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup
+        with:
+          forge-cache: nightly-${{ matrix.scope }}
+          node: 'false'
+
+      - name: Test under the audit profile
+        env:
+          FOUNDRY_PROFILE: audit
+          SCOPE: ${{ matrix.scope }}
+          SEED: ${{ needs.seed.outputs.seed }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$SCOPE" == spend ]]; then
+            args=(--hardfork tempo:T8 --match-path 'test/spend/**' --no-match-path 'test/earn/**')
+          fi
+          echo "Reproduce with: FOUNDRY_PROFILE=audit forge test --fuzz-seed $SEED ${args[*]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          forge test --fuzz-seed "$SEED" "${args[@]}"
+
+  mutation-plan:
+    name: Select contracts to mutate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    outputs:
+      contracts: ${{ steps.plan.outputs.contracts }}
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+
+      # Full history, to diff against the last successful scheduled run's commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup
+        with:
+          workspace: '@tempoxyz/contracts'
+
+      # A manual run mutates the contracts it names, or every seeded contract; a scheduled run the
+      # seeded contracts its changes since the last successful scheduled run can affect, or every
+      # seeded contract without one.
+      - name: Select contracts
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          INPUT: ${{ inputs.contracts }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == workflow_dispatch && -n "$INPUT" ]]; then
+            contracts=$(jq -c 'if type == "array" and all(type == "string") then . else error("contracts must be a JSON array of names") end' <<< "$INPUT")
+          elif [[ "$EVENT" == schedule ]]; then
+            last=$(gh api "repos/$REPOSITORY/actions/workflows/nightly.yml/runs?event=schedule&status=success&branch=main&per_page=1" --jq '.workflow_runs[0].head_sha // empty')
+            if [[ -n "$last" ]] && git cat-file -e "$last^{commit}" 2>/dev/null; then
+              echo "Changes since $last"
+              contracts=$(pnpm -s mutation plan --changed-from "$last" | tail -n 1)
+            else
+              contracts=$(pnpm -s mutation plan | tail -n 1)
+            fi
+          else
+            contracts=$(pnpm -s mutation plan | tail -n 1)
+          fi
+          echo "Contracts to mutate: $contracts"
+          echo "contracts=$contracts" >> "$GITHUB_OUTPUT"
+
+  mutation-build:
+    name: Build solar-verify
+    needs: mutation-plan
+    if: ${{ needs.mutation-plan.outputs.contracts != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/solar-verify
+
+  mutation:
+    name: Mutate ${{ matrix.contract }}
+    needs: [seed, mutation-plan, mutation-build]
+    runs-on: ubuntu-latest
+    # Each mutant takes seconds to build and test; solar-verify runs only on those the tests miss.
+    timeout-minutes: 345
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        contract: ${{ fromJSON(needs.mutation-plan.outputs.contracts) }}
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup
+        with:
+          forge-cache: mutation
+          workspace: '@tempoxyz/contracts'
+
+      - id: verifier
+        uses: $/.github/actions/solar-verify
+        with:
+          build: 'false'
+
+      - name: Compare survivors with the accepted list
+        env:
+          CONTRACT: ${{ matrix.contract }}
+          MAX_MUTANTS: ${{ inputs.max-mutants || '150' }}
+          SEED: ${{ needs.seed.outputs.seed }}
+          SOLAR_VERIFY: ${{ steps.verifier.outputs.solar-verify }}
+          SOLAR_VERIFY_Z3: ${{ steps.verifier.outputs.z3 }}
+        run: pnpm mutation check --contract "$CONTRACT" --max-mutants "$MAX_MUTANTS" --seed "$SEED"
