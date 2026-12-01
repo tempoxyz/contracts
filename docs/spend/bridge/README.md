@@ -139,14 +139,18 @@ pnpm e2e:bridge -- --earn   # also the Earn spend steps and every router flow, o
 Moderato uses the card program and Spend router the `e2e-moderato` profile deploys
 ([card programs](../../../profiles/README.md#card-programs)), read from its deployment record, and the
 program's settlement, program wallet and refund recipient from `e2e/spend/bridge/targets/moderato.json`.
-It reads `TEMPO_API_KEY` and an admitted `CARDHOLDER_PRIVATE_KEY` from
-`e2e/spend/bridge/.env.moderato` (see `.env.example`), and `DEPLOYER_PRIVATE_KEY`, the
-SpenderFactory's test governance key, to allow the Earn vault for the program.
-Zone 3 enforces account admission and a closed callback gateway. A plain run never changes its
-Portal: if the router, cardholder, program wallet or refund recipient lacks a role, the private
-steps report `BLOCKED` with the call to make and the run exits with code 3 after the public steps.
-`--admit` makes those grants with `ZONE_ADMIN_PRIVATE_KEY`, which must be the Portal admin or the
-sole owner of the threshold-1 Safe that is, as in Tempo Earn's deployment tooling.
+It reads `TEMPO_API_KEY` and `CARDHOLDER_PRIVATE_KEY` from
+`e2e/spend/bridge/.env.moderato` (see `.env.example`), and the optional
+`BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY`, the SpenderFactory's test governance key, to allow the Earn
+vault for the program; without it, a vault that is not allowed already skips the Earn steps.
+The Zone administrator sets Zone 3's Portal mode (`isAccessEnforced()`, `isGatewayOpen()`), so the run
+reads it rather than assuming one: account admission applies only while access is enforced, and the
+router needs the callback gateway role only while the gateway is closed. A plain run never changes the
+Portal: if the router, cardholder, program wallet or refund recipient lacks a role that mode requires,
+or the router still holds the role of the previous mode, the private steps report `BLOCKED` with the
+calls to make and the run exits with code 3 after the public steps. `--admit` makes missing grants
+with `ZONE_ADMIN_PRIVATE_KEY`, which must be the Portal admin or the sole owner of the threshold-1
+Safe that is, as in Tempo Earn's deployment tooling; it never revokes the router's previous role.
 
 ```bash
 pnpm --filter e2e bridge:moderato   # --admit grants the Portal roles the run lacks

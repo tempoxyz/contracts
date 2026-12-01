@@ -172,7 +172,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # The testnet release environment holds the third-party end user, which this run uses as the
-    # cardholder.
+    # cardholder, and the optional SpenderFactory governance key that allows the Earn vault.
     environment: factory-release-moderato
     # The cardholder also signs in the e2e job, so both wait in the network's queue.
     concurrency:
@@ -197,10 +197,11 @@ jobs:
           workspace: e2e
           caches: 'false'
 
-      # No SpenderFactory governance key, so the run never allows the Earn vault for the program: when
-      # the vault is not allowed already, it skips the Earn steps.
+      # The testnet SpenderFactory's governance key allows the Earn vault for the program when it is
+      # not allowed; without it the run skips the Earn steps and warns.
       - name: Run the Bridge card E2E
         env:
+          BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY: ${{ secrets.BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY }}
           CARDHOLDER_PRIVATE_KEY: ${{ secrets.END_USER_PRIVATE_KEY }}
           TEMPO_API_KEY: ${{ secrets.TEMPO_API_KEY }}
         run: |
@@ -219,7 +220,7 @@ jobs:
             echo '::warning title=Earn steps skipped::The Bridge card E2E skipped its Earn spend steps; the log says why.'
           fi
           if [[ "$status" == 3 ]]; then
-            echo '::error title=Bridge card E2E blocked::Public steps passed; the private steps are BLOCKED on a Zone Portal role the run never grants. The BLOCKED lines name the call the Zone administrator must make.'
+            echo '::error title=Bridge card E2E blocked::Public steps passed; the private steps are BLOCKED on a Zone Portal role the run never changes. The BLOCKED lines name the calls the Zone administrator must make.'
             {
               echo '## Bridge card E2E · moderato · BLOCKED'
               echo

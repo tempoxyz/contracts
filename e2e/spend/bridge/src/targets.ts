@@ -8,7 +8,8 @@
 //   its Spend router are the e2e-moderato profile's (pnpm earn deploy), read from its deployment record;
 //   targets/moderato.json holds the program's settlement, program wallet and refund recipient. A run
 //   changes the Zone's Portal only with `--admit`: otherwise, when the router, cardholder, program wallet or refund recipient
-//   lacks the role the Portal requires, the private steps report BLOCKED with the call the Zone administrator must make.
+//   lacks the role the Portal's current mode requires, or the router still holds the role of the previous
+//   mode, the private steps report BLOCKED with the call the Zone administrator must make.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -700,7 +701,7 @@ function tempoApiRpcUrl(chainId: number) {
 }
 
 /** A Portal role grant the router, cardholder, refund recipient or program wallet lacks. */
-type Grant = { functionName: 'setGateway' | 'setAllowedAccount'; account: Address; what: string }
+type Grant = Safety.PortalGrant
 
 const safeAbi = parseAbi([
   'function getOwners() view returns (address[])',
@@ -921,8 +922,15 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
     accountRole: await hasRole(program.router, ROLE.account),
     gatewayRole: await hasRole(program.router, ROLE.callbackGateway),
   })
-  if (transition) throw new Error(transition)
-  let grants = await missing()
+  const plan = async () =>
+    Safety.portalBlockers({
+      grants: await missing(),
+      portal,
+      router: program.router,
+      transition,
+      zoneId: moderato.zone.id,
+    })
+  let { blocked, grants } = await plan()
   if (grants.length > 0 && options.admit) {
     const administrator = await zoneAdministrator(
       l1Public,
@@ -933,12 +941,8 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
     await administrator.send(grants)
     for (const grant of grants)
       console.log(`    granted: ${grant.functionName}(${grant.account}, true) on portal ${portal}`)
-    grants = await missing()
+    ;({ blocked, grants } = await plan())
   }
-  const blocked = grants.map(
-    (grant) =>
-      `${grant.what}: the Zone ${moderato.zone.id} admin must call ${grant.functionName}(${grant.account}, true) on portal ${portal} (or rerun with --admit and ZONE_ADMIN_PRIVATE_KEY)`,
-  )
   step(
     4,
     `Portal access ${accessEnforced ? 'enforced' : 'open'}, gateway ${gatewayOpen ? 'open' : 'closed'}; ${blocked.length === 0 ? 'router, cardholder, refund recipient and program wallet have the roles they need' : `${blocked.length} role(s) missing`}`,
@@ -982,9 +986,9 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
 }
 
 /**
- * Allows `earn.vault` for the program when it is not yet (the manager call, signed by the deployer,
- * which holds the test factory's manager role), and checks the Zone has EarnShare enabled. Returns
- * undefined, after saying why, when either is missing.
+ * Allows `earn.vault` for the program when it is not yet (the governance call, signed by
+ * BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY, the test factory's governance key), and checks the Zone has
+ * EarnShare enabled. Returns undefined, after saying why, when either is missing.
  */
 async function prepareEarn(
   l1Public: PublicClient,
@@ -1019,16 +1023,16 @@ async function prepareEarn(
     return encoded !== '0x' && BigInt(encoded) === 1n
   }
   if (!(await allowed())) {
-    const deployerPk = env.DEPLOYER_PRIVATE_KEY as Hex | undefined
-    if (!deployerPk) {
+    const governancePk = env.BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY?.trim() as Hex | undefined
+    if (!governancePk) {
       console.log(
-        `    Earn: vault ${earn.vault} is not allowed and DEPLOYER_PRIVATE_KEY is unset to allow it`,
+        `    Earn: vault ${earn.vault} is not allowed and BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY is unset to allow it`,
       )
       return undefined
     }
     await Provenance.assertClone(l1Public, program)
     // Send, then wait: Moderato's gateway can drop a synchronous send that waits for its block.
-    const hash = await l1Wallet(privateKeyToAccount(deployerPk)).writeContract({
+    const hash = await l1Wallet(privateKeyToAccount(governancePk)).writeContract({
       address: program.factory,
       abi: tsAbi,
       functionName: 'governorCall',

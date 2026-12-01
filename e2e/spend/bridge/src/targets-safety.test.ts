@@ -317,6 +317,73 @@ describe('routerTransition', () => {
   })
 })
 
+describe('portalBlockers', () => {
+  const cardholder = '0x3333333333333333333333333333333333333333'
+  const grants = [
+    { functionName: 'setGateway', account, what: `router ${account} is not a callback gateway` },
+    {
+      functionName: 'setAllowedAccount',
+      account: cardholder,
+      what: `cardholder ${cardholder} is not admitted`,
+    },
+  ] as const
+
+  it('blocks on each missing role, naming the grant', () => {
+    expect(
+      Safety.portalBlockers({ grants, portal, router: account, transition: undefined, zoneId: 3 }),
+    ).toEqual({
+      grants,
+      blocked: [
+        `router ${account} is not a callback gateway: the Zone 3 admin must call setGateway(${account}, true) on portal ${portal} (or rerun with --admit and ZONE_ADMIN_PRIVATE_KEY)`,
+        `cardholder ${cardholder} is not admitted: the Zone 3 admin must call setAllowedAccount(${cardholder}, true) on portal ${portal} (or rerun with --admit and ZONE_ADMIN_PRIVATE_KEY)`,
+      ],
+    })
+  })
+
+  it('blocks on a router role left from the previous Portal mode instead of failing', () => {
+    // The gateway closed while the router kept the account role.
+    const transition = Safety.routerTransition({
+      router: account,
+      portal,
+      gatewayOpen: false,
+      accessEnforced: false,
+      accountRole: true,
+      gatewayRole: false,
+    })
+    const { blocked, grants: admittable } = Safety.portalBlockers({
+      grants,
+      portal,
+      router: account,
+      transition,
+      zoneId: 3,
+    })
+    // --admit never sends the router's grant while its old role stands.
+    expect(admittable).toEqual([grants[1]])
+    expect(blocked).toEqual([
+      `router ${account} is admitted but the gateway is closed: the Zone admin must call setAllowedAccount(${account}, false), then setGateway(${account}, true) on portal ${portal} (--admit never revokes a role)`,
+      `cardholder ${cardholder} is not admitted: the Zone 3 admin must call setAllowedAccount(${cardholder}, true) on portal ${portal} (or rerun with --admit and ZONE_ADMIN_PRIVATE_KEY)`,
+    ])
+    expect(
+      Safety.portalBlockers({
+        grants: [],
+        portal,
+        router: account,
+        transition: Safety.routerTransition({
+          router: account,
+          portal,
+          gatewayOpen: true,
+          accessEnforced: true,
+          accountRole: false,
+          gatewayRole: true,
+        }),
+        zoneId: 3,
+      }).blocked,
+    ).toEqual([
+      `router ${account} is a callback gateway but the gateway is open: the Zone admin must call setGateway(${account}, false), then setAllowedAccount(${account}, true) on portal ${portal} (--admit never revokes a role)`,
+    ])
+  })
+})
+
 describe('sendFailure', () => {
   describe.each([
     { code: -1, wrapper: RpcRequestError },

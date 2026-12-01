@@ -43,6 +43,10 @@ describe('hosted E2E workflow', () => {
     expect(job).toContain('group: hosted-contracts-moderato')
     expect(job).toContain('pnpm --filter e2e bridge:moderato 2>&1')
     expect(job).not.toMatch(/--admit|ZONE_ADMIN_PRIVATE_KEY|DEPLOYER_PRIVATE_KEY/)
+    // Only the optional SpenderFactory governance key, which allows the Earn vault for the program.
+    expect(job).toContain(
+      'BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY: ${{ secrets.BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY }}',
+    )
   })
 
   test('gives the keys only to the run step, after a setup that restores no cache', () => {
@@ -62,11 +66,13 @@ describe('hosted E2E workflow', () => {
         step: '- name: Run the cases',
         indent: 10,
       })),
-      ...['END_USER_PRIVATE_KEY', 'TEMPO_API_KEY'].map((secret) => ({
-        secret,
-        step: '- name: Run the Bridge card E2E',
-        indent: 10,
-      })),
+      ...['BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY', 'END_USER_PRIVATE_KEY', 'TEMPO_API_KEY'].map(
+        (secret) => ({
+          secret,
+          step: '- name: Run the Bridge card E2E',
+          indent: 10,
+        }),
+      ),
     ])
     // Every job: the network job's outputs choose the environment the keys come from.
     expect(
