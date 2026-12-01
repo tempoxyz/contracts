@@ -708,7 +708,9 @@ passes an optional `ZONE_ADMIN_PRIVATE_KEY`: where an environment holds it, a pr
 administers makes the [Zone administrator's grants](#commands) itself instead of stopping at that
 handoff. Hosted E2E runs in the same environment and also reads an optional `END_USER_PRIVATE_KEY`,
 the [third-party user](e2e-environments.md) distinct from the deployer; without it those cases are
-blocked. The network's `hosted-contracts-<network>` queue orders only CI jobs.
+blocked. Its testnet Bridge card job also reads an optional `BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY`
+from `factory-release-moderato`, the testnet SpenderFactory's governance key, to allow the Earn vault
+for the card program. The network's `hosted-contracts-<network>` queue orders only CI jobs.
 
 After a broadcast, the `record` job pushes a `deploy/<run>-<attempt>` branch with every
 source-verified release in `releases.ts` and every changed `deployment.json`, from every network that
