@@ -16,4 +16,4 @@ jobs:
     permissions:
       id-token: write
       contents: read
-    uses: ./.github/workflows/verify.yml
+    uses: $/.github/workflows/verify.yml

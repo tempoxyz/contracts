@@ -18,7 +18,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
-    uses: ./.github/workflows/verify.yml
+    uses: $/.github/workflows/verify.yml
 
   actions-scan:
     name: Actions security
@@ -26,7 +26,7 @@ jobs:
       id-token: write
       actions: read
       contents: read
-    uses: ./.github/workflows/scan-github-actions.yml
+    uses: $/.github/workflows/scan-github-actions.yml
 
   dependency-scan:
     # Match the required status context: dependency-scan / Dependency Scan.
@@ -42,7 +42,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
-    uses: ./.github/workflows/solar-verify.yml
+    uses: $/.github/workflows/solar-verify.yml
     with:
       scope: changed
 

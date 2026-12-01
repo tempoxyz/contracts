@@ -55,4 +55,4 @@ runs:
         key: ${{ steps.cache.outputs.cache-primary-key }}
 
     - id: z3
-      uses: ./.github/actions/z3
+      uses: $/.github/actions/z3
