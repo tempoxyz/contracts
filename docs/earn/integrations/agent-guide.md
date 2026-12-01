@@ -21,7 +21,8 @@ user explicitly chooses direct venue integration.
 
 For a simple public proof of concept, an immediate-execution ERC-4626 venue and `ERC4626Engine`
 avoid Veda's separate Teller, Accountant, periphery registry, and optional Queue. Choose Veda when
-the venue requires those facilities; `PropAMMEngine` serves only a DirectPropAMM pool route. No
+the venue requires those facilities; `PropAMMEngine` serves only a DirectPropAMM pool route, and
+`UpshiftEngine` one Upshift vault, whose queued exits cannot be cancelled. No
 engine guarantees withdrawal liquidity. See the [engine table](engines.md#yield-engines) and
 [security assumptions](../architecture/security-and-privacy.md).
 
@@ -114,11 +115,13 @@ application works.
 | `PolicyForbids` or a venue access error                              | The denied transfer or venue gate, not a presumed universal Earn onboarding requirement       |
 | `StaleAccountantRate(updatedAt, currentTime, maxAge)` (`0x323a44c7`) | The Veda Accountant report timestamp and engine `maxRateAge()`                                |
 | PropAMM `InvalidOracle` on deposit                                   | The oracle observation time against the engine's `maxOracleAge()`                             |
+| Upshift `StaleNav` or `InvalidNavTimestamp` on deposit               | The vault's `assetsUpdatedOn()` against the engine's `maxNavAge()`                            |
 | Unsupported selector or empty-data revert                            | The deployed contract generation and ABI before making an accounting diagnosis                |
 | Withdraw or redeem fails despite sufficient shares                   | Capability, output limits, underlying venue liquidity, pause state, and token access          |
 
 For a stale Veda report, follow [Veda stale reports](../modules/veda.md#stale-reports); for a stale
-PropAMM price, follow [PropAMM freshness](../modules/propamm.md#freshness). Do not
+PropAMM price, follow [PropAMM freshness](../modules/propamm.md#freshness); for a stale Upshift NAV,
+follow [Upshift valuation and freshness](../modules/upshift.md#valuation-and-freshness). Do not
 fabricate a NAV report or price, or relax the age threshold.
 
 ## Validate and report the boundary reached

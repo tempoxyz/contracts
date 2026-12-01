@@ -184,8 +184,11 @@ After a new stack is bound, send it a one-time residue that keeps those slots no
   from zero and back on every call. Its settlement checks bound credits by its whole base-asset balance,
   so the unit is inert balance of the kind the forwarder trust note already accepts: it pays no claim
   unless the owner credits it, and the owner may sweep it once no claim is unresolved
+- 1 base unit to an `upshift` engine: every deposit passes the base asset through it, taking its
+  balance from zero and back. Its checks are before/after deltas and no read counts its balance, so
+  the unit stays inert and, with no sweep, on the engine for good
 
-The `seed-engine` activation step sends the engine's unit for `erc4626`, `propamm` and `veda` stacks: the
+The `seed-engine` activation step sends the engine's unit for `erc4626`, `propamm`, `veda` and `upshift` stacks: the
 profile's deployer transfers 1 base unit of the stack asset to the bound engine when the engine holds
 none. It is best effort. A run without the deployer key, a deployer holding none of the asset, or a
 token policy that refuses the transfer records the step without sending, and nothing waits on it.
@@ -210,7 +213,7 @@ includes every stack recorded before that release. That vault cannot burn it, so
 return to zero: after every other holder exits and that unit's backing rounds to zero, deposits and
 whole-pool migration revert.
 
-Every EarnVault, ERC-4626 engine and PropAMM engine balance check is a before/after delta, so the residue never
+Every EarnVault, ERC-4626 engine, PropAMM engine and Upshift engine balance check is a before/after delta, so the residue never
 counts as user assets; it stays with the contract for good. Measured on real TIP-20
 (`test/spend/gas/EarnTip20Gas.t.sol`), it cuts a returning deposit from 702k to 203k gas, and the
 EarnShare unit cuts a redeem from 427k to 173k. The base-asset residue is a plain transfer outside the

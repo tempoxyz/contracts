@@ -179,6 +179,13 @@ redemption, the queued request, settlement at the claim-time price after a gain 
 settlement after the vault's operator already paid, blocked receivers, paused withdrawals,
 third-party top-ups, and a custody-conservation fuzz test against a real EarnVault.
 
+[`EarnVaultAccountingInvariant.t.sol`](../../../test/earn/core/EarnVaultAccountingInvariant.t.sol)
+runs the shared fee and accounting model over the engine with several depositors, NAV gains and
+losses, NAV reports and active fees, as it does for the Hold and PropAMM engines; it leaves out
+exact-withdrawal actions, which the engine does not support.
+[`upshift.test.ts`](../../../deployments/modules/earn/engines/upshift.test.ts) covers the
+definition's binding inspection, deposit readiness and deposit quote.
+
 The suite runs against
 [`MockUpshiftVault`](../../../test/earn/helpers/UpshiftEngineMocks.sol), a fixture that follows the
 vault's queue, fee, pause, and whitelist rules. It is not the vault's bytecode and proves nothing

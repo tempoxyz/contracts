@@ -45,7 +45,8 @@ runs every capability module's inspection, is exported from `/node` only.
 After a contract interface change, run `forge build src script test` from the repository root, then
 `pnpm --filter @tempoxyz/contracts abis`, and commit the result; `abis:check` fails on drift.
 `abis/external.ts` hand-maintains contracts built elsewhere: Tempo Zone predeploys, the PropAMM
-pool, oracle, and controller, the Veda periphery, the Morpho fee wrapper, and the Safe. Use
+pool, oracle, and controller, the Veda periphery, the Upshift vault, the Morpho fee wrapper, and the
+Safe. Use
 `erc20Abi` and `erc4626Abi` from `viem` and `Abis.tip20` from `viem/tempo` for tokens.
 
 ## Layout

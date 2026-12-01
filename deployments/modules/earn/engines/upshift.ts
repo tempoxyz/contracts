@@ -1,11 +1,32 @@
-import { getAddress, isAddressEqual, zeroAddress, type Address, type PublicClient } from 'viem'
+import {
+  getAddress,
+  isAddressEqual,
+  toFunctionSelector,
+  zeroAddress,
+  type Address,
+  type PublicClient,
+} from 'viem'
 
 import { upshiftEngineAbi, upshiftVaultAbi } from '../../../abis/index.js'
 import { defineEngine, type EngineReadiness } from './engine.js'
 
+// The ERC-165 IDs of the exits the definition declares: immediate and queued redemption.
+const requiredInterfaces = [
+  ['previewRedeem(uint256)', 'redeem(uint256,address,uint256)'],
+  ['requestRedeem(uint256,bytes)', 'cancelRedeem(bytes32)'],
+  ['isFeeValuationFresh()'],
+].map(
+  (signatures) =>
+    `0x${signatures
+      .reduce((id, signature) => id ^ BigInt(toFunctionSelector(signature)), 0n)
+      .toString(16)
+      .padStart(8, '0')}` as const,
+)
+
 /**
- * The engine's vault bindings, plus a deposit-readiness snapshot of the vault's NAV report: deposits
- * revert once it is older than the engine's `maxNavAge`.
+ * The engine's vault bindings and capabilities, plus a deposit-readiness snapshot: deposits revert
+ * once the vault's NAV report is older than the engine's `maxNavAge`, which the engine's own
+ * `isFeeValuationFresh` reads at chain time.
  */
 export async function inspectUpshiftEngine(
   client: Pick<PublicClient, 'getCode' | 'readContract'>,
@@ -30,22 +51,28 @@ export async function inspectUpshiftEngine(
     if (!code || code === '0x') throw new Error(`Upshift ${label} has no runtime code`)
   }
   const venue = { address: vault, abi: upshiftVaultAbi } as const
-  const [vaultAsset, lpToken, updatedAt] = await Promise.all([
+  const [vaultAsset, lpToken, fresh, interfaces] = await Promise.all([
     client.readContract({ ...venue, functionName: 'asset' }),
     client.readContract({ ...venue, functionName: 'lpTokenAddress' }),
-    client.readContract({ ...venue, functionName: 'assetsUpdatedOn' }),
+    client.readContract({ ...contract, functionName: 'isFeeValuationFresh' }),
+    Promise.all(
+      requiredInterfaces.map((interfaceId) =>
+        client.readContract({
+          ...contract,
+          functionName: 'supportsInterface',
+          args: [interfaceId],
+        }),
+      ),
+    ),
   ])
   if (!isAddressEqual(vaultAsset, asset))
     throw new Error('Upshift vault asset does not match the engine')
   if (!isAddressEqual(lpToken, shareToken))
     throw new Error('Upshift vault receipt token does not match the engine')
-  const now = BigInt(Math.floor(Date.now() / 1000))
-  const blockers =
-    updatedAt === 0n || updatedAt > now
-      ? ['Upshift NAV report timestamp is unset or in the future']
-      : now - updatedAt > maxNavAge
-        ? [`Upshift NAV report is ${now - updatedAt}s old, above the engine's ${maxNavAge}s bound`]
-        : []
+  if (maxNavAge === 0n) throw new Error('Upshift engine NAV age bound must be nonzero')
+  if (!interfaces.every(Boolean))
+    throw new Error('Upshift engine does not advertise its declared exit capability')
+  const blockers = fresh ? [] : [`vault NAV report is older than the engine's ${maxNavAge}s bound`]
   const readiness: EngineReadiness = {
     scope: 'deposit',
     status: blockers.length ? 'blocked' : 'ready',
