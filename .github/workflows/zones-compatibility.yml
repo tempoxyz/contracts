@@ -133,7 +133,7 @@ jobs:
           sparse-checkout: .github/actions
 
       - name: Publish remediation event
-        uses: ./.github/actions/publish-remediation-event
+        uses: $/.github/actions/publish-remediation-event
         with:
           event: zones_compatibility_failure
           data: >-

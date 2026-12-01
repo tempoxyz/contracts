@@ -72,9 +72,9 @@ describe('hosted E2E workflow', () => {
     ])
     // Every job: the network job's outputs choose the environment the keys come from.
     expect(
-      workflow.match(/uses: \.\/\.github\/actions\/setup\n(?: {8,}.*\n)* {10}caches: 'false'\n/g),
+      workflow.match(/uses: \$\/\.github\/actions\/setup\n(?: {8,}.*\n)* {10}caches: 'false'\n/g),
     ).toHaveLength(3)
-    expect(workflow.match(/uses: \.\/\.github\/actions\/setup$/gm)).toHaveLength(3)
+    expect(workflow.match(/uses: \$\/\.github\/actions\/setup$/gm)).toHaveLength(3)
     // With caches: 'false', setup-foundry neither restores nor saves ~/.foundry/cache.
     expect(setupAction).toMatch(
       /uses: tempoxyz\/gh-actions\/actions\/setup-foundry@.*\n {6}with:\n(?: {8}.*\n)* {8}cache: \$\{\{ inputs\.caches == 'true' \}\}\n/,

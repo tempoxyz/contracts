@@ -66,9 +66,9 @@ describe('deploy workflow', () => {
 
   test('restores no dependency or build cache before the keys are used', () => {
     expect(workflow).toMatch(
-      /uses: \.\/\.github\/actions\/setup\n(?: {8,}.*\n)* {10}caches: 'false'\n/,
+      /uses: \$\/\.github\/actions\/setup\n(?: {8,}.*\n)* {10}caches: 'false'\n/,
     )
-    expect(workflow).not.toMatch(/uses: \.\/\.github\/actions\/(?:solar|forge)-cache/)
+    expect(workflow).not.toMatch(/uses: [.$]\/\.github\/actions\/(?:solar|forge)-cache/)
     // Every cache the setup action restores or saves is off with caches: 'false'.
     const cacheSteps = setupAction
       .split('\n  steps:\n')[1]!
@@ -115,7 +115,7 @@ describe('deploy workflow', () => {
     expect(step).toBeDefined()
     expect(step).not.toContain('secrets.')
     expect(workflow.indexOf('name: Pin the reviewed commit')).toBeLessThan(
-      workflow.indexOf('uses: ./.github/actions/setup'),
+      workflow.indexOf('uses: $/.github/actions/setup'),
     )
     expect(step).toContain('COMMIT: ${{ inputs.commit }}')
     const script = step!.split('run: |\n')[1]!.replace(/^ {10}/gm, '')

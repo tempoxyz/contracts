@@ -46,7 +46,7 @@ jobs:
           persist-credentials: false
 
       # Its outputs choose the release environment, so it restores no cache either.
-      - uses: ./.github/actions/setup
+      - uses: $/.github/actions/setup
         with:
           workspace: '@tempoxyz/contracts'
           caches: 'false'
@@ -104,7 +104,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup
+      - uses: $/.github/actions/setup
         with:
           caches: 'false'
 
@@ -191,7 +191,7 @@ jobs:
           persist-credentials: false
 
       # Forge builds the card contracts from scratch; the keys reach only the run step.
-      - uses: ./.github/actions/setup
+      - uses: $/.github/actions/setup
         with:
           forge-cache: bridge-card
           workspace: e2e

@@ -11,7 +11,7 @@ const setup = read('.github/actions/solar-verify/action.yml')
 describe('solar-verify workflows', () => {
   test('Required / Core requires the pull request check, which always reports', () => {
     expect(pullRequest).toContain(
-      '  solar-verify:\n    name: Solar verify\n    permissions:\n      id-token: write\n      contents: read\n    uses: ./.github/workflows/solar-verify.yml\n    with:\n      scope: changed\n',
+      '  solar-verify:\n    name: Solar verify\n    permissions:\n      id-token: write\n      contents: read\n    uses: $/.github/workflows/solar-verify.yml\n    with:\n      scope: changed\n',
     )
     expect(pullRequest).toContain('needs: [verify, actions-scan, dependency-scan, solar-verify]')
     expect(pullRequest).toContain('SOLAR_VERIFY_RESULT: ${{ needs.solar-verify.result }}')
@@ -39,7 +39,7 @@ describe('solar-verify workflows', () => {
     expect(full).toMatch(/^ {2}push:\n {4}branches: \[main\]$/m)
     expect(full).toMatch(/^ {2}schedule:\n {4}- cron: /m)
     expect(full).toContain(
-      'uses: ./.github/workflows/solar-verify.yml\n    with:\n      scope: all\n',
+      'uses: $/.github/workflows/solar-verify.yml\n    with:\n      scope: all\n',
     )
     expect(pullRequest).not.toContain('solar-verify-full')
   })
@@ -52,7 +52,7 @@ describe('solar-verify workflows', () => {
     expect(setup).toContain('cargo +stable build --release --locked -p solar-verify')
     expect(setup).toContain("fail-on-cache-miss: ${{ inputs.build == 'false' }}")
     expect(workflow).toContain(
-      "uses: ./.github/actions/solar-verify\n        with:\n          build: 'false'",
+      "uses: $/.github/actions/solar-verify\n        with:\n          build: 'false'",
     )
     expect(workflow).toContain('SOLAR_VERIFY: ${{ steps.verifier.outputs.solar-verify }}')
     expect(workflow).toContain('SOLAR_VERIFY_Z3: ${{ steps.verifier.outputs.z3 }}')

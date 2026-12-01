@@ -36,7 +36,7 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      - uses: ./.github/actions/setup
+      - uses: $/.github/actions/setup
         with:
           workspace: '@tempoxyz/contracts'
 
@@ -74,7 +74,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/solar-verify
+      - uses: $/.github/actions/solar-verify
 
   check:
     name: Check ${{ matrix.contract }}
@@ -97,18 +97,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/solar-cache
+      - uses: $/.github/actions/solar-cache
 
       # The verifier resolves imports into lib/ through foundry.toml's remappings.
       - name: Install Solidity dependencies
         run: scripts/solidity-deps.sh
 
-      - uses: ./.github/actions/setup
+      - uses: $/.github/actions/setup
         with:
           workspace: '@tempoxyz/contracts'
 
       - id: verifier
-        uses: ./.github/actions/solar-verify
+        uses: $/.github/actions/solar-verify
         with:
           build: 'false'
 

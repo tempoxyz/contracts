@@ -27,7 +27,7 @@ runs:
   using: composite
   steps:
     - if: inputs.forge-cache != '' && inputs.caches == 'true'
-      uses: ./.github/actions/solar-cache
+      uses: $/.github/actions/solar-cache
 
     - name: Install Solidity dependencies and solar
       if: inputs.forge-cache != ''
@@ -42,7 +42,7 @@ runs:
         cache: ${{ inputs.caches == 'true' }}
 
     - if: inputs.forge-cache != '' && inputs.caches == 'true'
-      uses: ./.github/actions/forge-cache
+      uses: $/.github/actions/forge-cache
       with:
         scope: ${{ inputs.forge-cache }}
 

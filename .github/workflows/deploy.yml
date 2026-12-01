@@ -89,7 +89,7 @@ jobs:
             exit 1
           fi
 
-      - uses: ./.github/actions/setup
+      - uses: $/.github/actions/setup
         with:
           forge-cache: deploy
           workspace: '@tempoxyz/contracts'

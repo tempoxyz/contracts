@@ -120,7 +120,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/solar-cache
+      - uses: $/.github/actions/solar-cache
 
       - name: Install Solidity dependencies
         run: scripts/solidity-deps.sh
@@ -169,7 +169,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/solar-cache
+      - uses: $/.github/actions/solar-cache
 
       - name: Install Solidity dependencies
         run: scripts/solidity-deps.sh
@@ -178,7 +178,7 @@ jobs:
         with:
           version: v1.8.6
 
-      - uses: ./.github/actions/setup
+      - uses: $/.github/actions/setup
         with:
           workspace: e2e
 
@@ -212,7 +212,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/solar-cache
+      - uses: $/.github/actions/solar-cache
 
       - name: Install Solidity dependencies
         run: scripts/solidity-deps.sh
@@ -221,7 +221,7 @@ jobs:
         with:
           version: v1.8.6
 
-      - uses: ./.github/actions/setup
+      - uses: $/.github/actions/setup
         with:
           workspace: e2e
 
@@ -253,7 +253,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/solar-cache
+      - uses: $/.github/actions/solar-cache
 
       - name: Install Solidity dependencies
         run: scripts/solidity-deps.sh
