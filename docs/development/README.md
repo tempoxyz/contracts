@@ -179,11 +179,13 @@ deleted spec shows even when the function still verifies:
   --json`, no solver) lists them: its postconditions, asserts, loop invariants, `succeeds-if` and
   reentrancy obligations, its callees' preconditions, and the contract invariants it must preserve.
   An obligation the encoding settles without a query (a goal that is literally true, or an
-  invariant over state the function does not change) is not listed.
+  invariant over state the function does not change) is not listed. An overloaded name records its
+  overload count and each obligation's overload.
 - `specs`: the file's `@custom:` annotations, keyed by the function that holds or documents them,
   else by the contract, with continuation lines joined as NatSpec reads them. This covers what has
   no obligation of its own: ghost updates, assumptions, requires, lemma uses, and the specs of
-  functions the verifier inlines into their callers.
+  functions the verifier inlines into their callers. A `@custom:spec` function also records a hash
+  of its body's code, which defines what the specs calling it mean.
 
 [`pnpm solar-verify`](../../deployments/proofs/solar-verify.ts)
 runs the verifier one function per process (`--jobs` at a time, all cores by default) with a
@@ -199,7 +201,8 @@ pnpm solar-verify check --include-slow                 # everything, as the full
 `check` fails when a function the baseline lists as verified no longer verifies (a timeout
 included), when a function the baseline does not list fails to verify, when an accepted function
 fails an obligation the baseline does not list, or when a function's obligations or spec
-annotations differ from the baseline's, naming each line removed or added. It warns when a result
+annotations differ from the baseline's, naming each line removed or added; with `--function`, the
+annotations of the contract, its modifiers and its inlined helpers are compared too. It warns when a result
 improves, so the baseline can be tightened. It allows each function twice the baseline's limit, so a slower machine does not fail
 proofs that pass. EarnFees, VedaEngine and EarnMerkleRewardDistributor take hours as a whole and run only
 in the full check.
@@ -214,10 +217,13 @@ pnpm solar-verify update --function EarnFees.claim
 ```
 
 `--obligations-only` compares or rewrites only the obligations and spec annotations, from dry runs
-that take seconds for every contract, slow ones included, and needs no z3. CI runs the check on
-every run; the update keeps every result and refuses when the verifier lists functions the baseline
-has no result for, which need a full update. Review the diff it writes: a removed line is a weaker
-proof.
+that take seconds for every contract, slow ones included, and needs no z3. Its check also fails
+when a result the dry run settles without a solver (an unsupported function, or one with nothing to
+prove) differs from the baseline's. CI runs it on every run. Its update keeps every result and
+refuses what needs a solver run: a function listed without a result or the reverse, a settled
+result that changed, or a new obligation. Review the diff it writes: a removed line is a weaker
+proof. A solver update rewrites a contract's spec annotations only when it finishes without a
+verifier error.
 
 ```bash
 pnpm solar-verify check --obligations-only                       # every contract

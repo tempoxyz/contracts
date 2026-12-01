@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { posix } from 'node:path'
@@ -334,61 +335,93 @@ export function compare(
   return { failures, warnings }
 }
 
-/** Each function's distinct obligations from a dry run, without line numbers; overloads share a name. */
+/**
+ * Each function's distinct obligations from a dry run, without line numbers. Overloads share a name,
+ * so an overloaded name records how many it has and each obligation's overload, in source order.
+ */
 export function obligations(rows: readonly Row[]): Map<string, string[]> {
-  const merged = new Map<string, Set<string>>()
-  for (const row of rows) {
-    const messages = merged.get(row.fn) ?? new Set<string>()
-    for (const message of row.msgs) messages.add(normalizeMessage(message))
-    merged.set(row.fn, messages)
-  }
-  return new Map([...merged].map(([fn, messages]) => [fn, [...messages].sort()]))
+  const byName = new Map<string, Row[]>()
+  for (const row of rows) byName.set(row.fn, [...(byName.get(row.fn) ?? []), row])
+  return new Map(
+    [...byName].map(([fn, overloads]) => {
+      const lines = new Set<string>()
+      overloads.forEach((row, index) => {
+        for (const message of row.msgs)
+          lines.add(
+            overloads.length > 1
+              ? `overload ${index + 1}: ${normalizeMessage(message)}`
+              : normalizeMessage(message),
+          )
+      })
+      if (overloads.length > 1) lines.add(`overloads: ${overloads.length}`)
+      return [fn, [...lines].sort()]
+    }),
+  )
 }
 
 /**
  * A source's spec annotations (`@custom:` tags other than ERC-7201's), keyed by the function that
- * holds or documents them (`Contract.fn`), else by the contract. A tag runs on over the `///` lines
- * after it until the next tag, as NatSpec reads it, and its text is whitespace-collapsed. This
- * covers what produces no obligation of its own: ghost updates, assumptions, lemma uses.
+ * holds or documents them (`Contract.fn`), else by the contract. A tag runs on over the doc lines
+ * after it until the next tag, as the verifier reads NatSpec, and its text is whitespace-collapsed.
+ * This covers what produces no obligation of its own: ghost updates, assumptions, lemma uses. A
+ * `@custom:spec` function's body defines what the specs calling it mean, so its code's hash is
+ * recorded beside its tags. An overloaded name's entries carry the overload's position.
  */
 export function specAnnotations(source: string): Record<string, string[]> {
-  type Scope = { kind: 'block' | 'contract' | 'function'; name: string }
-  type Tag = { text: string }
+  type Scope = { code: string; kind: 'block' | 'contract' | 'function'; name: string }
+  type Tag = { overload: number; text: string }
   const found = new Map<string, Tag[]>()
+  const overloads = new Map<string, number>()
   const scopes: Scope[] = []
   let pending: Tag[] = []
   let statement = ''
-  // The tag a following `///` line continues, until code, another comment, or another tag.
+  // The tag a following doc line continues, until code, another comment, or another tag.
   let tag: Tag | undefined
   const innermost = (kind: Scope['kind']) => {
     for (let index = scopes.length - 1; index >= 0; index--)
-      if (scopes[index]!.kind === kind) return scopes[index]!.name
+      if (scopes[index]!.kind === kind) return scopes[index]!
     return undefined
   }
-  const flush = (name: string) => {
-    if (pending.length > 0) found.set(name, [...(found.get(name) ?? []), ...pending])
+  const add = (name: string, tags: readonly Tag[]) => {
+    const list = found.get(name)
+    if (list) list.push(...tags)
+    else if (tags.length > 0) found.set(name, [...tags])
+  }
+  // Files the annotations before a declaration under it; a function's carry its position among
+  // its name's declarations, from 1.
+  const flush = (name: string, isFunction: boolean) => {
+    const overload = isFunction ? (overloads.get(name) ?? 0) + 1 : 0
+    if (isFunction) overloads.set(name, overload)
+    for (const pendingTag of pending) pendingTag.overload = overload
+    add(name, pending)
     pending = []
   }
   const comment = (line: string) => {
-    const text = line.trim()
+    // The verifier drops leading asterisks from every line of a tag (`trim_start_matches('*')`).
+    const text = line.trim().replace(/^\*+/, '').trim()
     if (/^@custom:(?!storage-location\b)/.test(text)) {
-      tag = { text }
       const fn = innermost('function')
-      if (fn === undefined) pending.push(tag)
-      else found.set(fn, [...(found.get(fn) ?? []), tag])
+      tag = { overload: fn ? overloads.get(fn.name)! : 0, text }
+      if (fn) add(fn.name, [tag])
+      else pending.push(tag)
     } else if (text.startsWith('@')) tag = undefined
     else if (tag && text !== '') tag.text += ` ${text}`
   }
-  const declaration = (code: string): Scope | undefined => {
+  const declaration = (code: string) => {
     const contract = /^(?:abstract\s+)?(?:contract|library|interface)\s+(\w+)/.exec(code.trim())
-    if (contract) return { kind: 'contract', name: contract[1]! }
+    if (contract) return { kind: 'contract' as const, name: contract[1]! }
     const fn = /^(?:function\s+(\w+)|modifier\s+(\w+)|(constructor|fallback|receive)\b)/.exec(
       code.trim(),
     )
     if (!fn) return undefined
     const name = fn[1] ?? fn[2] ?? fn[3]!
-    const owner = innermost('contract')
-    return { kind: 'function', name: owner === undefined ? name : `${owner}.${name}` }
+    const owner = innermost('contract')?.name
+    return { kind: 'function' as const, name: owner === undefined ? name : `${owner}.${name}` }
+  }
+  // Code inside a function body, for the hash of a `@custom:spec` function's.
+  const code = (text: string) => {
+    const fn = innermost('function')
+    if (fn) fn.code += text
   }
   let index = 0
   while (index < source.length) {
@@ -400,63 +433,89 @@ export function specAnnotations(source: string): Record<string, string[]> {
       const body = source.slice(index + 2, end)
       if (body.startsWith('/') && !body.startsWith('//')) comment(body.slice(1))
       else tag = undefined
+      // A comment separates tokens, as a space does.
+      statement += ' '
+      code(' ')
       index = end
     } else if (opening === '/*') {
       const close = source.indexOf('*/', index + 2)
       const body = source.slice(index + 2, close < 0 ? source.length : close)
       tag = undefined
       if (body.startsWith('*') && !body.startsWith('**'))
-        for (const line of body.slice(1).split('\n')) comment(line.replace(/^\s*\*?/, ''))
+        for (const line of body.slice(1).split('\n')) comment(line)
       tag = undefined
+      statement += ' '
+      code(' ')
       index = close < 0 ? source.length : close + 2
     } else if (char === '"' || char === "'") {
       let end = index + 1
       while (end < source.length && source[end] !== char && source[end] !== '\n')
         end += source[end] === '\\' ? 2 : 1
       statement += source.slice(index, end + 1)
+      code(source.slice(index, end + 1))
       tag = undefined
       index = end + 1
     } else if (char === '{' || char === ';' || char === '}') {
+      code(char)
       // Annotations outside a function body document the declaration they precede: a function's go
       // to it, any other's (state, ghosts, types) to its contract.
       if (innermost('function') === undefined) {
         const declared = char === '}' ? undefined : declaration(statement)
         if (char === '{' && declared) {
-          scopes.push(declared)
-          flush(declared.name)
+          scopes.push({ ...declared, code: '' })
+          flush(declared.name, declared.kind === 'function')
         } else {
           const closing = char === '}' ? scopes.pop() : undefined
-          if (declared?.kind === 'function') flush(declared.name)
-          else if (closing?.kind === 'contract') flush(closing.name)
+          if (declared?.kind === 'function') flush(declared.name, true)
+          else if (closing?.kind === 'contract') flush(closing.name, false)
           else {
-            const owner = innermost('contract')
-            if (owner !== undefined) flush(owner)
+            const owner = innermost('contract')?.name
+            if (owner !== undefined) flush(owner, false)
           }
-          if (char === '{') scopes.push({ kind: 'block', name: '' })
+          if (char === '{') scopes.push({ code: '', kind: 'block', name: '' })
         }
-      } else if (char === '{') scopes.push({ kind: 'block', name: '' })
-      else if (char === '}') scopes.pop()
+      } else if (char === '{') scopes.push({ code: '', kind: 'block', name: '' })
+      else if (char === '}') {
+        const closing = scopes.pop()!
+        const overload = overloads.get(closing.name)
+        const tags = found.get(closing.name) ?? []
+        const isSpec = (tag: Tag) => tag.overload === overload && /^@custom:spec\b/.test(tag.text)
+        if (closing.kind === 'function' && tags.some(isSpec)) {
+          const body = closing.code.replace(/\s+/g, ' ').trim()
+          const hash = createHash('sha256').update(body).digest('hex').slice(0, 16)
+          add(closing.name, [{ overload: overload!, text: `body sha256:${hash}` }])
+        }
+      }
       statement = ''
       tag = undefined
       index++
     } else {
       if (!/\s/.test(char)) tag = undefined
       statement += char
+      code(char)
       index++
     }
   }
-  flush('')
+  flush('', false)
   return Object.fromEntries(
     [...found]
       .sort(([left], [right]) => (left < right ? -1 : 1))
-      .map(([name, tags]) => [name, tags.map(({ text }) => text.replace(/\s+/g, ' ')).sort()]),
+      .map(([name, tags]) => {
+        const overloaded = (overloads.get(name) ?? 0) > 1
+        const line = ({ overload, text }: Tag) => {
+          const collapsed = text.replace(/\s+/g, ' ')
+          return overloaded ? `overload ${overload}: ${collapsed}` : collapsed
+        }
+        return [name, tags.map(line).sort()]
+      }),
   )
 }
 
 /**
  * Compares one contract's obligations and spec annotations with its baseline. Any difference fails,
  * naming the function and each line removed or added, so a spec cannot weaken without a reviewed
- * baseline update.
+ * baseline update. With `functions`, annotations the verifier lists no function for (the contract's,
+ * modifiers', inlined helpers') are compared too, since the selected proofs may use them.
  */
 export function compareFingerprints(
   baseline: Fingerprint | undefined,
@@ -472,15 +531,20 @@ export function compareFingerprints(
   for (const fn of Object.keys(actual.obligations).sort())
     if (inScope(fn) && !Object.hasOwn(recorded, fn))
       failures.push(`${fn}: listed by the verifier, but has no obligations in the baseline`)
+  const listed = (name: string) =>
+    Object.hasOwn(recorded, name) || Object.hasOwn(actual.obligations, name)
   const diff = (
     what: string,
     before: Record<string, readonly string[]>,
     after: Record<string, readonly string[]>,
+    scope: (name: string) => boolean,
   ) => {
+    const get = (record: Record<string, readonly string[]>, name: string) =>
+      Object.hasOwn(record, name) ? record[name]! : []
     for (const name of [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()) {
-      if (!inScope(name)) continue
-      const removed = subtract(before[name] ?? [], after[name] ?? [])
-      const added = subtract(after[name] ?? [], before[name] ?? [])
+      if (!scope(name)) continue
+      const removed = subtract(get(before, name), get(after, name))
+      const added = subtract(get(after, name), get(before, name))
       if (removed.length + added.length > 0)
         failures.push(
           [
@@ -491,9 +555,44 @@ export function compareFingerprints(
         )
     }
   }
-  diff('proof obligations', recorded, actual.obligations)
-  diff('spec annotations', baseline?.specs ?? {}, actual.specs)
+  diff('proof obligations', recorded, actual.obligations, inScope)
+  diff(
+    'spec annotations',
+    baseline?.specs ?? {},
+    actual.specs,
+    (name) => inScope(name) || !listed(name),
+  )
   return failures
+}
+
+/**
+ * The results a dry run settles that differ from the baseline's: a function whose every overload is
+ * unsupported, or has nothing to prove, needs no solver to know its status.
+ */
+export function settledChanges(
+  baseline: ContractBaseline | undefined,
+  rows: readonly Row[],
+  functions?: readonly string[],
+): string[] {
+  const changes: string[] = []
+  for (const [fn, { status }] of results(rows)) {
+    if (functions !== undefined && !functions.includes(fn)) continue
+    const settled = rows
+      .filter((row) => row.fn === fn)
+      .every(
+        (row) => row.status === 'unsupported' || (row.status === 'verified' && row.checks === 0),
+      )
+    const recorded = baseline?.verified.includes(fn)
+      ? 'verified'
+      : Object.hasOwn(baseline?.accepted ?? {}, fn)
+        ? baseline!.accepted[fn]!.status
+        : undefined
+    if (settled && recorded !== undefined && recorded !== status)
+      changes.push(
+        `${fn}: the dry run settles it as ${status}, but the baseline records ${recorded}`,
+      )
+  }
+  return changes
 }
 
 /** The lines of `left` that `right` does not hold, counting repeats. */
@@ -806,8 +905,10 @@ async function main(argv: string[]) {
       )
     let stamp = bumped ? unfinished : commit
     // Saved after every function into the baseline as it is on disk, so an interrupted run keeps
-    // its results and a concurrent update of other contracts keeps its own.
-    const save = (found: Found, listed: Listed) => {
+    // its results and a concurrent update of other contracts keeps its own. Spec annotations are
+    // rescanned only by the last save of a run without errors, so no result sits beside
+    // annotations it was not proved with.
+    const save = (found: Found, listed: Listed, final = false) => {
       const current = existsSync(path) ? readBaseline() : undefined
       const next: Record<string, ContractBaseline> = { ...current?.contracts }
       for (const [name, actual] of found) {
@@ -828,7 +929,9 @@ async function main(argv: string[]) {
             merged.set(fn, result)
             lines.set(fn, listed.get(name)!.get(fn)!)
           }
-        const specs = rescan(contracts[name]!, kept?.specs ?? {}, functions)
+        const specs = final
+          ? rescan(contracts[name]!, kept?.specs ?? {}, functions, listed.get(name)!)
+          : (kept?.specs ?? {})
         next[name] = contractBaseline(contracts[name]!, merged, lines, specs)
       }
       const ordered = Object.fromEntries(
@@ -852,9 +955,9 @@ async function main(argv: string[]) {
     )
     for (const [fn, { messages }] of errors)
       annotate('error', fn.split('.')[0]!, `${fn}: ${messages[0]}`)
-    if (errors.length === 0 && bumped) {
-      stamp = commit
-      save(found, listed)
+    if (errors.length === 0) {
+      if (bumped) stamp = commit
+      save(found, listed, true)
     }
     const written = readBaseline()
     for (const name of found.keys()) {
@@ -910,26 +1013,29 @@ function fingerprint(file: string, listed: ReadonlyMap<string, readonly string[]
   return { obligations: Object.fromEntries(listed), specs: specAnnotations(read(file)) }
 }
 
-/** The file's spec annotations, or with `functions` only theirs, over the recorded ones. */
+/**
+ * The file's spec annotations, or with `functions` only theirs and those of names the verifier lists
+ * no function for (as `compareFingerprints` compares them), over the recorded ones.
+ */
 function rescan(
   file: string,
   recorded: Record<string, readonly string[]>,
   functions: readonly string[] | undefined,
+  listed: ReadonlyMap<string, unknown>,
 ): Record<string, readonly string[]> {
   const scanned = specAnnotations(read(file))
   if (!functions) return scanned
-  const specs = { ...recorded }
-  for (const fn of functions) {
-    delete specs[fn]
-    if (scanned[fn]) specs[fn] = scanned[fn]
-  }
+  const refreshed = (name: string) => functions.includes(name) || !listed.has(name)
+  const specs = Object.fromEntries(Object.entries(recorded).filter(([name]) => !refreshed(name)))
+  for (const [name, lines] of Object.entries(scanned)) if (refreshed(name)) specs[name] = lines
   return specs
 }
 
 /**
  * `check` or `update` with `--obligations-only`: dry runs alone, so fast enough for every contract on
- * every pull request. `update` rewrites only obligations and spec annotations, and refuses when the
- * listed functions differ from those with results, which need a solver run.
+ * every pull request. `check` also compares the results a dry run settles. `update` rewrites only
+ * obligations and spec annotations, and refuses what needs a solver run: functions listed without a
+ * result or the reverse, a settled result that changed, or a new obligation.
  */
 async function fingerprints(options: {
   command: string
@@ -950,20 +1056,25 @@ async function fingerprints(options: {
     )
   const inScope = (fn: string) => functions === undefined || functions.includes(fn)
   const imports = remappings()
-  const next = { ...baseline.contracts }
   const summary = [
     '| Contract | Functions | Obligations | Differences |',
     '| --- | --- | --- | --- |',
   ]
   let failed = false
+  const written: Record<string, Pick<ContractBaseline, 'obligations' | 'specs'>> = {}
   for (const [name, file] of Object.entries(selected)) {
-    const listed = obligations(await dryRun(file, imports))
+    const rows = await dryRun(file, imports)
+    const listed = obligations(rows)
     for (const fn of functions ?? [])
       if (fn.split('.')[0] === name && !listed.has(fn))
         throw new Error(`solar-verify lists no ${fn} in ${file}`)
     const entry = baseline.contracts[name]
+    const settled = settledChanges(entry, rows, functions)
     if (command === 'check') {
-      const failures = compareFingerprints(entry, fingerprint(file, listed), functions)
+      const failures = [
+        ...settled,
+        ...compareFingerprints(entry, fingerprint(file, listed), functions),
+      ]
       const count = [...listed.values()].reduce((sum, lines) => sum + lines.length, 0)
       summary.push(`| ${name} | ${listed.size} | ${count} | ${failures.length} |`)
       for (const failure of failures) annotate('error', name, failure)
@@ -979,6 +1090,15 @@ async function fingerprints(options: {
       throw new Error(
         `${name}: the verifier lists different functions than the baseline has results for (${unmatched.join(', ')}); run update without --obligations-only`,
       )
+    const recorded = (fn: string) =>
+      Object.hasOwn(entry.obligations, fn) ? entry.obligations[fn]! : []
+    const gained = [...listed]
+      .filter(([fn, list]) => inScope(fn) && subtract(list, recorded(fn)).length > 0)
+      .map(([fn]) => `${fn}: has a new obligation`)
+    if (settled.length + gained.length > 0)
+      throw new Error(
+        `${name}: these need a solver run (pnpm solar-verify update --function <Contract.fn>):\n${[...settled, ...gained].join('\n')}`,
+      )
     const lines = new Map(Object.entries(entry.obligations))
     if (!functions) lines.clear()
     for (const [fn, list] of listed) if (inScope(fn)) lines.set(fn, list)
@@ -988,17 +1108,23 @@ async function fingerprints(options: {
           .sort(([left], [right]) => (left < right ? -1 : 1))
           .map(([key, list]) => [key, [...list].sort()]),
       )
-    next[name] = {
-      ...entry,
+    written[name] = {
       obligations: sorted(Object.fromEntries(lines)),
-      specs: sorted(rescan(file, entry.specs, functions)),
+      specs: sorted(rescan(file, entry.specs, functions, listed)),
     }
     log(`${name}: obligations of ${lines.size} functions recorded`)
   }
   if (command === 'update') {
-    const { functionTimeoutSeconds, solar, solverTimeoutMs } = baseline
-    const written: Baseline = { solar, functionTimeoutSeconds, solverTimeoutMs, contracts: next }
-    writeFileSync(posix.join(root, baselinePath), `${JSON.stringify(written, null, 2)}\n`)
+    // Into the baseline as it is now on disk, so a concurrent update keeps what it saved meanwhile.
+    const current = readBaseline()
+    for (const [name, fingerprint] of Object.entries(written)) {
+      if (!current.contracts[name])
+        throw new Error(`${name} left ${baselinePath} during the update; rerun it`)
+      current.contracts[name] = { ...current.contracts[name], ...fingerprint }
+    }
+    const { contracts: entries, functionTimeoutSeconds, solar, solverTimeoutMs } = current
+    const next: Baseline = { solar, functionTimeoutSeconds, solverTimeoutMs, contracts: entries }
+    writeFileSync(posix.join(root, baselinePath), `${JSON.stringify(next, null, 2)}\n`)
     return 0
   }
   if (process.env.GITHUB_STEP_SUMMARY)

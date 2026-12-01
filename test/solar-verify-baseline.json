@@ -239,11 +239,15 @@
           "postcondition not satisfied: old(earnVault) != address(0) && msg.sender == old(earnVault)"
         ],
         "ERC4626Engine.initializeEarnVault": [
-          "lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)",
-          "postcondition not satisfied: earnVault == earnVault_ && earnVault_ != address(0)",
-          "postcondition not satisfied: old(owner()) == msg.sender && old(earnVault) == address(0)",
-          "postcondition not satisfied: owner() == finalOwner_ && finalOwner_ != address(0) && pendingOwner() == address(0)",
-          "postcondition not satisfied: owner() == old(owner()) && pendingOwner() == old(pendingOwner())"
+          "overload 1: lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)",
+          "overload 1: postcondition not satisfied: earnVault == earnVault_ && earnVault_ != address(0)",
+          "overload 1: postcondition not satisfied: old(owner()) == msg.sender && old(earnVault) == address(0)",
+          "overload 1: postcondition not satisfied: owner() == old(owner()) && pendingOwner() == old(pendingOwner())",
+          "overload 2: lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)",
+          "overload 2: postcondition not satisfied: earnVault == earnVault_ && earnVault_ != address(0)",
+          "overload 2: postcondition not satisfied: old(owner()) == msg.sender && old(earnVault) == address(0)",
+          "overload 2: postcondition not satisfied: owner() == finalOwner_ && finalOwner_ != address(0) && pendingOwner() == address(0)",
+          "overloads: 2"
         ],
         "ERC4626Engine.name": [],
         "ERC4626Engine.owner": [],
@@ -339,12 +343,12 @@
           "@custom:ensures old(earnVault) != address(0) && msg.sender == old(earnVault)"
         ],
         "ERC4626Engine.initializeEarnVault": [
-          "@custom:ensures earnVault == earnVault_ && earnVault_ != address(0)",
-          "@custom:ensures earnVault == earnVault_ && earnVault_ != address(0)",
-          "@custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0)",
-          "@custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0)",
-          "@custom:ensures owner() == finalOwner_ && finalOwner_ != address(0) && pendingOwner() == address(0)",
-          "@custom:ensures owner() == old(owner()) && pendingOwner() == old(pendingOwner())"
+          "overload 1: @custom:ensures earnVault == earnVault_ && earnVault_ != address(0)",
+          "overload 1: @custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0)",
+          "overload 1: @custom:ensures owner() == old(owner()) && pendingOwner() == old(pendingOwner())",
+          "overload 2: @custom:ensures earnVault == earnVault_ && earnVault_ != address(0)",
+          "overload 2: @custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0)",
+          "overload 2: @custom:ensures owner() == finalOwner_ && finalOwner_ != address(0) && pendingOwner() == address(0)"
         ],
         "ERC4626Engine.redeem": [
           "@custom:assert sharesBurned == engineShares",
@@ -632,13 +636,16 @@
           "@custom:ensures result == (requestedPolicyId == 0 ? ALWAYS_ALLOW_POLICY_ID : requestedPolicyId)"
         ],
         "EarnFactory._specControlConfigHash": [
-          "@custom:spec The hash of the stack's control configuration that binds its salt."
+          "@custom:spec The hash of the stack's control configuration that binds its salt.",
+          "body sha256:fc4bc66f77e0e62e"
         ],
         "EarnFactory._specFeeConfigHash": [
-          "@custom:spec The hash of the stack's distributor and fee configuration that binds its salt."
+          "@custom:spec The hash of the stack's distributor and fee configuration that binds its salt.",
+          "body sha256:f3d59704f3e449b5"
         ],
         "EarnFactory._specValidParams": [
-          "@custom:spec The deployment parameters `deploy` accepts (see `_validateParams`)."
+          "@custom:spec The deployment parameters `deploy` accepts (see `_validateParams`).",
+          "body sha256:a02f5fd997779520"
         ],
         "EarnFactory._validateParams": [
           "@custom:ensures _specValidParams(params)"
@@ -881,46 +888,60 @@
           "@custom:ensures remainder < BPS_DENOMINATOR"
         ],
         "EarnFeeMath.allocatedFeeAssets": [
-          "@custom:spec Fee assets of every allocation."
+          "@custom:spec Fee assets of every allocation.",
+          "body sha256:4f4acb2b93777221"
         ],
         "EarnFeeMath.allocatedFeeEarnShares": [
-          "@custom:spec Fee EarnShare of every allocation."
+          "@custom:spec Fee EarnShare of every allocation.",
+          "body sha256:8143b37533b93c05"
         ],
         "EarnFeeMath.allocationCountFor": [
-          "@custom:spec One allocation per configured fixed fee (at most four), then one for an excess fee."
+          "@custom:spec One allocation per configured fixed fee (at most four), then one for an excess fee.",
+          "body sha256:a29d68d8c0c28e16"
         ],
         "EarnFeeMath.cappedTotalFeeAssets": [
-          "@custom:spec Aggregate fees, capped at gross positive accrual."
+          "@custom:spec Aggregate fees, capped at gross positive accrual.",
+          "body sha256:7982d6bd03d08627"
         ],
         "EarnFeeMath.ceilDiv": [
-          "@custom:spec `ceil(numerator / denominator)`."
+          "@custom:spec `ceil(numerator / denominator)`.",
+          "body sha256:a58b91ace14e41b4"
         ],
         "EarnFeeMath.chargesNothing": [
-          "@custom:spec A preview that charges nothing and reports no valuation."
+          "@custom:spec A preview that charges nothing and reports no valuation.",
+          "body sha256:7c9effd1fd3f3eca"
         ],
         "EarnFeeMath.feeEarnSharesFor": [
-          "@custom:spec Fee EarnShare minted for `fees.totalFeeAssets` so holders keep the rest of the active assets."
+          "@custom:spec Fee EarnShare minted for `fees.totalFeeAssets` so holders keep the rest of the active assets.",
+          "body sha256:cb88ceec32ba858a"
         ],
         "EarnFeeMath.isProRata": [
-          "@custom:spec Allocation `k` holds its proportional share of the fee EarnShare, rounded down."
+          "@custom:spec Allocation `k` holds its proportional share of the fee EarnShare, rounded down.",
+          "body sha256:1c4ed9d6bfdc1643"
         ],
         "EarnFeeMath.lastNonzeroFee": [
-          "@custom:spec The last allocation with nonzero fee assets, in configured order (`type(uint256).max` if none)."
+          "@custom:spec The last allocation with nonzero fee assets, in configured order (`type(uint256).max` if none).",
+          "body sha256:625cea1f6b8a1a5d"
         ],
         "EarnFeeMath.min": [
-          "@custom:spec The smaller of `a` and `b`."
+          "@custom:spec The smaller of `a` and `b`.",
+          "body sha256:a73081d4e3e1c9d7"
         ],
         "EarnFeeMath.noFeeEarnShares": [
-          "@custom:spec No allocation slot holds fee EarnShare yet."
+          "@custom:spec No allocation slot holds fee EarnShare yet.",
+          "body sha256:f4745b4fff85b9a3"
         ],
         "EarnFeeMath.positiveAccrual": [
-          "@custom:spec Gross positive accrual: value per EarnShare above the high-water mark, times supply."
+          "@custom:spec Gross positive accrual: value per EarnShare above the high-water mark, times supply.",
+          "body sha256:f0a466d396ce9b42"
         ],
         "EarnFeeMath.postFeeValue": [
-          "@custom:spec Value per EarnShare after the fee EarnShare is minted, rounded up."
+          "@custom:spec Value per EarnShare after the fee EarnShare is minted, rounded up.",
+          "body sha256:f2e0a29b85933eb6"
         ],
         "EarnFeeMath.preFeeValue": [
-          "@custom:spec Value per EarnShare before fees, rounded down."
+          "@custom:spec Value per EarnShare before fees, rounded down.",
+          "body sha256:fc64d9bbe591ae43"
         ],
         "EarnFeeMath.preview": [
           "@custom:assert result.allocationCount == min(fixedCount, MAX_FIXED_FEE_RECIPIENTS)",
@@ -950,25 +971,32 @@
           "@custom:invariant result.totalFeeEarnShares == 0 && noFeeEarnShares(result)"
         ],
         "EarnFeeMath.priced": [
-          "@custom:spec Whether the input has a supply and a scale to price fees against."
+          "@custom:spec Whether the input has a supply and a scale to price fees against.",
+          "body sha256:33016b4b3b5f7b64"
         ],
         "EarnFeeMath.sameAllocationAssets": [
-          "@custom:spec Allocation `k` has the same recipient and fee assets in `fees` and `before`."
+          "@custom:spec Allocation `k` has the same recipient and fee assets in `fees` and `before`.",
+          "body sha256:c234d78520281f56"
         ],
         "EarnFeeMath.sameExceptFeeAssets": [
-          "@custom:spec `fees` equals `before` except in the allocations' fee assets and the fixed fee total."
+          "@custom:spec `fees` equals `before` except in the allocations' fee assets and the fixed fee total.",
+          "body sha256:de8ed45f6ff22f58"
         ],
         "EarnFeeMath.sameExceptFeeEarnShares": [
-          "@custom:spec `fees` equals `before` except in the allocations' fee EarnShare."
+          "@custom:spec `fees` equals `before` except in the allocations' fee EarnShare.",
+          "body sha256:0745086269da95f4"
         ],
         "EarnFeeMath.sumFeeAssets": [
-          "@custom:spec Fee assets of the first `count` allocations."
+          "@custom:spec Fee assets of the first `count` allocations.",
+          "body sha256:e35f3005ac01ee79"
         ],
         "EarnFeeMath.sumFeeEarnShares": [
-          "@custom:spec Fee EarnShare of the first `count` allocations."
+          "@custom:spec Fee EarnShare of the first `count` allocations.",
+          "body sha256:e0b292282a75bb21"
         ],
         "EarnFeeMath.sumFirst": [
-          "@custom:spec Sum of the first `count` of `values`."
+          "@custom:spec Sum of the first `count` of `values`.",
+          "body sha256:27e64aaf93db4554"
         ],
         "EarnFeeMath.targetAt": [
           "@custom:ensures target == targetFrom(base, annualRateBps, startedAt, timestamp)",
@@ -976,16 +1004,20 @@
           "@custom:succeeds-if base <= type(uint128).max && annualRateBps <= BPS_DENOMINATOR && timestamp <= type(uint64).max"
         ],
         "EarnFeeMath.targetFrom": [
-          "@custom:spec `target(t) = base + base * annualRateBps / 10,000 * (t - startedAt) / 365 days` (fees.md)."
+          "@custom:spec `target(t) = base + base * annualRateBps / 10,000 * (t - startedAt) / 365 days` (fees.md).",
+          "body sha256:d2e2ed70d4643c4f"
         ],
         "EarnFeeMath.targetGrows": [
-          "@custom:spec Whether `targetAt` grows the base at all."
+          "@custom:spec Whether `targetAt` grows the base at all.",
+          "body sha256:133f829b4bc8e130"
         ],
         "EarnFeeMath.targetValue": [
-          "@custom:spec The excess fee's target value per EarnShare now, or 0 without an excess fee."
+          "@custom:spec The excess fee's target value per EarnShare now, or 0 without an excess fee.",
+          "body sha256:85090c3b3aca5b49"
         ],
         "EarnFeeMath.unpaidUnits": [
-          "@custom:spec Basis-point units owed back to allocation `k`'s remainder for whole units the cap cut."
+          "@custom:spec Basis-point units owed back to allocation `k`'s remainder for whole units the cap cut.",
+          "body sha256:573f07577a572a1d"
         ],
         "EarnFeeMath.valuePerEarnShare": [
           "@custom:ensures result == activeAssets * earnShareScale / earnShareSupply"
@@ -994,7 +1026,8 @@
           "@custom:ensures result == ceilDiv(activeAssets * earnShareScale, earnShareSupply)"
         ],
         "EarnFeeMath.yearlyGrowth": [
-          "@custom:spec One year of simple growth at `annualRateBps`, rounded down."
+          "@custom:spec One year of simple growth at `annualRateBps`, rounded down.",
+          "body sha256:d3e3d586e9ea0740"
         ]
       },
       "verified": [
@@ -1891,70 +1924,92 @@
           "@custom:ensures result == _specSettled(value, mark)"
         ],
         "EarnFees._specAccrualOf": [
-          "@custom:spec The positive accrual of `assets` at `supply` above `highWater`, as `EarnFeeMath.preview` computes it."
+          "@custom:spec The positive accrual of `assets` at `supply` above `highWater`, as `EarnFeeMath.preview` computes it.",
+          "body sha256:54f7a891cfa68498"
         ],
         "EarnFees._specAccrualWithinGrowth": [
-          "@custom:spec The fee base is at most the checkpointed assets above the old high-water mark's value of `supply`."
+          "@custom:spec The fee base is at most the checkpointed assets above the old high-water mark's value of `supply`.",
+          "body sha256:f3c1cf76591e373c"
         ],
         "EarnFees._specBaselines": [
-          "@custom:spec The high-water mark and target are `(highWater, base, startedAt)`."
+          "@custom:spec The high-water mark and target are `(highWater, base, startedAt)`.",
+          "body sha256:edd1b3506b10e99f"
         ],
         "EarnFees._specCharged": [
-          "@custom:spec Fee EarnShare credited by settling `fees` with `feeEarnShares`."
+          "@custom:spec Fee EarnShare credited by settling `fees` with `feeEarnShares`.",
+          "body sha256:42b5337543c1852a"
         ],
         "EarnFees._specCharges": [
-          "@custom:spec Whether the configuration installed under `configId` charges any fee."
+          "@custom:spec Whether the configuration installed under `configId` charges any fee.",
+          "body sha256:3f9c1a7c28149d09"
         ],
         "EarnFees._specChargesPending": [
-          "@custom:spec Whether a request's snapshot is still charged when it settles: open, recorded after fees were last disabled, fees enabled, and its configuration charging a fee."
+          "@custom:spec Whether a request's snapshot is still charged when it settles: open, recorded after fees were last disabled, fees enabled, and its configuration charging a fee.",
+          "body sha256:f5b5d48393eec2c6"
         ],
         "EarnFees._specChargingCheckpoint": [
-          "@custom:spec A checkpoint that charged accrual, with no pending baselines restarted."
+          "@custom:spec A checkpoint that charged accrual, with no pending baselines restarted.",
+          "body sha256:c091a8895591557b"
         ],
         "EarnFees._specClosed": [
-          "@custom:spec The request's snapshot is deleted and its configuration has one open request fewer; a historical configuration left without open requests has its remainders waived."
+          "@custom:spec The request's snapshot is deleted and its configuration has one open request fewer; a historical configuration left without open requests has its remainders waived.",
+          "body sha256:5c2478471823ad41"
         ],
         "EarnFees._specCoversCharged": [
-          "@custom:spec The high-water mark values `supply` plus the fee mint at no less than the old mark's value of `supply` plus the charged accrual, so no charged value is charged again."
+          "@custom:spec The high-water mark values `supply` plus the fee mint at no less than the old mark's value of `supply` plus the charged accrual, so no charged value is charged again.",
+          "body sha256:a1461b73f505e10a"
         ],
         "EarnFees._specCoversReentry": [
-          "@custom:spec The high-water mark values the active supply plus the re-entry at no less than the old mark's value of the active supply plus the returned value, so no value a cancellation charged is charged again."
+          "@custom:spec The high-water mark values the active supply plus the re-entry at no less than the old mark's value of the active supply plus the returned value, so no value a cancellation charged is charged again.",
+          "body sha256:060fa57799132657"
         ],
         "EarnFees._specCreditOf": [
-          "@custom:spec Allocation `k`'s fee EarnShare if it is among the first `count` and pays `account`."
+          "@custom:spec Allocation `k`'s fee EarnShare if it is among the first `count` and pays `account`.",
+          "body sha256:fe0c8330137f40a4"
         ],
         "EarnFees._specCreditedTo": [
-          "@custom:spec Fee EarnShare that `fees`' allocations credit to `account`."
+          "@custom:spec Fee EarnShare that `fees`' allocations credit to `account`.",
+          "body sha256:c4a4bd978da1fa15"
         ],
         "EarnFees._specCreditedToFirst": [
-          "@custom:spec Fee EarnShare that the first `count` allocations credit to `account`."
+          "@custom:spec Fee EarnShare that the first `count` allocations credit to `account`.",
+          "body sha256:b876c04c7071747c"
         ],
         "EarnFees._specDistinct": [
-          "@custom:spec Fixed fees `i < j` have different recipients when both are configured."
+          "@custom:spec Fixed fees `i < j` have different recipients when both are configured.",
+          "body sha256:c0596ed597b92b07"
         ],
         "EarnFees._specDistinctFixedFees": [
-          "@custom:spec No two configured fixed fees share a recipient."
+          "@custom:spec No two configured fixed fees share a recipient.",
+          "body sha256:e94c5893be270cc5"
         ],
         "EarnFees._specExcessUnset": [
-          "@custom:spec A disabled excess fee names no recipient and no rates."
+          "@custom:spec A disabled excess fee names no recipient and no rates.",
+          "body sha256:c9c8839d0646403a"
         ],
         "EarnFees._specFeesActive": [
-          "@custom:spec Whether fees are enabled and the current configuration charges any fee."
+          "@custom:spec Whether fees are enabled and the current configuration charges any fee.",
+          "body sha256:d138e465586f586e"
         ],
         "EarnFees._specFirstRates": [
-          "@custom:spec Sum of the first `count` fixed rates."
+          "@custom:spec Sum of the first `count` fixed rates.",
+          "body sha256:239f4c1cb76d1c3e"
         ],
         "EarnFees._specHistoricalAndClosed": [
-          "@custom:spec Whether `configId` is a replaced configuration that no open request references."
+          "@custom:spec Whether `configId` is a replaced configuration that no open request references.",
+          "body sha256:e2cf85f5a8a66cd3"
         ],
         "EarnFees._specInstalled": [
-          "@custom:spec Whether `configId` names a configuration that was installed."
+          "@custom:spec Whether `configId` names a configuration that was installed.",
+          "body sha256:bb9633baa804f764"
         ],
         "EarnFees._specIsRecipient": [
-          "@custom:spec Whether `account` receives any of `fees`' allocations."
+          "@custom:spec Whether `account` receives any of `fees`' allocations.",
+          "body sha256:234f452f575569bb"
         ],
         "EarnFees._specLeavesUncharged": [
-          "@custom:spec The high-water mark values `supply` plus the fee mint at less than the old mark's value of `supply` plus the charged accrual and two value units per EarnShare, so what the checkpoint left uncharged stays above it."
+          "@custom:spec The high-water mark values `supply` plus the fee mint at less than the old mark's value of `supply` plus the charged accrual and two value units per EarnShare, so what the checkpoint left uncharged stays above it.",
+          "body sha256:c12c0c2c2193e6c6"
         ],
         "EarnFees._specLemmaAccrualWithinGrowth": [
           "@custom:ensures (supply != 0 && scale != 0 && assets * scale / supply > highWater) ==> _specAccrualOf(assets, supply, scale, highWater) * scale + highWater * supply <= assets * scale",
@@ -1984,7 +2039,8 @@
           "@custom:use _specLemmaFloor(feeAssets * supply, assets - feeAssets)"
         ],
         "EarnFees._specLemmaFeeEarnSharesHolds": [
-          "@custom:spec The fee EarnShare minted for `feeAssets` out of `assets` at `supply` are worth at most the fee after the mint, and less than one EarnShare's value below it."
+          "@custom:spec The fee EarnShare minted for `feeAssets` out of `assets` at `supply` are worth at most the fee after the mint, and less than one EarnShare's value below it.",
+          "body sha256:e0d91004e66f04ea"
         ],
         "EarnFees._specLemmaFloor": [
           "@custom:ensures d != 0 ==> (x / d) * d <= x && x < (x / d + 1) * d"
@@ -2014,62 +2070,81 @@
           "@custom:use _specLemmaFloor(base * annualRateBps, BPS_DENOMINATOR)"
         ],
         "EarnFees._specPostFeeValue": [
-          "@custom:spec Value per EarnShare of the checkpointed assets over `supply` plus the fee mint, rounded up."
+          "@custom:spec Value per EarnShare of the checkpointed assets over `supply` plus the fee mint, rounded up.",
+          "body sha256:8cad57b55989797b"
         ],
         "EarnFees._specRecorded": [
-          "@custom:spec The request's snapshot was just recorded from the current fee state (fees.md, \"Queued withdrawals\")."
+          "@custom:spec The request's snapshot was just recorded from the current fee state (fees.md, \"Queued withdrawals\").",
+          "body sha256:50f7b4afc172b303"
         ],
         "EarnFees._specRemainder": [
-          "@custom:spec Remainder slot `k` of configuration `configId`; zero past the excess slot."
+          "@custom:spec Remainder slot `k` of configuration `configId`; zero past the excess slot.",
+          "body sha256:e2c8b567ab1064a3"
         ],
         "EarnFees._specRemaindersWaived": [
-          "@custom:spec Every remainder slot of configuration `configId` is zero."
+          "@custom:spec Every remainder slot of configuration `configId` is zero.",
+          "body sha256:cfe80e2dec6ef578"
         ],
         "EarnFees._specSettled": [
-          "@custom:spec The value per EarnShare a target may restart at: `value` rounded up to a whole step, at most `mark` ({_settledValue})."
+          "@custom:spec The value per EarnShare a target may restart at: `value` rounded up to a whole step, at most `mark` ({_settledValue}).",
+          "body sha256:bc77bf56e13a189c"
         ],
         "EarnFees._specSlot": [
           "@custom:opaque",
-          "@custom:spec Remainder slot `k` of the packed word `packed`, opaque so proofs over slots skip the bit arithmetic until they reveal it."
+          "@custom:spec Remainder slot `k` of the packed word `packed`, opaque so proofs over slots skip the bit arithmetic until they reveal it.",
+          "body sha256:35f5b9cde754c246"
         ],
         "EarnFees._specSnapshotHighWater": [
-          "@custom:spec The snapshot's high-water mark per EarnShare, rounded up."
+          "@custom:spec The snapshot's high-water mark per EarnShare, rounded up.",
+          "body sha256:642d25edda943943"
         ],
         "EarnFees._specSnapshotTargetNow": [
-          "@custom:spec The snapshot's target per EarnShare, grown from the request time to now."
+          "@custom:spec The snapshot's target per EarnShare, grown from the request time to now.",
+          "body sha256:561bf393cb352168"
         ],
         "EarnFees._specStored": [
-          "@custom:spec Configuration `configId` holds exactly `config`."
+          "@custom:spec Configuration `configId` holds exactly `config`.",
+          "body sha256:c57fcba9496dacc1"
         ],
         "EarnFees._specStoredFixedFee": [
-          "@custom:spec Fixed fee `i` of configuration `configId` equals `config`'s."
+          "@custom:spec Fixed fee `i` of configuration `configId` equals `config`'s.",
+          "body sha256:02c6eb2b2f1b01f8"
         ],
         "EarnFees._specStoredRateTotal": [
-          "@custom:spec Sum of the stored configuration's four fixed rates."
+          "@custom:spec Sum of the stored configuration's four fixed rates.",
+          "body sha256:7338efc83d861edb"
         ],
         "EarnFees._specTargetNow": [
-          "@custom:spec The current configuration's target, grown to now."
+          "@custom:spec The current configuration's target, grown to now.",
+          "body sha256:2ec8c2571b6726d0"
         ],
         "EarnFees._specTargetRatchets": [
-          "@custom:spec A checkpoint restarts an excess target that both the value and the value it settled fees to exceed: the new mark after a charge, otherwise the value rounded up to a whole step and at most the mark (fees.md, \"High-water mark and target\")."
+          "@custom:spec A checkpoint restarts an excess target that both the value and the value it settled fees to exceed: the new mark after a charge, otherwise the value rounded up to a whole step and at most the mark (fees.md, \"High-water mark and target\").",
+          "body sha256:f64d88da10f83d19"
         ],
         "EarnFees._specTargetRestarted": [
-          "@custom:spec The target restarts now at the high-water mark."
+          "@custom:spec The target restarts now at the high-water mark.",
+          "body sha256:faa2ec8d44513eae"
         ],
         "EarnFees._specTargetRestartedAt": [
-          "@custom:spec The target restarts now at `value`."
+          "@custom:spec The target restarts now at `value`.",
+          "body sha256:7c002d1206ea8e64"
         ],
         "EarnFees._specValidConfig": [
-          "@custom:spec Every rule `_validateFeeConfig` enforces (fees.md, \"Configuration and authority\")."
+          "@custom:spec Every rule `_validateFeeConfig` enforces (fees.md, \"Configuration and authority\").",
+          "body sha256:8dc3c0b512ab34fc"
         ],
         "EarnFees._specValidExcessFee": [
-          "@custom:spec An enabled excess fee has a valid recipient, a nonzero rate, and rates of at most 100%."
+          "@custom:spec An enabled excess fee has a valid recipient, a nonzero rate, and rates of at most 100%.",
+          "body sha256:1511045f1356407e"
         ],
         "EarnFees._specValidFixedFee": [
-          "@custom:spec A configured fixed fee has a valid recipient and a nonzero rate; an unused slot is empty."
+          "@custom:spec A configured fixed fee has a valid recipient and a nonzero rate; an unused slot is empty.",
+          "body sha256:5ecfd32901599ba0"
         ],
         "EarnFees._specWithinFeeBounds": [
-          "@custom:spec The structural bounds of fees.md: at most four fixed fees, fixed rates summing to at most 100%, and excess and target rates of at most 100% each."
+          "@custom:spec The structural bounds of fees.md: at most four fixed fees, fixed rates summing to at most 100%, and excess and target rates of at most 100% each.",
+          "body sha256:0005d24d8da17385"
         ],
         "EarnFees._storeFeeConfig": [
           "@custom:assert _specStoredFixedFee(configId, config, 0) && _specStoredFixedFee(configId, config, 1)",
@@ -3180,98 +3255,190 @@
           "contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)"
         ],
         "EarnVault.deposit": [
-          "assertion failed: _maxManagedAssets == 0 || _specManagedValueAt(rawSharesAfter) <= _maxManagedAssets",
-          "assertion failed: currentSupply == 0 ==> baselineEntries == old(baselineEntries) + 1",
-          "assertion failed: currentSupply == 0 ==> rateEarnShares == _earnShareScale() && rateEngineShares == rewardRateBaseline()",
-          "assertion failed: earnShares == receivedEngineShares * rateEarnShares / rateEngineShares",
-          "assertion failed: feeCheckpoints == old(feeCheckpoints) + 1",
-          "assertion failed: rateEarnShares == currentSupply || rateEarnShares == _earnShareScale()",
-          "contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
-          "contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
-          "contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
-          "contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
-          "contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
-          "contract invariant must hold before an external call (reentrancy): entered ==> initialized",
-          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
-          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
-          "contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
-          "contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
-          "contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
-          "contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
-          "contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
-          "contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
-          "contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
-          "contract invariant not preserved: entered ==> initialized",
-          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
-          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
-          "contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
-          "contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
-          "contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
-          "contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
-          "contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
-          "contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
-          "contract invariant not preserved: initialized ==> operator != address(0)",
-          "contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
-          "contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
-          "entry point does not revert while reentrancy guard `initialized && _entered` is held",
-          "postcondition not satisfied: !old(depositsPaused) && earnShares != 0 && earnShares >= minEarnShares",
-          "postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
-          "postcondition not satisfied: feeCheckpoints == old(feeCheckpoints) + 1",
-          "precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max"
+          "overload 1: assertion failed: _maxManagedAssets == 0 || _specManagedValueAt(rawSharesAfter) <= _maxManagedAssets",
+          "overload 1: assertion failed: currentSupply == 0 ==> baselineEntries == old(baselineEntries) + 1",
+          "overload 1: assertion failed: currentSupply == 0 ==> rateEarnShares == _earnShareScale() && rateEngineShares == rewardRateBaseline()",
+          "overload 1: assertion failed: earnShares == receivedEngineShares * rateEarnShares / rateEngineShares",
+          "overload 1: assertion failed: feeCheckpoints == old(feeCheckpoints) + 1",
+          "overload 1: assertion failed: rateEarnShares == currentSupply || rateEarnShares == _earnShareScale()",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): entered ==> initialized",
+          "overload 1: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 1: contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 1: contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 1: contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
+          "overload 1: contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 1: contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 1: contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 1: contract invariant not preserved: entered ==> initialized",
+          "overload 1: contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 1: contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 1: contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 1: contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 1: contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
+          "overload 1: contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 1: contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 1: contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 1: contract invariant not preserved: initialized ==> operator != address(0)",
+          "overload 1: contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 1: contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 1: entry point does not revert while reentrancy guard `initialized && _entered` is held",
+          "overload 1: postcondition not satisfied: !old(depositsPaused) && earnShares != 0 && earnShares >= minEarnShares",
+          "overload 1: postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 1: postcondition not satisfied: feeCheckpoints == old(feeCheckpoints) + 1",
+          "overload 1: precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max",
+          "overload 2: assertion failed: _maxManagedAssets == 0 || _specManagedValueAt(rawSharesAfter) <= _maxManagedAssets",
+          "overload 2: assertion failed: currentSupply == 0 ==> baselineEntries == old(baselineEntries) + 1",
+          "overload 2: assertion failed: currentSupply == 0 ==> rateEarnShares == _earnShareScale() && rateEngineShares == rewardRateBaseline()",
+          "overload 2: assertion failed: earnShares == receivedEngineShares * rateEarnShares / rateEngineShares",
+          "overload 2: assertion failed: feeCheckpoints == old(feeCheckpoints) + 1",
+          "overload 2: assertion failed: rateEarnShares == currentSupply || rateEarnShares == _earnShareScale()",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): entered ==> initialized",
+          "overload 2: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 2: contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 2: contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 2: contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
+          "overload 2: contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 2: contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 2: contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 2: contract invariant not preserved: entered ==> initialized",
+          "overload 2: contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 2: contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 2: contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 2: contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 2: contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
+          "overload 2: contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 2: contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 2: contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 2: contract invariant not preserved: initialized ==> operator != address(0)",
+          "overload 2: contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 2: contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 2: entry point does not revert while reentrancy guard `initialized && _entered` is held",
+          "overload 2: postcondition not satisfied: !old(depositsPaused) && earnShares != 0 && earnShares >= minEarnShares",
+          "overload 2: postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 2: postcondition not satisfied: feeCheckpoints == old(feeCheckpoints) + 1",
+          "overload 2: precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max",
+          "overloads: 2"
         ],
         "EarnVault.depositVenueShares": [
-          "assertion failed: _maxManagedAssets == 0 || _specManagedValueAt(rawSharesAfter) <= _maxManagedAssets",
-          "assertion failed: currentSupply == 0 ==> baselineEntries == old(baselineEntries) + 1",
-          "assertion failed: currentSupply == 0 ==> rateEarnShares == _earnShareScale() && rateEngineShares == rewardRateBaseline()",
-          "assertion failed: earnShares == receivedEngineShares * rateEarnShares / rateEngineShares",
-          "assertion failed: feeCheckpoints == old(feeCheckpoints) + 1",
-          "assertion failed: rateEarnShares == currentSupply || rateEarnShares == _earnShareScale()",
-          "contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
-          "contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
-          "contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
-          "contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
-          "contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
-          "contract invariant must hold before an external call (reentrancy): entered ==> initialized",
-          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
-          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
-          "contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
-          "contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
-          "contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
-          "contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
-          "contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
-          "contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
-          "contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
-          "contract invariant not preserved: entered ==> initialized",
-          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
-          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
-          "contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
-          "contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
-          "contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
-          "contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
-          "contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
-          "contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
-          "contract invariant not preserved: initialized ==> operator != address(0)",
-          "contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
-          "contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
-          "entry point does not revert while reentrancy guard `initialized && _entered` is held",
-          "postcondition not satisfied: !old(depositsPaused) && earnShares != 0 && earnShares >= minEarnShares",
-          "postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
-          "postcondition not satisfied: feeCheckpoints == old(feeCheckpoints) + 1",
-          "precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max"
+          "overload 1: assertion failed: _maxManagedAssets == 0 || _specManagedValueAt(rawSharesAfter) <= _maxManagedAssets",
+          "overload 1: assertion failed: currentSupply == 0 ==> baselineEntries == old(baselineEntries) + 1",
+          "overload 1: assertion failed: currentSupply == 0 ==> rateEarnShares == _earnShareScale() && rateEngineShares == rewardRateBaseline()",
+          "overload 1: assertion failed: earnShares == receivedEngineShares * rateEarnShares / rateEngineShares",
+          "overload 1: assertion failed: feeCheckpoints == old(feeCheckpoints) + 1",
+          "overload 1: assertion failed: rateEarnShares == currentSupply || rateEarnShares == _earnShareScale()",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): entered ==> initialized",
+          "overload 1: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 1: contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 1: contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 1: contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
+          "overload 1: contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 1: contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 1: contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 1: contract invariant not preserved: entered ==> initialized",
+          "overload 1: contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 1: contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 1: contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 1: contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 1: contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
+          "overload 1: contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 1: contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 1: contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 1: contract invariant not preserved: initialized ==> operator != address(0)",
+          "overload 1: contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 1: contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 1: entry point does not revert while reentrancy guard `initialized && _entered` is held",
+          "overload 1: postcondition not satisfied: !old(depositsPaused) && earnShares != 0 && earnShares >= minEarnShares",
+          "overload 1: postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 1: postcondition not satisfied: feeCheckpoints == old(feeCheckpoints) + 1",
+          "overload 1: precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max",
+          "overload 2: assertion failed: _maxManagedAssets == 0 || _specManagedValueAt(rawSharesAfter) <= _maxManagedAssets",
+          "overload 2: assertion failed: currentSupply == 0 ==> baselineEntries == old(baselineEntries) + 1",
+          "overload 2: assertion failed: currentSupply == 0 ==> rateEarnShares == _earnShareScale() && rateEngineShares == rewardRateBaseline()",
+          "overload 2: assertion failed: earnShares == receivedEngineShares * rateEarnShares / rateEngineShares",
+          "overload 2: assertion failed: feeCheckpoints == old(feeCheckpoints) + 1",
+          "overload 2: assertion failed: rateEarnShares == currentSupply || rateEarnShares == _earnShareScale()",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): entered ==> initialized",
+          "overload 2: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 2: contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 2: contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 2: contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
+          "overload 2: contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 2: contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 2: contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 2: contract invariant not preserved: entered ==> initialized",
+          "overload 2: contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 2: contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 2: contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 2: contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 2: contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
+          "overload 2: contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 2: contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 2: contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 2: contract invariant not preserved: initialized ==> operator != address(0)",
+          "overload 2: contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 2: contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 2: entry point does not revert while reentrancy guard `initialized && _entered` is held",
+          "overload 2: postcondition not satisfied: !old(depositsPaused) && earnShares != 0 && earnShares >= minEarnShares",
+          "overload 2: postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 2: postcondition not satisfied: feeCheckpoints == old(feeCheckpoints) + 1",
+          "overload 2: precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max",
+          "overloads: 2"
         ],
         "EarnVault.disableFees": [
           "contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
@@ -3427,47 +3594,89 @@
           "contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)"
         ],
         "EarnVault.redeem": [
-          "assertion failed: engineSharesToRedeem == earnShares * _specAnchorEngine() / _specAnchorEarn()",
-          "assertion failed: feeCheckpoints == old(feeCheckpoints) + 1",
-          "contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
-          "contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
-          "contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
-          "contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
-          "contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
-          "contract invariant must hold before an external call (reentrancy): entered ==> initialized",
-          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
-          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
-          "contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
-          "contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
-          "contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
-          "contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
-          "contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
-          "contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
-          "contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
-          "contract invariant not preserved: entered ==> initialized",
-          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
-          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
-          "contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
-          "contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
-          "contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
-          "contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
-          "contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
-          "contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
-          "contract invariant not preserved: initialized ==> operator != address(0)",
-          "contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
-          "contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
-          "entry point does not revert while reentrancy guard `initialized && _entered` is held",
-          "postcondition not satisfied: _managedEngineShares < old(_managedEngineShares)",
-          "postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
-          "postcondition not satisfied: assets != 0 && assets >= minAssets && minAssets != 0 && earnShares != 0",
-          "precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max"
+          "overload 1: assertion failed: engineSharesToRedeem == earnShares * _specAnchorEngine() / _specAnchorEarn()",
+          "overload 1: assertion failed: feeCheckpoints == old(feeCheckpoints) + 1",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): entered ==> initialized",
+          "overload 1: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 1: contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 1: contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 1: contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
+          "overload 1: contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 1: contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 1: contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 1: contract invariant not preserved: entered ==> initialized",
+          "overload 1: contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 1: contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 1: contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 1: contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 1: contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
+          "overload 1: contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 1: contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 1: contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 1: contract invariant not preserved: initialized ==> operator != address(0)",
+          "overload 1: contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 1: contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 1: entry point does not revert while reentrancy guard `initialized && _entered` is held",
+          "overload 1: postcondition not satisfied: _managedEngineShares < old(_managedEngineShares)",
+          "overload 1: postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 1: postcondition not satisfied: assets != 0 && assets >= minAssets && minAssets != 0 && earnShares != 0",
+          "overload 1: precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max",
+          "overload 2: assertion failed: engineSharesToRedeem == earnShares * _specAnchorEngine() / _specAnchorEarn()",
+          "overload 2: assertion failed: feeCheckpoints == old(feeCheckpoints) + 1",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): entered ==> initialized",
+          "overload 2: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 2: contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 2: contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 2: contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
+          "overload 2: contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 2: contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 2: contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 2: contract invariant not preserved: entered ==> initialized",
+          "overload 2: contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 2: contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 2: contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 2: contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 2: contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
+          "overload 2: contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 2: contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 2: contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 2: contract invariant not preserved: initialized ==> operator != address(0)",
+          "overload 2: contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 2: contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 2: entry point does not revert while reentrancy guard `initialized && _entered` is held",
+          "overload 2: postcondition not satisfied: _managedEngineShares < old(_managedEngineShares)",
+          "overload 2: postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 2: postcondition not satisfied: assets != 0 && assets >= minAssets && minAssets != 0 && earnShares != 0",
+          "overload 2: precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max",
+          "overloads: 2"
         ],
         "EarnVault.remainingDepositCapacity": [
           "contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
@@ -3476,54 +3685,145 @@
           "postcondition not satisfied: _maxManagedAssets == 0 ==> assets == type(uint256).max"
         ],
         "EarnVault.requestRedeem": [
-          "assertion failed: _pending[requestId].burnedEarnShares == earnShares",
-          "assertion failed: _pending[requestId].receiver == (receiver == msg.sender ? address(0) : receiver)",
-          "assertion failed: _pending[requestId].requester == msg.sender",
-          "assertion failed: _specAcceptableLoss(earnShares, engineSharesToRedeem * rateEarnShares / rateEngineShares)",
-          "assertion failed: engineSharesToRedeem == earnShares * rateEngineShares / rateEarnShares",
-          "assertion failed: rateEngineShares == _specAnchorEngine() && rateEarnShares == _specAnchorEarn()",
-          "contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
-          "contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
-          "contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
-          "contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
-          "contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
-          "contract invariant must hold before an external call (reentrancy): entered ==> initialized",
-          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
-          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
-          "contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
-          "contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
-          "contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
-          "contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
-          "contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
-          "contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
-          "contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
-          "contract invariant not preserved: entered ==> initialized",
-          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
-          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
-          "contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
-          "contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
-          "contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
-          "contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
-          "contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
-          "contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
-          "contract invariant not preserved: initialized ==> operator != address(0)",
-          "contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
-          "contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
-          "entry point does not revert while reentrancy guard `initialized && _entered` is held",
-          "postcondition not satisfied: _managedEngineShares < old(_managedEngineShares)",
-          "postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) + 1 && engine == old(engine)",
-          "postcondition not satisfied: _specPayableReceiver(msg.sender)",
-          "postcondition not satisfied: _specPayableReceiver(receiver)",
-          "postcondition not satisfied: _specRecordedRequest(requestId, msg.sender, msg.sender, earnShares)",
-          "postcondition not satisfied: _specRecordedRequest(requestId, msg.sender, receiver, earnShares)",
-          "precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max"
+          "overload 1: assertion failed: _pending[requestId].burnedEarnShares == earnShares",
+          "overload 1: assertion failed: _pending[requestId].receiver == (receiver == msg.sender ? address(0) : receiver)",
+          "overload 1: assertion failed: _pending[requestId].requester == msg.sender",
+          "overload 1: assertion failed: _specAcceptableLoss(earnShares, engineSharesToRedeem * rateEarnShares / rateEngineShares)",
+          "overload 1: assertion failed: engineSharesToRedeem == earnShares * rateEngineShares / rateEarnShares",
+          "overload 1: assertion failed: rateEngineShares == _specAnchorEngine() && rateEarnShares == _specAnchorEarn()",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): entered ==> initialized",
+          "overload 1: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 1: contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 1: contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 1: contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
+          "overload 1: contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 1: contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 1: contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 1: contract invariant not preserved: entered ==> initialized",
+          "overload 1: contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 1: contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 1: contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 1: contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 1: contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
+          "overload 1: contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 1: contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 1: contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 1: contract invariant not preserved: initialized ==> operator != address(0)",
+          "overload 1: contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 1: contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 1: entry point does not revert while reentrancy guard `initialized && _entered` is held",
+          "overload 1: postcondition not satisfied: _managedEngineShares < old(_managedEngineShares)",
+          "overload 1: postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) + 1 && engine == old(engine)",
+          "overload 1: postcondition not satisfied: _specPayableReceiver(msg.sender)",
+          "overload 1: postcondition not satisfied: _specRecordedRequest(requestId, msg.sender, msg.sender, earnShares)",
+          "overload 1: precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max",
+          "overload 2: assertion failed: _pending[requestId].burnedEarnShares == earnShares",
+          "overload 2: assertion failed: _pending[requestId].receiver == (receiver == msg.sender ? address(0) : receiver)",
+          "overload 2: assertion failed: _pending[requestId].requester == msg.sender",
+          "overload 2: assertion failed: _specAcceptableLoss(earnShares, engineSharesToRedeem * rateEarnShares / rateEngineShares)",
+          "overload 2: assertion failed: engineSharesToRedeem == earnShares * rateEngineShares / rateEarnShares",
+          "overload 2: assertion failed: rateEngineShares == _specAnchorEngine() && rateEarnShares == _specAnchorEarn()",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): entered ==> initialized",
+          "overload 2: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 2: contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 2: contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 2: contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
+          "overload 2: contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 2: contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 2: contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 2: contract invariant not preserved: entered ==> initialized",
+          "overload 2: contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 2: contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 2: contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 2: contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 2: contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
+          "overload 2: contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 2: contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 2: contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 2: contract invariant not preserved: initialized ==> operator != address(0)",
+          "overload 2: contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 2: contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 2: entry point does not revert while reentrancy guard `initialized && _entered` is held",
+          "overload 2: postcondition not satisfied: _managedEngineShares < old(_managedEngineShares)",
+          "overload 2: postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) + 1 && engine == old(engine)",
+          "overload 2: postcondition not satisfied: _specPayableReceiver(receiver)",
+          "overload 2: postcondition not satisfied: _specRecordedRequest(requestId, msg.sender, receiver, earnShares)",
+          "overload 2: precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max",
+          "overload 3: assertion failed: _pending[requestId].burnedEarnShares == earnShares",
+          "overload 3: assertion failed: _pending[requestId].receiver == (receiver == msg.sender ? address(0) : receiver)",
+          "overload 3: assertion failed: _pending[requestId].requester == msg.sender",
+          "overload 3: assertion failed: _specAcceptableLoss(earnShares, engineSharesToRedeem * rateEarnShares / rateEngineShares)",
+          "overload 3: assertion failed: engineSharesToRedeem == earnShares * rateEngineShares / rateEarnShares",
+          "overload 3: assertion failed: rateEngineShares == _specAnchorEngine() && rateEarnShares == _specAnchorEarn()",
+          "overload 3: contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 3: contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
+          "overload 3: contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 3: contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 3: contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 3: contract invariant must hold before an external call (reentrancy): entered ==> initialized",
+          "overload 3: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 3: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 3: contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 3: contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 3: contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
+          "overload 3: contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 3: contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 3: contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 3: contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
+          "overload 3: contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 3: contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 3: contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 3: contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
+          "overload 3: contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 3: contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 3: contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 3: contract invariant not preserved: entered ==> initialized",
+          "overload 3: contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 3: contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 3: contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 3: contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 3: contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
+          "overload 3: contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 3: contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 3: contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 3: contract invariant not preserved: initialized ==> operator != address(0)",
+          "overload 3: contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 3: contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 3: entry point does not revert while reentrancy guard `initialized && _entered` is held",
+          "overload 3: postcondition not satisfied: _managedEngineShares < old(_managedEngineShares)",
+          "overload 3: postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) + 1 && engine == old(engine)",
+          "overload 3: postcondition not satisfied: _specPayableReceiver(receiver)",
+          "overload 3: postcondition not satisfied: _specRecordedRequest(requestId, msg.sender, receiver, earnShares)",
+          "overload 3: precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max",
+          "overloads: 3"
         ],
         "EarnVault.rewardRateBaseline": [
           "contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
@@ -3621,49 +3921,93 @@
           "postcondition not satisfied: msg.sender == operator && newOperator != address(0) && pendingOperator == newOperator"
         ],
         "EarnVault.withdrawExact": [
-          "assertion failed: _managedEngineShares <= managedAfter",
-          "assertion failed: earnSharesBurned * rateEngineShares >= engineSharesBurned * rateEarnShares",
-          "assertion failed: earnSharesBurned == _specCeilDiv(engineSharesBurned * rateEarnShares, rateEngineShares)",
-          "assertion failed: managedAfter + engineSharesBurned == _managedEngineShares",
-          "assertion failed: rateEngineShares == _specAnchorEngine() && rateEarnShares == _specAnchorEarn()",
-          "contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
-          "contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
-          "contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
-          "contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
-          "contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
-          "contract invariant must hold before an external call (reentrancy): entered ==> initialized",
-          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
-          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
-          "contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
-          "contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
-          "contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
-          "contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
-          "contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
-          "contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
-          "contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
-          "contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
-          "contract invariant not preserved: entered ==> initialized",
-          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
-          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
-          "contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
-          "contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
-          "contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
-          "contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
-          "contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
-          "contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
-          "contract invariant not preserved: initialized ==> operator != address(0)",
-          "contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
-          "contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
-          "entry point does not revert while reentrancy guard `initialized && _entered` is held",
-          "postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
-          "postcondition not satisfied: earnSharesBurned != 0 && earnSharesBurned <= maxEarnShares && assets != 0",
-          "precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max"
+          "overload 1: assertion failed: _managedEngineShares <= managedAfter",
+          "overload 1: assertion failed: earnSharesBurned * rateEngineShares >= engineSharesBurned * rateEarnShares",
+          "overload 1: assertion failed: earnSharesBurned == _specCeilDiv(engineSharesBurned * rateEarnShares, rateEngineShares)",
+          "overload 1: assertion failed: managedAfter + engineSharesBurned == _managedEngineShares",
+          "overload 1: assertion failed: rateEngineShares == _specAnchorEngine() && rateEarnShares == _specAnchorEarn()",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): entered ==> initialized",
+          "overload 1: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
+          "overload 1: contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 1: contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 1: contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 1: contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
+          "overload 1: contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 1: contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 1: contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 1: contract invariant not preserved: entered ==> initialized",
+          "overload 1: contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 1: contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 1: contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 1: contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 1: contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
+          "overload 1: contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 1: contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 1: contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 1: contract invariant not preserved: initialized ==> operator != address(0)",
+          "overload 1: contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 1: contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 1: entry point does not revert while reentrancy guard `initialized && _entered` is held",
+          "overload 1: postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 1: postcondition not satisfied: earnSharesBurned != 0 && earnSharesBurned <= maxEarnShares && assets != 0",
+          "overload 1: precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max",
+          "overload 2: assertion failed: _managedEngineShares <= managedAfter",
+          "overload 2: assertion failed: earnSharesBurned * rateEngineShares >= engineSharesBurned * rateEarnShares",
+          "overload 2: assertion failed: earnSharesBurned == _specCeilDiv(engineSharesBurned * rateEarnShares, rateEngineShares)",
+          "overload 2: assertion failed: managedAfter + engineSharesBurned == _managedEngineShares",
+          "overload 2: assertion failed: rateEngineShares == _specAnchorEngine() && rateEarnShares == _specAnchorEarn()",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): entered ==> initialized",
+          "overload 2: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
+          "overload 2: contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 2: contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 2: contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "overload 2: contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
+          "overload 2: contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "overload 2: contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "overload 2: contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "overload 2: contract invariant not preserved: entered ==> initialized",
+          "overload 2: contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "overload 2: contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "overload 2: contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "overload 2: contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "overload 2: contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
+          "overload 2: contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "overload 2: contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "overload 2: contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "overload 2: contract invariant not preserved: initialized ==> operator != address(0)",
+          "overload 2: contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "overload 2: contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
+          "overload 2: entry point does not revert while reentrancy guard `initialized && _entered` is held",
+          "overload 2: postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 2: postcondition not satisfied: earnSharesBurned != 0 && earnSharesBurned <= maxEarnShares && assets != 0",
+          "overload 2: precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max",
+          "overloads: 2"
         ],
         "EarnVault.withdrawExactWithCallback": [
           "assertion failed: _managedEngineShares <= managedAfter",
@@ -3894,64 +4238,84 @@
           "@custom:succeeds-if engineShares_ <= type(uint128).max"
         ],
         "EarnVault._specAcceptableLoss": [
-          "@custom:spec A conversion may round down, but may not lose more than one basis point of its input."
+          "@custom:spec A conversion may round down, but may not lose more than one basis point of its input.",
+          "body sha256:eec6bf0cb70f16fa"
         ],
         "EarnVault._specAnchorEarn": [
-          "@custom:spec The anchor's EarnShare side: the stored supply, or the EarnShare scale for the empty anchor."
+          "@custom:spec The anchor's EarnShare side: the stored supply, or the EarnShare scale for the empty anchor.",
+          "body sha256:5997591912771ece"
         ],
         "EarnVault._specAnchorEngine": [
-          "@custom:spec The anchor's engine-share side: the managed count, or the reward baseline for the empty anchor."
+          "@custom:spec The anchor's engine-share side: the managed count, or the reward baseline for the empty anchor.",
+          "body sha256:e6afdc831522c176"
         ],
         "EarnVault._specCeilDiv": [
-          "@custom:spec `ceil(numerator / denominator)`."
+          "@custom:spec `ceil(numerator / denominator)`.",
+          "body sha256:a58b91ace14e41b4"
         ],
         "EarnVault._specClosedRequest": [
-          "@custom:spec Request `id` holds no burned EarnShare, no stored receiver and no fee-snapshot flag."
+          "@custom:spec Request `id` holds no burned EarnShare, no stored receiver and no fee-snapshot flag.",
+          "body sha256:84f757862de1fdca"
         ],
         "EarnVault._specDistance": [
-          "@custom:spec `|a - b|`."
+          "@custom:spec `|a - b|`.",
+          "body sha256:0f339178558af155"
         ],
         "EarnVault._specEmptyAnchor": [
-          "@custom:spec The empty-pool anchor: whole engine share (the reward baseline) per whole EarnShare."
+          "@custom:spec The empty-pool anchor: whole engine share (the reward baseline) per whole EarnShare.",
+          "body sha256:d6bf3dcd660d6e20"
         ],
         "EarnVault._specEmptyExcess": [
-          "@custom:spec No excess fee is set yet."
+          "@custom:spec No excess fee is set yet.",
+          "body sha256:6e88454aa79eacdf"
         ],
         "EarnVault._specEmptyFee": [
-          "@custom:spec An unused fixed-fee slot."
+          "@custom:spec An unused fixed-fee slot.",
+          "body sha256:189b09815a6add0b"
         ],
         "EarnVault._specLiveRequest": [
-          "@custom:spec Request `id` holds a nonzero burned EarnShare amount."
+          "@custom:spec Request `id` holds a nonzero burned EarnShare amount.",
+          "body sha256:d9fe9a39c04e1145"
         ],
         "EarnVault._specManagedValueAt": [
-          "@custom:spec The value of the managed backing, capped at the raw engine-share count `raw`."
+          "@custom:spec The value of the managed backing, capped at the raw engine-share count `raw`.",
+          "body sha256:aef6263cb9f64601"
         ],
         "EarnVault._specNoDistributorFeeUpdate": [
-          "@custom:spec No distributor fee update is scheduled."
+          "@custom:spec No distributor fee update is scheduled.",
+          "body sha256:3420b7071d69650e"
         ],
         "EarnVault._specNormalizedRate": [
-          "@custom:spec Normalized engine shares per whole EarnShare, rounded up (0 without backing)."
+          "@custom:spec Normalized engine shares per whole EarnShare, rounded up (0 without backing).",
+          "body sha256:0fcbf37a61c4185e"
         ],
         "EarnVault._specOperatorFeeCount": [
-          "@custom:spec The number of operator fixed fees in `config`, after the distributor's item if it has one."
+          "@custom:spec The number of operator fixed fees in `config`, after the distributor's item if it has one.",
+          "body sha256:c1f8006f9c398fc9"
         ],
         "EarnVault._specOperatorFeeKept": [
-          "@custom:spec Operator fee `i` of `config` sits right after the new distributor item in `result`."
+          "@custom:spec Operator fee `i` of `config` sits right after the new distributor item in `result`.",
+          "body sha256:e7fd951fbf04a2f1"
         ],
         "EarnVault._specPayableReceiver": [
-          "@custom:spec A receiver a request can always pay: not zero, this vault, its engine, or a TIP-20 token address."
+          "@custom:spec A receiver a request can always pay: not zero, this vault, its engine, or a TIP-20 token address.",
+          "body sha256:dae0acec8a68b2e6"
         ],
         "EarnVault._specProtectsDistributorFee": [
-          "@custom:spec A configuration keeps the distributor's reserved item as its first fixed fee; without one it leaves a slot free for it."
+          "@custom:spec A configuration keeps the distributor's reserved item as its first fixed fee; without one it leaves a slot free for it.",
+          "body sha256:e982bab7a1274c55"
         ],
         "EarnVault._specRecordedRequest": [
-          "@custom:spec Request `requestId` is open for `requester`, pays `receiver` and burned `earnShares`."
+          "@custom:spec Request `requestId` is open for `requester`, pays `receiver` and burned `earnShares`.",
+          "body sha256:1c5b06e93e7198b8"
         ],
         "EarnVault._specSameExcess": [
-          "@custom:spec `result` carries `config`'s excess fee unchanged."
+          "@custom:spec `result` carries `config`'s excess fee unchanged.",
+          "body sha256:fb1b0cc6d5ef6750"
         ],
         "EarnVault._specSameFee": [
-          "@custom:spec Two fixed fees name the same recipient and rate."
+          "@custom:spec Two fixed fees name the same recipient and rate.",
+          "body sha256:6bd3888864a5efef"
         ],
         "EarnVault._toEarnShares": [
           "@custom:ensures result == engineShares_ * rateEarnShares / rateEngineShares",
@@ -4038,20 +4402,20 @@
           "@custom:ghost cappedManagedShares = _managedEngineShares"
         ],
         "EarnVault.deposit": [
-          "@custom:ensures !old(depositsPaused) && earnShares != 0 && earnShares >= minEarnShares",
-          "@custom:ensures !old(depositsPaused) && earnShares != 0 && earnShares >= minEarnShares",
-          "@custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
-          "@custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
-          "@custom:ensures feeCheckpoints == old(feeCheckpoints) + 1",
-          "@custom:ensures feeCheckpoints == old(feeCheckpoints) + 1"
+          "overload 1: @custom:ensures !old(depositsPaused) && earnShares != 0 && earnShares >= minEarnShares",
+          "overload 1: @custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 1: @custom:ensures feeCheckpoints == old(feeCheckpoints) + 1",
+          "overload 2: @custom:ensures !old(depositsPaused) && earnShares != 0 && earnShares >= minEarnShares",
+          "overload 2: @custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 2: @custom:ensures feeCheckpoints == old(feeCheckpoints) + 1"
         ],
         "EarnVault.depositVenueShares": [
-          "@custom:ensures !old(depositsPaused) && earnShares != 0 && earnShares >= minEarnShares",
-          "@custom:ensures !old(depositsPaused) && earnShares != 0 && earnShares >= minEarnShares",
-          "@custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
-          "@custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
-          "@custom:ensures feeCheckpoints == old(feeCheckpoints) + 1",
-          "@custom:ensures feeCheckpoints == old(feeCheckpoints) + 1"
+          "overload 1: @custom:ensures !old(depositsPaused) && earnShares != 0 && earnShares >= minEarnShares",
+          "overload 1: @custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 1: @custom:ensures feeCheckpoints == old(feeCheckpoints) + 1",
+          "overload 2: @custom:ensures !old(depositsPaused) && earnShares != 0 && earnShares >= minEarnShares",
+          "overload 2: @custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 2: @custom:ensures feeCheckpoints == old(feeCheckpoints) + 1"
         ],
         "EarnVault.disableFees": [
           "@custom:ensures old(distributor) == address(0) && msg.sender == old(operator)"
@@ -4104,30 +4468,30 @@
           "@custom:ghost entered = true"
         ],
         "EarnVault.redeem": [
-          "@custom:ensures _managedEngineShares < old(_managedEngineShares)",
-          "@custom:ensures _managedEngineShares < old(_managedEngineShares)",
-          "@custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
-          "@custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
-          "@custom:ensures assets != 0 && assets >= minAssets && minAssets != 0 && earnShares != 0",
-          "@custom:ensures assets != 0 && assets >= minAssets && minAssets != 0 && earnShares != 0"
+          "overload 1: @custom:ensures _managedEngineShares < old(_managedEngineShares)",
+          "overload 1: @custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 1: @custom:ensures assets != 0 && assets >= minAssets && minAssets != 0 && earnShares != 0",
+          "overload 2: @custom:ensures _managedEngineShares < old(_managedEngineShares)",
+          "overload 2: @custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 2: @custom:ensures assets != 0 && assets >= minAssets && minAssets != 0 && earnShares != 0"
         ],
         "EarnVault.remainingDepositCapacity": [
           "@custom:ensures _maxManagedAssets != 0 ==> assets <= _maxManagedAssets",
           "@custom:ensures _maxManagedAssets == 0 ==> assets == type(uint256).max"
         ],
         "EarnVault.requestRedeem": [
-          "@custom:ensures _managedEngineShares < old(_managedEngineShares)",
-          "@custom:ensures _managedEngineShares < old(_managedEngineShares)",
-          "@custom:ensures _managedEngineShares < old(_managedEngineShares)",
-          "@custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) + 1 && engine == old(engine)",
-          "@custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) + 1 && engine == old(engine)",
-          "@custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) + 1 && engine == old(engine)",
-          "@custom:ensures _specPayableReceiver(msg.sender)",
-          "@custom:ensures _specPayableReceiver(receiver)",
-          "@custom:ensures _specPayableReceiver(receiver)",
-          "@custom:ensures _specRecordedRequest(requestId, msg.sender, msg.sender, earnShares)",
-          "@custom:ensures _specRecordedRequest(requestId, msg.sender, receiver, earnShares)",
-          "@custom:ensures _specRecordedRequest(requestId, msg.sender, receiver, earnShares)"
+          "overload 1: @custom:ensures _managedEngineShares < old(_managedEngineShares)",
+          "overload 1: @custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) + 1 && engine == old(engine)",
+          "overload 1: @custom:ensures _specPayableReceiver(receiver)",
+          "overload 1: @custom:ensures _specRecordedRequest(requestId, msg.sender, receiver, earnShares)",
+          "overload 2: @custom:ensures _managedEngineShares < old(_managedEngineShares)",
+          "overload 2: @custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) + 1 && engine == old(engine)",
+          "overload 2: @custom:ensures _specPayableReceiver(receiver)",
+          "overload 2: @custom:ensures _specRecordedRequest(requestId, msg.sender, receiver, earnShares)",
+          "overload 3: @custom:ensures _managedEngineShares < old(_managedEngineShares)",
+          "overload 3: @custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) + 1 && engine == old(engine)",
+          "overload 3: @custom:ensures _specPayableReceiver(msg.sender)",
+          "overload 3: @custom:ensures _specRecordedRequest(requestId, msg.sender, msg.sender, earnShares)"
         ],
         "EarnVault.scheduleDistributorFeeUpdate": [
           "@custom:ensures _pendingDistributorFeeUpdate.executableAt == block.timestamp + distributorUpdateDelay",
@@ -4159,10 +4523,10 @@
           "@custom:ensures msg.sender == operator && newOperator != address(0) && pendingOperator == newOperator"
         ],
         "EarnVault.withdrawExact": [
-          "@custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
-          "@custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
-          "@custom:ensures earnSharesBurned != 0 && earnSharesBurned <= maxEarnShares && assets != 0",
-          "@custom:ensures earnSharesBurned != 0 && earnSharesBurned <= maxEarnShares && assets != 0"
+          "overload 1: @custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 1: @custom:ensures earnSharesBurned != 0 && earnSharesBurned <= maxEarnShares && assets != 0",
+          "overload 2: @custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "overload 2: @custom:ensures earnSharesBurned != 0 && earnSharesBurned <= maxEarnShares && assets != 0"
         ],
         "EarnVault.withdrawExactWithCallback": [
           "@custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
@@ -4283,9 +4647,11 @@
           "postcondition not satisfied: msg.sender == earnVault && assets > 0 && engineShares == assets"
         ],
         "HoldEngine.initializeEarnVault": [
-          "lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)",
-          "postcondition not satisfied: old(earnVault) == address(0) && earnVault == vault_ && owner() == finalOwner_",
-          "postcondition not satisfied: old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == vault_"
+          "overload 1: lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)",
+          "overload 1: postcondition not satisfied: old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == vault_",
+          "overload 2: lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)",
+          "overload 2: postcondition not satisfied: old(earnVault) == address(0) && earnVault == vault_ && owner() == finalOwner_",
+          "overloads: 2"
         ],
         "HoldEngine.owner": [],
         "HoldEngine.pendingOwner": [],
@@ -4338,8 +4704,8 @@
           "@custom:ensures msg.sender == earnVault && assets > 0 && engineShares == assets"
         ],
         "HoldEngine.initializeEarnVault": [
-          "@custom:ensures old(earnVault) == address(0) && earnVault == vault_ && owner() == finalOwner_",
-          "@custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == vault_"
+          "overload 1: @custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == vault_",
+          "overload 2: @custom:ensures old(earnVault) == address(0) && earnVault == vault_ && owner() == finalOwner_"
         ],
         "HoldEngine.redeem": [
           "@custom:ensures heldAfter + engineShares == heldBefore",
@@ -4420,10 +4786,13 @@
           "postcondition not satisfied: old(earnVault) != address(0) && msg.sender == old(earnVault) && earnVault != address(0)"
         ],
         "PropAMMEngine.initializeEarnVault": [
-          "lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)",
-          "postcondition not satisfied: old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == vault_",
-          "postcondition not satisfied: owner() == finalOwner_ && finalOwner_ != address(0) && pendingOwner() == address(0)",
-          "postcondition not satisfied: owner() == old(owner()) && pendingOwner() == old(pendingOwner())"
+          "overload 1: lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)",
+          "overload 1: postcondition not satisfied: old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == vault_",
+          "overload 1: postcondition not satisfied: owner() == old(owner()) && pendingOwner() == old(pendingOwner())",
+          "overload 2: lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)",
+          "overload 2: postcondition not satisfied: old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == vault_",
+          "overload 2: postcondition not satisfied: owner() == finalOwner_ && finalOwner_ != address(0) && pendingOwner() == address(0)",
+          "overloads: 2"
         ],
         "PropAMMEngine.isFeeValuationFresh": [],
         "PropAMMEngine.liquidityStatus": [],
@@ -4525,10 +4894,10 @@
           "@custom:ghost heldBefore = baseBefore"
         ],
         "PropAMMEngine.initializeEarnVault": [
-          "@custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == vault_",
-          "@custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == vault_",
-          "@custom:ensures owner() == finalOwner_ && finalOwner_ != address(0) && pendingOwner() == address(0)",
-          "@custom:ensures owner() == old(owner()) && pendingOwner() == old(pendingOwner())"
+          "overload 1: @custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == vault_",
+          "overload 1: @custom:ensures owner() == old(owner()) && pendingOwner() == old(pendingOwner())",
+          "overload 2: @custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == vault_",
+          "overload 2: @custom:ensures owner() == finalOwner_ && finalOwner_ != address(0) && pendingOwner() == address(0)"
         ],
         "PropAMMEngine.oracleObservationTime": [
           "@custom:ensures 0 < observedAt && observedAt <= block.timestamp"
@@ -4981,7 +5350,8 @@
           "@custom:assert vaultAssets > 0 && vaultAssets >= operation.minVaultAssets"
         ],
         "SingleZoneEarnRouter._isRoutePair": [
-          "@custom:spec"
+          "@custom:spec",
+          "body sha256:9c2354f6d9caeb34"
         ],
         "SingleZoneEarnRouter._requireRoutePair": [
           "@custom:ensures _isRoutePair(tokenIn, tokenOut)"
@@ -5211,14 +5581,21 @@
           "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> address(_claims[id].requestQueue) == address(0)"
         ],
         "VedaEngine.initializeEarnVault": [
-          "contract invariant not preserved: forall address a :: a != baseAsset ==> _settled[a] == 0",
-          "contract invariant not preserved: forall bytes32 id :: _claims[id].status != ClaimStatus.LegacyAwaitingDetails",
-          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> address(_claims[id].requestQueue) == address(0)",
-          "lock-stable property not preserved by an entry point callable under the reentrancy lock: _claims[cancellingId].status == ClaimStatus.Cancelled",
-          "lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)",
-          "postcondition not satisfied: earnVault_ != address(0) && owner() == finalOwner_ && finalOwner_ != address(0)",
-          "postcondition not satisfied: earnVault_ != address(0) && owner() == old(owner())",
-          "postcondition not satisfied: old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == earnVault_"
+          "overload 1: contract invariant not preserved: forall address a :: a != baseAsset ==> _settled[a] == 0",
+          "overload 1: contract invariant not preserved: forall bytes32 id :: _claims[id].status != ClaimStatus.LegacyAwaitingDetails",
+          "overload 1: contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> address(_claims[id].requestQueue) == address(0)",
+          "overload 1: lock-stable property not preserved by an entry point callable under the reentrancy lock: _claims[cancellingId].status == ClaimStatus.Cancelled",
+          "overload 1: lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)",
+          "overload 1: postcondition not satisfied: earnVault_ != address(0) && owner() == old(owner())",
+          "overload 1: postcondition not satisfied: old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == earnVault_",
+          "overload 2: contract invariant not preserved: forall address a :: a != baseAsset ==> _settled[a] == 0",
+          "overload 2: contract invariant not preserved: forall bytes32 id :: _claims[id].status != ClaimStatus.LegacyAwaitingDetails",
+          "overload 2: contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> address(_claims[id].requestQueue) == address(0)",
+          "overload 2: lock-stable property not preserved by an entry point callable under the reentrancy lock: _claims[cancellingId].status == ClaimStatus.Cancelled",
+          "overload 2: lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)",
+          "overload 2: postcondition not satisfied: earnVault_ != address(0) && owner() == finalOwner_ && finalOwner_ != address(0)",
+          "overload 2: postcondition not satisfied: old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == earnVault_",
+          "overloads: 2"
         ],
         "VedaEngine.isFeeValuationFresh": [
           "contract invariant not preserved: forall address a :: a != baseAsset ==> _settled[a] == 0",
@@ -5457,8 +5834,8 @@
           "@custom:reentrancy-guard _entered Owner calls that stay open under the lock cannot unbind or rebind the EarnVault."
         ],
         "VedaEngine._checkpointRate": [
-          "@custom:ensures _rateCheckpointed && _rateAtTransaction == currentRate",
-          "@custom:ensures old(_rateCheckpointed) ==> old(_rateAtTransaction) == currentRate"
+          "overload 2: @custom:ensures _rateCheckpointed && _rateAtTransaction == currentRate",
+          "overload 2: @custom:ensures old(_rateCheckpointed) ==> old(_rateAtTransaction) == currentRate"
         ],
         "VedaEngine._commitFinalize": [
           "@custom:assert _claims[requestId].status == ClaimStatus.Paid",
@@ -5473,8 +5850,8 @@
           "@custom:invariant maxRateAge > 0 && !authorizedForwarder[address(0)]"
         ],
         "VedaEngine._engineSharesForAssets": [
-          "@custom:ensures r == 0 ==> result == 0",
-          "@custom:ensures r > 0 ==> result * r >= assets * _shareScale"
+          "overload 2: @custom:ensures r == 0 ==> result == 0",
+          "overload 2: @custom:ensures r > 0 ==> result * r >= assets * _shareScale"
         ],
         "VedaEngine._requireVenueSharesBurned": [
           "@custom:ensures burnedShares == expectedShares",
@@ -5516,10 +5893,10 @@
           "@custom:ensures old(authorizedForwarder[msg.sender])"
         ],
         "VedaEngine.initializeEarnVault": [
-          "@custom:ensures earnVault_ != address(0) && owner() == finalOwner_ && finalOwner_ != address(0)",
-          "@custom:ensures earnVault_ != address(0) && owner() == old(owner())",
-          "@custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == earnVault_",
-          "@custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == earnVault_"
+          "overload 1: @custom:ensures earnVault_ != address(0) && owner() == old(owner())",
+          "overload 1: @custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == earnVault_",
+          "overload 2: @custom:ensures earnVault_ != address(0) && owner() == finalOwner_ && finalOwner_ != address(0)",
+          "overload 2: @custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == earnVault_"
         ],
         "VedaEngine.recoverExternalSettlement": [
           "@custom:ensures old(owner()) == msg.sender"

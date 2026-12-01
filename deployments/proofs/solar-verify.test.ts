@@ -18,6 +18,7 @@ import {
   results,
   root,
   slowContracts,
+  settledChanges,
   specAnnotations,
   specContracts,
   staleness,
@@ -228,13 +229,24 @@ describe('verifier output', () => {
 })
 
 describe('obligations', () => {
-  test("lists each function's distinct obligations without line numbers, merging overloads", () => {
+  test('tells overloads apart and counts them', () => {
+    const rows = parseRows(
+      'JSON [{"file":"src/C.sol","fn":"C.f","status":"unknown","ms":1,"checks":1,"msgs":["3:assertion failed: x"]},' +
+        '{"file":"src/C.sol","fn":"C.f","status":"verified","ms":0,"checks":0,"msgs":[]}]',
+    )!
+    expect(obligations(rows).get('C.f')).toEqual([
+      'overload 1: assertion failed: x',
+      'overloads: 2',
+    ])
+  })
+
+  test("lists each function's distinct obligations without line numbers", () => {
     const rows = parseRows(
       'JSON [{"file":"src/C.sol","fn":"C.f","status":"unknown","ms":1,"checks":3,"msgs":[' +
         '"9:postcondition not satisfied: x > 0 (solver returned unknown (--dry-run))",' +
         '"4:contract invariant not preserved: y != 0 (solver returned unknown (--dry-run))",' +
-        '"4:contract invariant not preserved: y != 0 (solver returned unknown (--dry-run))"]},' +
-        '{"file":"src/C.sol","fn":"C.f","status":"unknown","ms":1,"checks":1,"msgs":["12:assertion failed: z (solver returned unknown (--dry-run))"]},' +
+        '"4:contract invariant not preserved: y != 0 (solver returned unknown (--dry-run))",' +
+        '"12:assertion failed: z (solver returned unknown (--dry-run))"]},' +
         '{"file":"src/C.sol","fn":"C.g","status":"verified","ms":0,"checks":1,"msgs":[]}]',
     )!
     expect(Object.fromEntries(obligations(rows))).toEqual({
@@ -291,12 +303,13 @@ describe('specAnnotations', () => {
     expect(specAnnotations(source)).toEqual({
       C: ['@custom:ghost uint256 paid', '@custom:invariant total <= cap', '@custom:spec Helper.'],
       'C.constructor': ['@custom:ensures y && z'],
+      // Two overloads of f, told apart by their position.
       'C.f': [
-        '@custom:assert i < a',
-        '@custom:ensures result && paid == 0',
-        '@custom:ghost paid = paid + a',
-        '@custom:invariant i <= a',
-        '@custom:requires a > 0',
+        'overload 1: @custom:assert i < a',
+        'overload 1: @custom:ensures result && paid == 0',
+        'overload 1: @custom:ghost paid = paid + a',
+        'overload 1: @custom:invariant i <= a',
+        'overload 2: @custom:requires a > 0',
       ],
       'C.g': ['@custom:ensures x'],
       'L.m': ['@custom:assume ok'],
@@ -307,6 +320,53 @@ describe('specAnnotations', () => {
     const twice =
       'contract C {\n  function f() external {\n    /// @custom:assert x\n    /// @custom:assert x\n  }\n}'
     expect(specAnnotations(twice)).toEqual({ 'C.f': ['@custom:assert x', '@custom:assert x'] })
+  })
+
+  test("records a spec function's body, which changes with its code but not its comments", () => {
+    const helper = (body: string) =>
+      specAnnotations(
+        `contract C {\n  /// @custom:spec Positive.\n  function _specOk(uint256 x) internal pure returns (bool) {\n${body}\n  }\n  function f() external {}\n}`,
+      )['C._specOk']!
+    const base = helper('    return x > 0;')
+    expect(base).toEqual([
+      '@custom:spec Positive.',
+      expect.stringMatching(/^body sha256:[0-9a-f]{16}$/),
+    ])
+    expect(helper('    // keeps x positive\n    return   x > 0;')).toEqual(base)
+    expect(helper('    return x >= 0;')).not.toEqual(base)
+    // Only spec functions record a body.
+    expect(
+      specAnnotations(
+        'contract C {\n  /// @custom:ensures x\n  function f() external { y = 1; }\n}',
+      ),
+    ).toEqual({
+      'C.f': ['@custom:ensures x'],
+    })
+  })
+
+  test('tells overloads apart, so moving an annotation between them shows', () => {
+    const scan = (first: string, second: string) =>
+      specAnnotations(
+        `contract C {\n  ${first}\n  function f(uint256 a) external {}\n  ${second}\n  function f() external {}\n}`,
+      )
+    expect(scan('/// @custom:ensures x', '')).not.toEqual(scan('', '/// @custom:ensures x'))
+  })
+
+  test('reads block comments as the verifier does', () => {
+    // Every leading asterisk is dropped, and a comment separates tokens.
+    expect(
+      specAnnotations(
+        'contract C {\n  /**\n   ** @custom:assume ok\n   */\n  function/* c */deploy() external {}\n}',
+      ),
+    ).toEqual({ 'C.deploy': ['@custom:assume ok'] })
+  })
+
+  test('takes names Object.prototype also has', () => {
+    expect(
+      specAnnotations(
+        'contract C {\n  /// @custom:ensures x\n  function toString() external {}\n}',
+      ),
+    ).toEqual({ 'C.toString': ['@custom:ensures x'] })
   })
 })
 
@@ -360,10 +420,57 @@ describe('compareFingerprints', () => {
     expect(
       compareFingerprints(
         contract,
-        { obligations: { 'C.a': contract.obligations['C.a']! }, specs: {} },
+        { obligations: { 'C.a': contract.obligations['C.a']! }, specs: { C: contract.specs.C! } },
         ['C.a'],
       ),
     ).toEqual([])
+  })
+
+  test('compares annotations no listed function owns for a selected function', () => {
+    // A modifier or the contract may hold annotations the selected proof uses.
+    expect(
+      compareFingerprints(
+        contract,
+        { ...recorded, specs: { ...contract.specs, 'C.nonReentrant': ['@custom:assume ok'] } },
+        ['C.a'],
+      ),
+    ).toEqual([
+      'C.nonReentrant: spec annotations differ from the baseline\n  + added: @custom:assume ok',
+    ])
+  })
+
+  test('takes names Object.prototype also has', () => {
+    expect(
+      compareFingerprints(contract, {
+        ...recorded,
+        specs: { ...contract.specs, toString: ['@custom:ensures x'] },
+      }),
+    ).toEqual(['toString: spec annotations differ from the baseline\n  + added: @custom:ensures x'])
+  })
+})
+
+describe('settledChanges', () => {
+  const row = (fn: string, status: string, checks: number) => ({ checks, fn, msgs: [], status })
+
+  test("fails a settled result that differs from the baseline's", () => {
+    expect(
+      settledChanges(contract, [
+        row('C.a', 'unsupported', 0),
+        row('C.b', 'verified', 0),
+        row('C.hard', 'verified', 0),
+        row('C.asm', 'unsupported', 0),
+      ]),
+    ).toEqual([
+      'C.a: the dry run settles it as unsupported, but the baseline records verified',
+      'C.hard: the dry run settles it as verified, but the baseline records unknown',
+    ])
+  })
+
+  test('leaves what needs the solver, and functions outside the selection', () => {
+    expect(
+      settledChanges(contract, [row('C.a', 'unknown', 2), row('C.hard', 'unknown', 1)]),
+    ).toEqual([])
+    expect(settledChanges(contract, [row('C.a', 'unsupported', 0)], ['C.b'])).toEqual([])
   })
 })
 

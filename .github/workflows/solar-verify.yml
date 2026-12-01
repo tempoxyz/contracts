@@ -104,10 +104,9 @@ jobs:
         with:
           workspace: '@tempoxyz/contracts'
 
+      # Builds on a miss, so a cache save that the build job could not publish fails nothing.
       - id: verifier
         uses: $/.github/actions/solar-verify
-        with:
-          build: 'false'
 
       - name: Check obligations against the baseline
         env:
