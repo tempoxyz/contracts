@@ -197,11 +197,10 @@ jobs:
           workspace: e2e
           caches: 'false'
 
-      # The testnet SpenderFactory's governance key allows the Earn vault for the program when it is
-      # not allowed; without it the run skips the Earn steps and warns.
+      # No SpenderFactory governance key: a vault not yet allowed for the program skips the Earn
+      # steps with a warning, and is allowed by hand.
       - name: Run the Bridge card E2E
         env:
-          BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY: ${{ secrets.BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY }}
           CARDHOLDER_PRIVATE_KEY: ${{ secrets.END_USER_PRIVATE_KEY }}
           TEMPO_API_KEY: ${{ secrets.TEMPO_API_KEY }}
         run: |

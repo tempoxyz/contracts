@@ -124,10 +124,10 @@ queue it shares with the deploy and release workflows. Its summary lists each ca
 it uploads `e2e/.results/` as an artifact. For `profiles/e2e-moderato/profile.json` with no
 `--group` or `--validate-only`, it also runs the testnet
 [Bridge card E2E](../spend/bridge/README.md) (`pnpm --filter e2e bridge:moderato`) in the same
-queue, with `END_USER_PRIVATE_KEY` as the cardholder and the environment's optional
-`BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY` (the testnet SpenderFactory's governance key), which allows the
-Earn vault for the program when it is not allowed; without it the run skips the Earn steps with a
-warning. It never passes `--admit`: a Portal role the run lacks, or a router role left from the
+queue, with `END_USER_PRIVATE_KEY` as the cardholder. It holds no SpenderFactory governance key, so
+when the profile's Earn vault is not yet allowed for the program (after a redeploy) the run skips the
+Earn steps with a warning; allow the vault with a local run that sets
+`BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY`. It never passes `--admit`: a Portal role the run lacks, or a router role left from the
 Portal's previous mode, fails the job as blocked and lists the calls in the summary. Without
 `END_USER_PRIVATE_KEY` the job reports blocked and passes.
 
