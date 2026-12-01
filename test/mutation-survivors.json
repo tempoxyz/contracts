@@ -1,0 +1,287 @@
+{
+  "contracts": [
+    "CardSpender",
+    "EarnContributionController",
+    "SendSpender",
+    "SingleZoneEarnRouter",
+    "ZoneRouter"
+  ],
+  "survivors": [
+    {
+      "contract": "CardSpender",
+      "function": "CardSpender._payDirectWithCallback",
+      "mutation": "ROR != -> ==: if (IERC20Like(s.token).balanceOf(address(this)) != before + s.fromVault) _revertNotCredited(s);",
+      "reason": "untested: no test fails with the replaced comparison"
+    },
+    {
+      "contract": "CardSpender",
+      "function": "CardSpender._payDirectWithCallback",
+      "mutation": "ROR == -> !=: address receiver = payee == s.destination ? s.destination : address(this);",
+      "reason": "untested: no test fails with the replaced comparison"
+    },
+    {
+      "contract": "CardSpender",
+      "function": "CardSpender._payDirectWithCallback",
+      "mutation": "ROR == -> !=: uint256 before = receiver == s.destination ? 0 : IERC20Like(s.token).balanceOf(address(this));",
+      "reason": "untested: no test fails with the replaced comparison"
+    },
+    {
+      "contract": "CardSpender",
+      "function": "CardSpender._payee",
+      "mutation": "GDL: if (word >> 160 != 0) revert();",
+      "reason": "untested: no test returns an address word with high bits set"
+    },
+    {
+      "contract": "CardSpender",
+      "function": "CardSpender._spendDirect",
+      "mutation": "ROR < -> <=: uint256 cap = s.maxShares != 0 && s.maxShares < maxInput ? s.maxShares : maxInput;",
+      "reason": "untested: no test hits the boundary value"
+    },
+    {
+      "contract": "CardSpender",
+      "function": "CardSpender.availableBalance",
+      "mutation": "LCR || -> &&: if (!ok || shares == 0) return total;",
+      "reason": "untested: no test makes one condition hold without the other"
+    },
+    {
+      "contract": "CardSpender",
+      "function": "CardSpender.availableBalance",
+      "mutation": "LCR || -> &&: if (!ok || word != uint256(uint160(token))) return total;",
+      "reason": "untested: no test makes one condition hold without the other"
+    },
+    {
+      "contract": "CardSpender",
+      "function": "CardSpender.availableBalance",
+      "mutation": "LCR || -> &&: if (!ok || word >> 160 != 0) return total;",
+      "reason": "untested: no test makes one condition hold without the other"
+    },
+    {
+      "contract": "CardSpender",
+      "function": "CardSpender.earnWithdrawCallback",
+      "mutation": "LCR || -> &&: if (vault == address(0) || msg.sender != vault) revert NotVault();",
+      "reason": "untested: no test makes one condition hold without the other"
+    },
+    {
+      "contract": "CardSpender",
+      "function": "CardSpender.spendFrom",
+      "mutation": "ROR > -> >=: if (maxInput == 0 || maxInput > type(uint128).max) revert InvalidAmount();",
+      "reason": "untested: no test hits the boundary value"
+    },
+    {
+      "contract": "EarnContributionController",
+      "function": "EarnContributionController._contribute",
+      "mutation": "ROR < -> <=: if (IERC20Allowance(asset).allowance(address(this), address(earnVault)) < assets) {",
+      "reason": "untested: no test leaves the allowance exactly at the amount; raising it to the maximum one call early changes no payment"
+    },
+    {
+      "contract": "SendSpender",
+      "function": "SendSpender._payee",
+      "mutation": "GDL: if (word >> 160 != 0) revert();",
+      "reason": "untested: no test returns an address word with high bits set"
+    },
+    {
+      "contract": "SendSpender",
+      "function": "SendSpender._safeApprove",
+      "mutation": "ROR != -> ==: if (IERC20Allowance(token).allowance(address(this), spender) != 0) {",
+      "reason": "untested: only a token that refuses to change a nonzero allowance tells the two branches apart"
+    },
+    {
+      "contract": "SendSpender",
+      "function": "SendSpender._spendFrom",
+      "mutation": "GDL: if (IERC20Like(asset).balanceOf(address(this)) != assetBefore + send.amount) { revert InsufficientInput(); }",
+      "reason": "untested: no test uses a token or venue that pays short or leaves a balance behind"
+    },
+    {
+      "contract": "SendSpender",
+      "function": "SendSpender._spendFrom",
+      "mutation": "GDL: if (converts && IERC20Like(parToken).balanceOf(address(this)) != outBefore) { revert ResidualBalance(parToken); }",
+      "reason": "untested: no test uses a token or venue that pays short or leaves a balance behind"
+    },
+    {
+      "contract": "SendSpender",
+      "function": "SendSpender._spendFrom",
+      "mutation": "GDL: if (send.to == address(this) || send.to == msg.sender) revert InvalidRecipient();",
+      "reason": "untested: no test fails without this check"
+    },
+    {
+      "contract": "SendSpender",
+      "function": "SendSpender._spendFrom",
+      "mutation": "LCR || -> &&: if (converts && (send.vault != address(convertVault) || asset != convertAsset || send.token != parToken)) { (#2)",
+      "reason": "untested: no test makes one condition hold without the other"
+    },
+    {
+      "contract": "SendSpender",
+      "function": "SendSpender._spendFrom",
+      "mutation": "LCR || -> &&: if (send.to == address(this) || send.to == msg.sender) revert InvalidRecipient();",
+      "reason": "untested: no test makes one condition hold without the other"
+    },
+    {
+      "contract": "SendSpender",
+      "function": "SendSpender._spendFrom",
+      "mutation": "ROR > -> >=: if (send.amount == 0 || maxInput == 0 || maxInput > type(uint128).max) revert InvalidAmount();",
+      "reason": "untested: no test hits the boundary value"
+    },
+    {
+      "contract": "SendSpender",
+      "function": "SendSpender.earnWithdrawCallback",
+      "mutation": "LCR || -> &&: if (vault == address(0) || msg.sender != vault) revert NotVault();",
+      "reason": "untested: no test makes one condition hold without the other"
+    },
+    {
+      "contract": "SingleZoneEarnRouter",
+      "function": "SingleZoneEarnRouter._decodeRawFlow",
+      "mutation": "GDL: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < 32) revert BadFlow();",
+      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+    },
+    {
+      "contract": "SingleZoneEarnRouter",
+      "function": "SingleZoneEarnRouter._decodeRawFlow",
+      "mutation": "ROR < -> <=: if (callbackData.length < 32) revert BadFlow();",
+      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+    },
+    {
+      "contract": "SingleZoneEarnRouter",
+      "function": "SingleZoneEarnRouter._decodeRawFlow",
+      "mutation": "ROR < -> <=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < 32) revert BadFlow();",
+      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+    },
+    {
+      "contract": "SingleZoneEarnRouter",
+      "function": "SingleZoneEarnRouter._decodeRawFlow",
+      "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < 32) revert BadFlow();",
+      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+    },
+    {
+      "contract": "SingleZoneEarnRouter",
+      "function": "SingleZoneEarnRouter._swap",
+      "mutation": "ROR <= -> <: if (outputBalanceAfter <= outputBalanceBefore) revert InsufficientOutput();",
+      "reason": "untested: no test hits the boundary value"
+    },
+    {
+      "contract": "SingleZoneEarnRouter",
+      "function": "SingleZoneEarnRouter._swap",
+      "mutation": "ROR == -> !=: bool checksInput = tokenIn == vaultAsset;",
+      "reason": "untested: no test fails with the replaced comparison"
+    },
+    {
+      "contract": "SingleZoneEarnRouter",
+      "function": "SingleZoneEarnRouter._tupleStart",
+      "mutation": "GDL: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < CALLBACK_DATA_HEAD) { revert BadFlow(); }",
+      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+    },
+    {
+      "contract": "SingleZoneEarnRouter",
+      "function": "SingleZoneEarnRouter._tupleStart",
+      "mutation": "LCR || -> &&: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < CALLBACK_DATA_HEAD) {",
+      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+    },
+    {
+      "contract": "SingleZoneEarnRouter",
+      "function": "SingleZoneEarnRouter._tupleStart",
+      "mutation": "ROR < -> <=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < CALLBACK_DATA_HEAD) {",
+      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+    },
+    {
+      "contract": "SingleZoneEarnRouter",
+      "function": "SingleZoneEarnRouter._tupleStart",
+      "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < CALLBACK_DATA_HEAD) {",
+      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter._approvePortal",
+      "mutation": "ROR < -> <=: if (IERC20Allowance(token).allowance(address(this), portal) < amount) {",
+      "reason": "untested: no test leaves the allowance exactly at the amount; raising it to the maximum one call early changes no payment"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter._decodeRawOp",
+      "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < 32) revert BadFlow();",
+      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter._handleSpend",
+      "mutation": "ROR != -> ==: returnedChange = change != 0;",
+      "reason": "untested: no test fails with the replaced comparison"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter._swap",
+      "mutation": "ROR <= -> <: if (outputBalanceAfter <= outputBalanceBefore) revert InsufficientOutput();",
+      "reason": "untested: no test hits the boundary value"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter._swap",
+      "mutation": "ROR == -> !=: bool checksInput = tokenIn == vaultAsset;",
+      "reason": "untested: no test fails with the replaced comparison"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter._tupleStart",
+      "mutation": "ROR < -> <=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < headSize) revert BadFlow();",
+      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter._tupleStart",
+      "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < headSize) revert BadFlow();",
+      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter.constructor",
+      "mutation": "ROR > -> >=: _MORE_SPENDERS = mode.spenders.length > _INLINE_SPENDERS;",
+      "reason": "untested: no test configures enough spenders to reach this case"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter.isSpender",
+      "mutation": "LCR && -> ||: || (_MORE_SPENDERS && _moreSpenders[spender]));",
+      "reason": "untested: no test configures enough spenders to reach this case"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter.isSpender",
+      "mutation": "LCR || -> &&: || (_MORE_SPENDERS && _moreSpenders[spender]));",
+      "reason": "untested: no test configures enough spenders to reach this case"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter.isSpender",
+      "mutation": "LCR || -> &&: || spender == _SPENDER_3",
+      "reason": "untested: no test configures enough spenders to reach this case"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter.spenders",
+      "mutation": "ROR == -> !=: : _SPENDER_1 == address(0) ? 1 : _SPENDER_2 == address(0) ? 2 : _SPENDER_3 == address(0) ? 3 : 4; (#2)",
+      "reason": "untested: no test configures enough spenders to reach this case"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter.spenders",
+      "mutation": "ROR == -> !=: : _SPENDER_1 == address(0) ? 1 : _SPENDER_2 == address(0) ? 2 : _SPENDER_3 == address(0) ? 3 : 4; (#3)",
+      "reason": "untested: no test configures enough spenders to reach this case"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter.spenders",
+      "mutation": "ROR > -> >=: if (inlineCount > 0) list[0] = _SPENDER_0;",
+      "reason": "untested: no test configures enough spenders to reach this case"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter.spenders",
+      "mutation": "ROR > -> >=: if (inlineCount > 2) list[2] = _SPENDER_2;",
+      "reason": "untested: no test configures enough spenders to reach this case"
+    },
+    {
+      "contract": "ZoneRouter",
+      "function": "ZoneRouter.spenders",
+      "mutation": "ROR > -> >=: if (inlineCount > 3) list[3] = _SPENDER_3;",
+      "reason": "untested: no test configures enough spenders to reach this case"
+    }
+  ]
+}

@@ -103,27 +103,39 @@ contract UpshiftEngineTest is Test {
 
     function testConstructorRejectsBadConfiguration() public {
         vm.expectRevert(UpshiftEngine.InvalidMaxNavAge.selector);
-        new UpshiftEngine(upshift, address(this), 0, "Upshift", "up");
+        this.deployUpshiftEngine(upshift, address(this), 0, "Upshift", "up");
         vm.expectRevert(UpshiftEngine.EmptyMetadata.selector);
-        new UpshiftEngine(upshift, address(this), MAX_NAV_AGE, "", "up");
+        this.deployUpshiftEngine(upshift, address(this), MAX_NAV_AGE, "", "up");
         vm.expectRevert(UpshiftEngine.EmptyMetadata.selector);
-        new UpshiftEngine(upshift, address(this), MAX_NAV_AGE, "Upshift", "");
+        this.deployUpshiftEngine(upshift, address(this), MAX_NAV_AGE, "Upshift", "");
         vm.expectRevert(abi.encodeWithSelector(UpshiftEngine.InvalidUpshiftVault.selector, address(0xdead)));
-        new UpshiftEngine(IUpshiftVault(address(0xdead)), address(this), MAX_NAV_AGE, "Upshift", "up");
+        this.deployUpshiftEngine(IUpshiftVault(address(0xdead)), address(this), MAX_NAV_AGE, "Upshift", "up");
 
         vm.mockCall(address(upshift), abi.encodeCall(IUpshiftVault.asset, ()), abi.encode(address(0xbeef)));
         vm.expectRevert(abi.encodeWithSelector(UpshiftEngine.InvalidUpshiftVault.selector, address(0xbeef)));
-        new UpshiftEngine(upshift, address(this), MAX_NAV_AGE, "Upshift", "up");
+        this.deployUpshiftEngine(upshift, address(this), MAX_NAV_AGE, "Upshift", "up");
         vm.clearMockedCalls();
 
         vm.mockCall(address(upshift), abi.encodeCall(IUpshiftVault.lpTokenAddress, ()), abi.encode(address(0xbeef)));
         vm.expectRevert(abi.encodeWithSelector(UpshiftEngine.InvalidUpshiftVault.selector, address(0xbeef)));
-        new UpshiftEngine(upshift, address(this), MAX_NAV_AGE, "Upshift", "up");
+        this.deployUpshiftEngine(upshift, address(this), MAX_NAV_AGE, "Upshift", "up");
         vm.clearMockedCalls();
 
         vm.mockCall(address(receipt), abi.encodeCall(receipt.decimals, ()), abi.encode(uint8(78)));
         vm.expectRevert(UpshiftEngine.InvalidVenueShareDecimals.selector);
-        new UpshiftEngine(upshift, address(this), MAX_NAV_AGE, "Upshift", "up");
+        this.deployUpshiftEngine(upshift, address(this), MAX_NAV_AGE, "Upshift", "up");
+    }
+
+    /// @dev Deploys through an external call: a refused deployment reverts only this call, so the test
+    /// goes on to its next check.
+    function deployUpshiftEngine(
+        IUpshiftVault vault_,
+        address owner_,
+        uint64 maxNavAge_,
+        string memory name_,
+        string memory symbol_
+    ) external returns (UpshiftEngine) {
+        return new UpshiftEngine(vault_, owner_, maxNavAge_, name_, symbol_);
     }
 
     function testBindsOnceToMatchingVault() public {

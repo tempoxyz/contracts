@@ -27,11 +27,7 @@ export const root = fileURLToPath(new URL('../../', import.meta.url))
 export const lockPath = 'solar-verify.lock'
 export const baselinePath = 'test/solar-verify-baseline.json'
 /** Contracts whose proofs take too long for every pull request; the full check covers them. */
-export const slowContracts: readonly string[] = [
-  'EarnFees',
-  'EarnMerkleRewardDistributor',
-  'VedaEngine',
-]
+export const slowContracts: readonly string[] = ['EarnFees', 'EarnMerkleRewardDistributor']
 /** The solver timeout (per query) and the wall-clock limit (per function) a new baseline records. */
 export const defaultSolverTimeoutMs = 120_000
 export const defaultFunctionTimeoutSeconds = 300
