@@ -5425,6 +5425,177 @@
     "UpshiftEngine": {
       "accepted": {},
       "file": "src/earn/engines/upshift/UpshiftEngine.sol",
+      "obligations": {
+        "UpshiftEngine._contextSuffixLength": [],
+        "UpshiftEngine._msgData": [],
+        "UpshiftEngine._requireSharesLeft": [
+          "postcondition not satisfied: burnedShares == expectedShares"
+        ],
+        "UpshiftEngine.acceptOwnership": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)"
+        ],
+        "UpshiftEngine.asset": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0"
+        ],
+        "UpshiftEngine.cancelRedeem": [],
+        "UpshiftEngine.constructor": [
+          "contract invariant not established by constructor: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "contract invariant not established by constructor: maxNavAge > 0"
+        ],
+        "UpshiftEngine.deposit": [
+          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "contract invariant must hold before an external call (reentrancy): maxNavAge > 0",
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "contract invariant not preserved: maxNavAge > 0",
+          "entry point does not revert while reentrancy guard `_entered` is held",
+          "postcondition not satisfied: engineShares > 0",
+          "postcondition not satisfied: old(earnVault) != address(0) && msg.sender == old(earnVault)"
+        ],
+        "UpshiftEngine.depositHeld": [
+          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "contract invariant must hold before an external call (reentrancy): maxNavAge > 0",
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "contract invariant not preserved: maxNavAge > 0",
+          "entry point does not revert while reentrancy guard `_entered` is held",
+          "postcondition not satisfied: engineShares > 0",
+          "postcondition not satisfied: old(earnVault) != address(0) && msg.sender == old(earnVault)"
+        ],
+        "UpshiftEngine.getClaim": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0"
+        ],
+        "UpshiftEngine.initializeEarnVault": [
+          "overload 1: contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "overload 1: lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)",
+          "overload 1: postcondition not satisfied: earnVault_ != address(0) && owner() == old(owner())",
+          "overload 1: postcondition not satisfied: old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == earnVault_",
+          "overload 2: contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "overload 2: lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)",
+          "overload 2: postcondition not satisfied: earnVault_ != address(0) && owner() == finalOwner_ && finalOwner_ != address(0)",
+          "overload 2: postcondition not satisfied: old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == earnVault_",
+          "overloads: 2"
+        ],
+        "UpshiftEngine.isFeeValuationFresh": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0"
+        ],
+        "UpshiftEngine.name": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0"
+        ],
+        "UpshiftEngine.owner": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0"
+        ],
+        "UpshiftEngine.pendingOwner": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0"
+        ],
+        "UpshiftEngine.previewRedeem": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0"
+        ],
+        "UpshiftEngine.redeem": [
+          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "contract invariant must hold before an external call (reentrancy): maxNavAge > 0",
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "contract invariant not preserved: maxNavAge > 0",
+          "entry point does not revert while reentrancy guard `_entered` is held",
+          "postcondition not satisfied: burnedShares == engineShares",
+          "postcondition not satisfied: old(earnVault) != address(0) && msg.sender == old(earnVault)",
+          "postcondition not satisfied: receiver != address(0) && assets >= minAssets"
+        ],
+        "UpshiftEngine.renounceOwnership": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)"
+        ],
+        "UpshiftEngine.requestRedeem": [
+          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "contract invariant must hold before an external call (reentrancy): maxNavAge > 0",
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "contract invariant not preserved: maxNavAge > 0",
+          "entry point does not revert while reentrancy guard `_entered` is held",
+          "postcondition not satisfied: _claims[requestId].status == ClaimStatus.Open && _claims[requestId].engineShares == engineShares",
+          "postcondition not satisfied: burnedShares == engineShares",
+          "postcondition not satisfied: old(earnVault) != address(0) && msg.sender == old(earnVault)"
+        ],
+        "UpshiftEngine.setMaxNavAge": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "contract invariant not preserved: maxNavAge > 0",
+          "lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)",
+          "postcondition not satisfied: old(owner()) == msg.sender && maxNavAge == newMaxNavAge && newMaxNavAge != 0"
+        ],
+        "UpshiftEngine.settleRedeem": [
+          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "contract invariant must hold before an external call (reentrancy): maxNavAge > 0",
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "contract invariant not preserved: maxNavAge > 0",
+          "entry point does not revert while reentrancy guard `_entered` is held",
+          "postcondition not satisfied: _claims[requestId].status == ClaimStatus.Settled",
+          "postcondition not satisfied: old(_claims[requestId].status) == ClaimStatus.Open"
+        ],
+        "UpshiftEngine.shareScale": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0"
+        ],
+        "UpshiftEngine.supportsInterface": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0"
+        ],
+        "UpshiftEngine.symbol": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0"
+        ],
+        "UpshiftEngine.totalAssets": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0"
+        ],
+        "UpshiftEngine.totalShares": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0"
+        ],
+        "UpshiftEngine.transferOwnership": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0",
+          "lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)"
+        ],
+        "UpshiftEngine.valueOf": [
+          "contract invariant not preserved: forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0"
+        ]
+      },
+      "specs": {
+        "UpshiftEngine": [
+          "@custom:ghost uint256 burnedShares",
+          "@custom:invariant forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> _claims[id].engineShares == 0 Ghost record of the last measured decrease in the receipt tokens the engine holds.",
+          "@custom:invariant maxNavAge > 0 A claim records queued shares exactly while it exists.",
+          "@custom:lock-stable earnVault != address(0) The NAV age bound is never zero.",
+          "@custom:reentrancy-guard _entered Owner calls that stay open under the lock cannot unbind or rebind the EarnVault."
+        ],
+        "UpshiftEngine._requireSharesLeft": [
+          "@custom:ensures burnedShares == expectedShares",
+          "@custom:ghost burnedShares = actualShares"
+        ],
+        "UpshiftEngine.deposit": [
+          "@custom:ensures engineShares > 0",
+          "@custom:ensures old(earnVault) != address(0) && msg.sender == old(earnVault)"
+        ],
+        "UpshiftEngine.depositHeld": [
+          "@custom:ensures engineShares > 0",
+          "@custom:ensures old(earnVault) != address(0) && msg.sender == old(earnVault)"
+        ],
+        "UpshiftEngine.initializeEarnVault": [
+          "overload 1: @custom:ensures earnVault_ != address(0) && owner() == old(owner())",
+          "overload 1: @custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == earnVault_",
+          "overload 2: @custom:ensures earnVault_ != address(0) && owner() == finalOwner_ && finalOwner_ != address(0)",
+          "overload 2: @custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == earnVault_"
+        ],
+        "UpshiftEngine.redeem": [
+          "@custom:ensures burnedShares == engineShares",
+          "@custom:ensures old(earnVault) != address(0) && msg.sender == old(earnVault)",
+          "@custom:ensures receiver != address(0) && assets >= minAssets The vault took exactly the requested engine shares, measured on the engine's balance."
+        ],
+        "UpshiftEngine.requestRedeem": [
+          "@custom:ensures _claims[requestId].status == ClaimStatus.Open && _claims[requestId].engineShares == engineShares",
+          "@custom:ensures burnedShares == engineShares",
+          "@custom:ensures old(earnVault) != address(0) && msg.sender == old(earnVault) The claim is Open for exactly the shares the vault took from the engine."
+        ],
+        "UpshiftEngine.setMaxNavAge": [
+          "@custom:ensures old(owner()) == msg.sender && maxNavAge == newMaxNavAge && newMaxNavAge != 0"
+        ],
+        "UpshiftEngine.settleRedeem": [
+          "@custom:ensures _claims[requestId].status == ClaimStatus.Settled",
+          "@custom:ensures old(_claims[requestId].status) == ClaimStatus.Open"
+        ]
+      },
       "verified": [
         "UpshiftEngine._contextSuffixLength",
         "UpshiftEngine._msgData",
