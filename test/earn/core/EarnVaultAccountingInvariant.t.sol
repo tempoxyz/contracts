@@ -2,17 +2,19 @@
 pragma solidity ^0.8.36;
 
 // Accounting invariants with several depositors over real EarnVault and EarnFees, on the proportional test engine,
-// the HoldEngine and the PropAMMEngine against its test venue.
+// the HoldEngine, the PropAMMEngine against its test venue and the UpshiftEngine against its test vault.
 import { Test } from "forge-std/Test.sol";
 import { StdInvariant } from "forge-std/StdInvariant.sol";
 import { EarnFees } from "../../../src/earn/core/EarnFees.sol";
 import { EarnVault } from "../../../src/earn/core/EarnVault.sol";
 import { HoldEngine } from "../../../src/earn/engines/hold/HoldEngine.sol";
 import { PropAMMEngine } from "../../../src/earn/engines/propamm/PropAMMEngine.sol";
+import { UpshiftEngine } from "../../../src/earn/engines/upshift/UpshiftEngine.sol";
 import { CoreMockToken } from "../helpers/EarnVaultMocks.sol";
 import { EarnVaultTestDeployer } from "../helpers/EarnVaultTestDeployer.sol";
 import { EarnAccountingHandler, IAccountingToken, accountingFeeConfig } from "../helpers/EarnAccountingHandler.sol";
 import { PropAMMTestOracle, PropAMMTestToken, PropAMMTestVenue } from "../helpers/PropAMMEngineMocks.sol";
+import { MockUpshiftShareToken, MockUpshiftVault } from "../helpers/UpshiftEngineMocks.sol";
 import { ProportionalMockEngine } from "./EarnVaultInvariant.t.sol";
 
 address constant ACCOUNTING_OPERATOR = address(0xAD);
@@ -154,6 +156,58 @@ contract PropAMMAccountingHandler is EarnAccountingHandler {
     }
 }
 
+contract UpshiftAccountingHandler is EarnAccountingHandler {
+    CoreMockToken internal immutable token;
+    MockUpshiftVault internal immutable upshift;
+
+    constructor(EarnVault core_, CoreMockToken asset_, MockUpshiftVault upshift_)
+        EarnAccountingHandler(
+            core_, IAccountingToken(address(asset_)), ACCOUNTING_FIXED_A, ACCOUNTING_FIXED_B, ACCOUNTING_EXCESS
+        )
+    {
+        token = asset_;
+        upshift = upshift_;
+    }
+
+    function _maxDeposit() internal pure override returns (uint256) {
+        return 1e15;
+    }
+
+    /// @dev Yield and loss move the vault's NAV, which prices every receipt token the engine holds. Yield accrues
+    ///      only to receipt tokens someone holds.
+    function _gain(uint256 seed) internal override returns (bool) {
+        if (CoreMockToken(upshift.lpTokenAddress()).totalSupply() == 0) return false;
+        token.mint(address(upshift), bound(seed, 1, 1e15));
+        return true;
+    }
+
+    /// @dev A vault with no receipt tokens outstanding mints its next deposit one to one, so that depositor also
+    ///      receives what rounding left in it.
+    function _roundTripSlack() internal view override returns (uint256) {
+        return CoreMockToken(upshift.lpTokenAddress()).totalSupply() == 0 ? token.balanceOf(address(upshift)) : 0;
+    }
+
+    /// @dev Loses up to a tenth of the vault's NAV, so it never reaches zero with receipt tokens outstanding.
+    function _lose(uint256 seed) internal override returns (bool) {
+        uint256 nav = upshift.getTotalAssets();
+        if (nav < 10) return false;
+        vm.prank(address(upshift));
+        token.burn(bound(seed, 1, nav / 10));
+        return true;
+    }
+
+    /// @dev The operator reports NAV again, as it does on schedule, so deposits and fee valuation stay fresh.
+    function _afterWarp() internal override {
+        upshift.updateTotalAssets(upshift.externalAssets());
+    }
+
+    /// @dev An amount too small to mint a receipt token, or a redemption worth nothing, is refused.
+    function _engineAllows(bytes memory reason) internal pure override returns (bool) {
+        return bytes4(reason) == UpshiftEngine.NoVenueSharesReceived.selector
+            || bytes4(reason) == MockUpshiftVault.AmountTooLow.selector;
+    }
+}
+
 abstract contract EarnAccountingInvariantBase is StdInvariant, Test {
     EarnVault internal core;
     EarnFees internal fees;
@@ -161,22 +215,32 @@ abstract contract EarnAccountingInvariantBase is StdInvariant, Test {
     EarnAccountingHandler internal handler;
 
     function _target(EarnAccountingHandler handler_) internal {
+        _target(handler_, true);
+    }
+
+    /// @param exactWithdraw Whether the engine supports exact withdrawal; without it its actions are left out.
+    function _target(EarnAccountingHandler handler_, bool exactWithdraw) internal {
         handler = handler_;
         core = handler_.core();
         fees = handler_.fees();
         earnShare = handler_.earnShare();
-        bytes4[] memory selectors = new bytes4[](11);
-        selectors[0] = EarnAccountingHandler.deposit.selector;
-        selectors[1] = EarnAccountingHandler.redeem.selector;
-        selectors[2] = EarnAccountingHandler.withdrawExact.selector;
-        selectors[3] = EarnAccountingHandler.roundTripRedeem.selector;
-        selectors[4] = EarnAccountingHandler.roundTripWithdraw.selector;
-        selectors[5] = EarnAccountingHandler.contribute.selector;
-        selectors[6] = EarnAccountingHandler.gain.selector;
-        selectors[7] = EarnAccountingHandler.lose.selector;
-        selectors[8] = EarnAccountingHandler.warp.selector;
-        selectors[9] = EarnAccountingHandler.checkpoint.selector;
-        selectors[10] = EarnAccountingHandler.claim.selector;
+        bytes4[] memory all = new bytes4[](11);
+        all[0] = EarnAccountingHandler.deposit.selector;
+        all[1] = EarnAccountingHandler.redeem.selector;
+        all[2] = EarnAccountingHandler.roundTripRedeem.selector;
+        all[3] = EarnAccountingHandler.contribute.selector;
+        all[4] = EarnAccountingHandler.gain.selector;
+        all[5] = EarnAccountingHandler.lose.selector;
+        all[6] = EarnAccountingHandler.warp.selector;
+        all[7] = EarnAccountingHandler.checkpoint.selector;
+        all[8] = EarnAccountingHandler.claim.selector;
+        all[9] = EarnAccountingHandler.withdrawExact.selector;
+        all[10] = EarnAccountingHandler.roundTripWithdraw.selector;
+        uint256 count = exactWithdraw ? 11 : 9;
+        bytes4[] memory selectors = new bytes4[](count);
+        for (uint256 i = 0; i < count; i++) {
+            selectors[i] = all[i];
+        }
         targetContract(address(handler_));
         targetSelector(FuzzSelector({ addr: address(handler_), selectors: selectors }));
     }
@@ -258,5 +322,27 @@ contract PropAMMEngineAccountingInvariantTest is EarnAccountingInvariantBase {
         base.mint(address(pool), 1e30);
         quote.mint(address(pool), 1e30);
         _target(new PropAMMAccountingHandler(vault, quote, oracle));
+    }
+}
+
+contract UpshiftEngineAccountingInvariantTest is EarnAccountingInvariantBase {
+    function setUp() public {
+        vm.warp(1_800_000_000);
+        CoreMockToken asset = new CoreMockToken("USD", "USD", 6);
+        CoreMockToken share = new CoreMockToken("Earn USD", "eUSD", 6);
+        MockUpshiftShareToken receipt = new MockUpshiftShareToken("Upshift USD", "upUSD", 6);
+        MockUpshiftVault upshift = new MockUpshiftVault(address(asset), address(receipt));
+        receipt.setVault(address(upshift));
+        UpshiftEngine engine = new UpshiftEngine(upshift, address(this), 2 days, "Upshift USD", "upUSD");
+        EarnVault vault = EarnVaultTestDeployer.deploy(
+            address(engine),
+            address(share),
+            ACCOUNTING_OPERATOR,
+            accountingFeeConfig(ACCOUNTING_FIXED_A, ACCOUNTING_FIXED_B, ACCOUNTING_EXCESS)
+        );
+        engine.initializeEarnVault(address(vault));
+        // The handler reports NAV after each warp as the vault's operator.
+        UpshiftAccountingHandler handler_ = new UpshiftAccountingHandler(vault, asset, upshift);
+        _target(handler_, false);
     }
 }

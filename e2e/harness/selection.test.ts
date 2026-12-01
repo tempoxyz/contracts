@@ -8,9 +8,11 @@ import { selectCases } from './runner.js'
 const target: E2eTarget = {
   engineKind: 'erc4626',
   environment: 'moderato',
-  capabilities: Object.fromEntries(
-    capabilityKeys.map((key) => [key, true]),
-  ) as DeploymentCapabilities,
+  // ERC-4626 engines have no queued exit, whose cases each need their own engine's queue.
+  capabilities: {
+    ...(Object.fromEntries(capabilityKeys.map((key) => [key, true])) as DeploymentCapabilities),
+    asyncRedeem: false,
+  },
   accessKind: 'open',
   periphery: {},
   feesActive: true,

@@ -30,7 +30,7 @@ Out of scope:
 - `src/demo/` and test fixtures, including `test/`, `localnet/`, `e2e/`, and
   committed fixture artifacts, which are not production code;
 - vendored third-party code, such as the card providers' contracts in `vendor/`, and third-party venues
-  such as ERC-4626 vaults, Veda, and PropAMM. Report issues in them to their owners. A bug in how
+  such as ERC-4626 vaults, Veda, PropAMM, and Upshift. Report issues in them to their owners. A bug in how
   Tempo's contracts integrate with them is in scope, and so are the vendored Bridge files that compile
   into the deployed "TS" handler (`vendor/bridge/src/spenders/SpenderBase.sol`,
   `vendor/bridge/src/ISpenderHandler.sol` and `vendor/bridge/src/lib/IFactory.sol`).

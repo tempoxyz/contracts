@@ -23,13 +23,27 @@ export type E2eEngine = {
    * replace, or undefined when the stack has none. Absent when the venue cannot be wrapped.
    */
   morphoFeeWrapper?(context: E2eContext): Address | undefined
+  /**
+   * The forwarding solver and Queue that solve this engine's queued exits, which a request can also
+   * cancel; absent when the engine's queued exits are not solved through a Queue.
+   */
+  queueSolver?(context: E2eContext): { forwardingSolver: Address; queue: Address } | undefined
+  /**
+   * The venue whose operator the E2E operator acts as to pay queued exits, which then settle
+   * permissionlessly and cannot be cancelled; undefined when the stack's venue is not such a fixture.
+   */
+  queueOperator?(context: E2eContext): { vault: Address } | undefined
 }
 
 /** A custom error name or the exact decoded reason of a Solidity Error(string) revert. */
 export type E2eBoundError = string | { reason: string }
 
 /** Optional engine behavior a case can require. */
-export type E2eEngineHook = 'morphoFeeWrapper' | 'pendingFeeGrowth'
+export type E2eEngineHook =
+  | 'morphoFeeWrapper'
+  | 'pendingFeeGrowth'
+  | 'queueOperator'
+  | 'queueSolver'
 
 const enginesDirectory = new URL('./', import.meta.url)
 const discovered = readdirSync(enginesDirectory, { withFileTypes: true })

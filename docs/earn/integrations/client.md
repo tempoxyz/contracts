@@ -102,6 +102,9 @@ There is no EarnVault-level `previewDeposit`. Quote a deposit in two steps:
    - **Veda:** mirror the yield-streaming Teller, which divides by the Accountant's safe rate plus
      one and deducts the asset's share premium.
    - **PropAMM:** quote the engine's own pool route.
+   - **Upshift:** divide the assets by the vault's redemption value of one whole receipt token before
+     fees (`previewRedemption(shareScale, false)`); the vault has no deposit preview, so bound the
+     result with slippage.
 2. Pass that amount to `convertEngineSharesToEarnShares` on the EarnVault.
 
 Each engine's `quoteDeposit` in [`deployments/modules/engines/`](../../../deployments/modules/earn/engines/)
@@ -241,8 +244,8 @@ replacement check can return an earlier transaction's receipt.
 
 A revert is a 4-byte selector followed by ABI-encoded arguments. Decode it against the EarnVault,
 the current engine, the underlying venue, and the token ABIs. viem ships `Abis.earnVault`,
-`Abis.erc4626Engine`, `Abis.vedaEngine`, and `Abis.tip20`; the PropAMM engine's ABI is
-`propAMMEngineAbi` in [`deployments/abis/generated.ts`](../../../deployments/abis/generated.ts). A
+`Abis.erc4626Engine`, `Abis.vedaEngine`, and `Abis.tip20`; the PropAMM and Upshift engines' ABIs are
+`propAMMEngineAbi` and `upshiftEngineAbi` in [`deployments/abis/generated.ts`](../../../deployments/abis/generated.ts). A
 selector that matches none of them is still a real failure: keep the raw bytes, surface a generic
 error, and do not classify it as retryable.
 
@@ -255,8 +258,8 @@ the original error for logs.
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | Fix the request           | `ZeroAmount`, `ZeroAddress`, `ZeroMinimumAssets`, `ZeroMinimumEarnShares`                                                   | Correct locally before requesting another signature.                                                   |
 | Get fresh authorization   | `MinimumEarnSharesNotMet`, `MinimumAssetsNotMet`, `ExceedsMaxEarnShares`                                                    | Requote, recompute the bound, and have the user approve the new terms.                                 |
-| Wait for availability     | `DepositsPaused`, `MaxManagedAssetsExceeded`, Veda `StaleAccountantRate`, PropAMM `InvalidOracle`                           | Surface the unavailable path. A `depositsPaused()` pre-check is optional; simulation is authoritative. |
-| Offer another exit        | `EngineCapabilityUnsupported`, Veda `QueueUnavailable`, immediate venue-liquidity failures                                  | Fall back to another advertised immediate or queued path.                                              |
+| Wait for availability     | `DepositsPaused`, `MaxManagedAssetsExceeded`, Veda `StaleAccountantRate`, PropAMM `InvalidOracle`, Upshift `StaleNav`       | Surface the unavailable path. A `depositsPaused()` pre-check is optional; simulation is authoritative. |
+| Offer another exit        | `EngineCapabilityUnsupported`, Veda `QueueUnavailable`, Upshift `CancelUnsupported`, immediate venue-liquidity failures     | Fall back to another advertised immediate or queued path.                                              |
 | Check access and approval | `TokenCallFailed`, `TokenCallFalse`, engine `TransferFailed`, token `PolicyForbids`                                         | Verify balance, approval target, token address, and TIP-403 eligibility.                               |
 | Stop and investigate      | `ActiveSupplyWithoutBacking`, `ExcessiveConversionLoss`, `InsufficientOutput`, `ResidualBacking`, measured-delta mismatches | Do not retry unchanged. Follow the per-action notes below or escalate.                                 |
 

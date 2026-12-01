@@ -9,4 +9,5 @@ export const engine: E2eEngine = {
       ? { errors: [{ reason: 'VEDA_MINIMUM_ASSETS' }] }
       : undefined,
   quoteRedeem: (context, earnShares) => previewEarnRedeem(context, earnShares),
+  queueSolver: (context) => engineFixtures(context, ['forwardingSolver', 'queue']),
 }

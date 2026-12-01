@@ -4,13 +4,20 @@ import {
   earnVaultAbi,
   erc4626EngineAbi,
   propAMMEngineAbi,
+  upshiftEngineAbi,
   vedaEngineAbi,
 } from '@tempoxyz/contracts/abis'
 import type { E2eBoundError } from '../../engines/index.js'
 import type { E2eContext } from '../../harness/context.js'
 import { assert } from '../../harness/support/utils.js'
 
-const boundAbis: readonly Abi[] = [earnVaultAbi, erc4626EngineAbi, propAMMEngineAbi, vedaEngineAbi]
+const boundAbis: readonly Abi[] = [
+  earnVaultAbi,
+  erc4626EngineAbi,
+  propAMMEngineAbi,
+  upshiftEngineAbi,
+  vedaEngineAbi,
+]
 const boundErrors = boundAbis.flatMap((abi) => abi.filter((item) => item.type === 'error'))
 
 // Earn's atomic builders supply encoded calldata and its ABI for simulation error decoding.

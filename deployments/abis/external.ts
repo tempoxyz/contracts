@@ -2,7 +2,8 @@ import { erc4626Abi, parseAbi } from 'viem'
 
 /**
  * Hand-maintained ABIs for contracts built outside this repository: Tempo Zone predeploys, the
- * PropAMM pool, oracle, and controller, the Veda periphery, and the Morpho fee wrapper. The pinned
+ * PropAMM pool, oracle, and controller, the Veda periphery, the Upshift vault, and the Morpho fee
+ * wrapper. The pinned
  * DirectPropAMM test fixture (`test/fixtures/propamm/`) is a test build, not the deployed pool
  * interface, so it is not a source of truth.
  * Earn contract ABIs come from `generated.ts`; token ABIs from `viem` (`erc20Abi`, `erc4626Abi`) and
@@ -138,6 +139,19 @@ export const vedaBoringVaultAbi = parseAbi([
 /** Veda `RolesAuthority` guarding the BoringVault. */
 export const vedaRolesAuthorityAbi = parseAbi([
   'function canCall(address user, address target, bytes4 functionSig) view returns (bool)',
+])
+
+/**
+ * Upshift (August) tokenized vault: the reads tooling quotes and inspects through, and the operator's
+ * batch payout that local fixtures drive. The engine's own calls are in `IUpshiftVault`.
+ */
+export const upshiftVaultAbi = parseAbi([
+  'function asset() view returns (address)',
+  'function assetsUpdatedOn() view returns (uint256)',
+  'function getBurnableAmountByReceiver(uint256 year, uint256 month, uint256 day, address receiverAddr) view returns (uint256)',
+  'function lpTokenAddress() view returns (address)',
+  'function previewRedemption(uint256 shares, bool isInstant) view returns (uint256 assetsAmount, uint256 assetsAfterFee)',
+  'function processAllClaimsByDate(uint256 year, uint256 month, uint256 day, uint256 maxLimit)',
 ])
 
 /** A Morpho fee wrapper: an ERC-4626 vault over a Morpho `venue`. */

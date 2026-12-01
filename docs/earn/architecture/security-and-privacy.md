@@ -172,8 +172,9 @@ keeps standing maximum approvals only to its immutable EarnVault and pool and it
 Portal (Tempo charges every zero-to-nonzero allowance as a new storage slot; the Portal moves the
 router's tokens only inside a `depositEncrypted` call the router makes), performs one downstream call, and verifies touched
 token balances against the operation baseline, so no token balance an allowance could reach survives
-a successful call. The Veda and PropAMM engines keep a one-unit standing allowance to each immutable
-venue spender (Veda's BoringVault and active Queue, PropAMM's pool) and approve one unit above each
+a successful call. The Veda, PropAMM and Upshift engines keep a one-unit standing allowance to each
+immutable venue spender (Veda's BoringVault and active Queue, PropAMM's pool, Upshift's vault for both
+the base asset and its receipt token) and approve one unit above each
 pull, then confirm by measured balance or remaining allowance that the spender took exactly the amount
 moved. External token callbacks remain a trust boundary; a revert rolls back approval and
 balance changes atomically.
