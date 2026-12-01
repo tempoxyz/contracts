@@ -4,6 +4,8 @@
     "EarnContributionController",
     "SendSpender",
     "SingleZoneEarnRouter",
+    "UpshiftEngine",
+    "UpshiftRedeemReceiver",
     "ZoneRouter"
   ],
   "survivors": [
@@ -186,6 +188,24 @@
       "function": "SingleZoneEarnRouter._tupleStart",
       "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < CALLBACK_DATA_HEAD) {",
       "reason": "untested: no test sends callback data with an out-of-range offset or length"
+    },
+    {
+      "contract": "UpshiftEngine",
+      "function": "UpshiftEngine._requireSharesLeft",
+      "mutation": "ROR > -> >=: if (sharesAfter > sharesBefore || actualShares != expectedShares) {",
+      "reason": "unreachable: expectedShares is never zero (requestRedeem rejects zero, the vault rejects a zero instant redemption), so equal balances already fail the second clause"
+    },
+    {
+      "contract": "UpshiftEngine",
+      "function": "UpshiftEngine._requireSharesLeft",
+      "mutation": "ROR >= -> >: uint256 actualShares = sharesBefore >= sharesAfter ? sharesBefore - sharesAfter : 0;",
+      "reason": "equivalent: equal balances give a zero decrease on both branches"
+    },
+    {
+      "contract": "UpshiftEngine",
+      "function": "UpshiftEngine.redeem",
+      "mutation": "ROR > -> >=: if (receiverAfter > receiverBefore) assets = receiverAfter - receiverBefore;",
+      "reason": "equivalent: an unchanged balance gives zero assets on both branches"
     },
     {
       "contract": "ZoneRouter",

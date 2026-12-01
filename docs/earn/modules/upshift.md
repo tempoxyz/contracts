@@ -54,9 +54,11 @@ Active NAV is therefore the lagged redemption value, and an immediate redemption
 (`InvalidNavTimestamp`), and no older than `maxNavAge` (`StaleNav`). `isFeeValuationFresh` returns
 false under the same conditions. Exits have no age check, so a late report cannot freeze them.
 
-A deposit approves the vault for exactly `assets`, credits the measured increase in the engine's
+The engine keeps a one-unit standing allowance to the vault for both the base asset and the receipt
+token, set in its constructor, so neither allowance slot returns to zero between calls. A deposit
+approves the vault for `assets` plus that unit, credits the measured increase in the engine's
 receipt tokens, and reverts unless that increase is nonzero (`NoVenueSharesReceived`) and the vault
-used the whole approval (`UnexpectedAllowance`).
+used the whole amount, leaving exactly the standing unit (`UnexpectedAllowance`).
 
 ## Immediate exits
 
@@ -76,9 +78,9 @@ receiver:
    (`UnexpectedRequestData`) and nonzero shares that fit 128 bits (`InvalidEngineShares`).
 2. It deploys a new `UpshiftRedeemReceiver` proxy. The request ID is that address, left-padded to 32
    bytes.
-3. It approves the vault for exactly the shares and calls the vault's `requestRedeem` with the new
-   receiver. The engine's receipt tokens must fall by exactly the shares, the approval must be used
-   in full, and the vault's queued total for that date and receiver must be at least the shares
+3. It approves the vault for the shares plus the standing unit and calls the vault's
+   `requestRedeem` with the new receiver. The engine's receipt tokens must fall by exactly the
+   shares, the allowance must return to exactly the standing unit, and the vault's queued total for that date and receiver must be at least the shares
    (`UnexpectedQueuedShares`). It can be more: a receiver's address is predictable, so a third party
    can queue shares for it before the request.
 4. It stores the claim as `Open` with the vault's claim date and emits
@@ -157,7 +159,17 @@ Foundry, in
 binding, access, deposit custody, valuation net of fees, NAV freshness, whitelist gating, immediate
 redemption, the queued request, settlement at the claim-time price after a gain and after a loss,
 settlement after the vault's operator already paid, blocked receivers, paused withdrawals,
-third-party top-ups, and a custody-conservation fuzz test against a real EarnVault.
+third-party top-ups, standing allowances, and a custody-conservation fuzz test against a real
+EarnVault.
+
+[`UpshiftEngineInvariant.t.sol`](../../../test/earn/engines/upshift/UpshiftEngineInvariant.t.sol)
+runs stateful invariants over deposits, immediate and queued exits, operator payouts, settlement,
+NAV reports and gains, fees, blocked receivers, and paused withdrawals: the base asset never rests
+on the engine or a settled receiver, both allowances stay at the standing unit, open claims match
+the EarnVault's open requests, the EarnVault's engine shares match the engine's receipt tokens, and
+every settlement pays its stored receiver exactly what the vault paid that request.
+[`UpshiftEngineGas.t.sol`](../../../test/earn/gas/UpshiftEngineGas.t.sol) records steady deposit,
+immediate redemption, request and settlement gas in `.gas-snapshot`.
 
 The suite runs against
 [`MockUpshiftVault`](../../../test/earn/helpers/UpshiftEngineMocks.sol), a fixture that follows the

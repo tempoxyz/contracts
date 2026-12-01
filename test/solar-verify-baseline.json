@@ -5627,6 +5627,25 @@
         "UpshiftEngine.valueOf"
       ]
     },
+    "UpshiftRedeemReceiver": {
+      "accepted": {},
+      "file": "src/earn/engines/upshift/UpshiftRedeemReceiver.sol",
+      "obligations": {
+        "UpshiftRedeemReceiver.constructor": [],
+        "UpshiftRedeemReceiver.sweep": [
+          "postcondition not satisfied: msg.sender == engine"
+        ]
+      },
+      "specs": {
+        "UpshiftRedeemReceiver.sweep": [
+          "@custom:ensures msg.sender == engine"
+        ]
+      },
+      "verified": [
+        "UpshiftRedeemReceiver.constructor",
+        "UpshiftRedeemReceiver.sweep"
+      ]
+    },
     "VedaEngine": {
       "accepted": {},
       "file": "src/earn/engines/veda/VedaEngine.sol",
