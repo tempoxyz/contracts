@@ -238,41 +238,41 @@ contract ZoneRouterGuardsTest is EarnRouterTestBase {
         ZoneRouter.Mode memory mode = _convertingMode(pool);
         mode.earnVault = address(0);
         vm.expectRevert(ZoneRouter.InvalidEarnVault.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
         mode.earnVault = makeAddr("vault without code");
         vm.expectRevert(ZoneRouter.InvalidEarnVault.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
 
         mode = _convertingMode(pool);
         mode.privateAsset = address(0);
         vm.expectRevert(ZoneRouter.InvalidPrivateAsset.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
         mode.privateAsset = address(earnA);
         vm.expectRevert(ZoneRouter.InvalidPrivateAsset.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
 
         // A router that needs no conversion binds no pool and no customer ID.
         mode = _convertingMode(pool);
         mode.privateAsset = address(assetA);
         vm.expectRevert(ZoneRouter.InvalidPrivateAsset.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
         mode.pool = address(0);
         vm.expectRevert(ZoneRouter.InvalidPrivateAsset.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
 
         // A converting router needs a pool with code and a customer ID.
         mode = _convertingMode(address(0));
         vm.expectRevert(ZoneRouter.InvalidPool.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
         mode.pool = makeAddr("pool without code");
         vm.expectRevert(ZoneRouter.InvalidPool.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
         mode = _convertingMode(pool);
         mode.customerId = bytes32(0);
         vm.expectRevert(ZoneRouter.InvalidCustomerId.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
 
-        new ZoneRouter(_convertingMode(pool));
+        this.deployZoneRouter(_convertingMode(pool));
     }
 
     /// @dev A minimum above the input fails before the pool is asked: a paused pool's own error never surfaces.
@@ -288,11 +288,11 @@ contract ZoneRouterGuardsTest is EarnRouterTestBase {
     function testConstructorRequiresAVaultWithBothTokens() public {
         hostile.setTokens(address(0), address(earnA));
         vm.expectRevert(ZoneRouter.InvalidEarnVault.selector);
-        new ZoneRouter(_hostileMode());
+        this.deployZoneRouter(_hostileMode());
 
         hostile.setTokens(address(assetA), address(0));
         vm.expectRevert(ZoneRouter.InvalidEarnVault.selector);
-        new ZoneRouter(_hostileMode());
+        this.deployZoneRouter(_hostileMode());
     }
 
     function testRedeemRejectsVaultAssetsBelowTheMinimum() public {
@@ -422,5 +422,11 @@ contract ZoneRouterGuardsTest is EarnRouterTestBase {
                 })
             })
         );
+    }
+
+    /// @dev Deploys through an external call, so `vm.expectRevert` checks this one construction and the test
+    ///      goes on to the next case.
+    function deployZoneRouter(ZoneRouter.Mode calldata mode) external returns (address) {
+        return address(new ZoneRouter(mode));
     }
 }

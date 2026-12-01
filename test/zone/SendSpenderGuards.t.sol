@@ -115,17 +115,17 @@ contract SendSpenderGuardsTest is EarnRouterTestBase {
         address f = address(factory);
         MisbehavingParPool pool = new MisbehavingParPool(address(alternate), address(assetA), address(oracle));
         vm.expectRevert(SendSpender.InvalidPool.selector);
-        new SendSpender(f, IEarnVault(address(earnVaultA)), IPropAMMVenue(makeAddr("pool")), CUSTOMER_ID);
+        this.deploySendSpender(f, IEarnVault(address(earnVaultA)), IPropAMMVenue(makeAddr("pool")), CUSTOMER_ID);
 
         HostileEarnVault vault = new HostileEarnVault(address(0), address(earnA));
         vm.expectRevert(SendSpender.InvalidVault.selector);
-        new SendSpender(f, IEarnVault(address(vault)), IPropAMMVenue(address(pool)), CUSTOMER_ID);
+        this.deploySendSpender(f, IEarnVault(address(vault)), IPropAMMVenue(address(pool)), CUSTOMER_ID);
         vault.setTokens(address(assetA), address(0));
         vm.expectRevert(SendSpender.InvalidVault.selector);
-        new SendSpender(f, IEarnVault(address(vault)), IPropAMMVenue(address(pool)), CUSTOMER_ID);
+        this.deploySendSpender(f, IEarnVault(address(vault)), IPropAMMVenue(address(pool)), CUSTOMER_ID);
 
         vault.setTokens(address(assetA), address(earnA));
-        new SendSpender(f, IEarnVault(address(vault)), IPropAMMVenue(address(pool)), CUSTOMER_ID);
+        this.deploySendSpender(f, IEarnVault(address(vault)), IPropAMMVenue(address(pool)), CUSTOMER_ID);
     }
 
     function testRejectsZeroAddressesAndOutOfRangeAmounts() public {
@@ -287,5 +287,14 @@ contract SendSpenderGuardsTest is EarnRouterTestBase {
         return abi.encode(
             SendSpender.Send({ to: recipient_, token: token, amount: uint128(amount), vault: vault, ref: REF })
         );
+    }
+
+    /// @dev Deploys through an external call, so `vm.expectRevert` checks this one construction and the test
+    ///      goes on to the next case.
+    function deploySendSpender(address routerFactory, IEarnVault vault, IPropAMMVenue pool, bytes32 customerId)
+        external
+        returns (address)
+    {
+        return address(new SendSpender(routerFactory, vault, pool, customerId));
     }
 }

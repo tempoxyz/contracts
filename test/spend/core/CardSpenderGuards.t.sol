@@ -38,12 +38,12 @@ contract CardSpenderGuardsTest is CoreEnv {
 
     function test_revert_constructorZeroSettings() public {
         vm.expectRevert(CardSpender.ZeroAddress.selector);
-        new CardSpender(ICardProvider(address(0)), address(routerFactory));
+        this.deployCardSpender(ICardProvider(address(0)), address(routerFactory));
         vm.expectRevert(CardSpender.ZeroAddress.selector);
-        new CardSpender(ICardProvider(address(mock)), address(0));
+        this.deployCardSpender(ICardProvider(address(mock)), address(0));
         MockPayoutProvider noTarget = new MockPayoutProvider(address(0));
         vm.expectRevert(CardSpender.ZeroAddress.selector);
-        new CardSpender(ICardProvider(address(noTarget)), address(routerFactory));
+        this.deployCardSpender(ICardProvider(address(noTarget)), address(routerFactory));
     }
 
     /// @dev The program never pays itself or the zero address, even where the provider would allow it.
@@ -131,5 +131,11 @@ contract CardSpenderGuardsTest is CoreEnv {
         address share = LiteralReceiverVault(vault).earnShare();
         vm.prank(alice);
         VirtualAwareToken(share).approve(address(program), amount);
+    }
+
+    /// @dev Deploys through an external call, so `vm.expectRevert` checks this one construction and the test
+    ///      goes on to the next case.
+    function deployCardSpender(ICardProvider provider, address routerFactory) external returns (address) {
+        return address(new CardSpender(provider, routerFactory));
     }
 }

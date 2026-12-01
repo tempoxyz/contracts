@@ -22,46 +22,46 @@ contract SingleZoneEarnRouterGuardsTest is EarnRouterTestBase {
 
     function testConstructorRequiresAVaultWithBothTokens() public {
         vm.expectRevert(SingleZoneEarnRouter.InvalidEarnVault.selector);
-        new SingleZoneEarnRouter(ZONE_A, address(0), address(assetA), address(0), bytes32(0));
+        this.deploySingleZoneEarnRouter(ZONE_A, address(0), address(assetA), address(0), bytes32(0));
 
         vm.expectRevert(SingleZoneEarnRouter.InvalidEarnVault.selector);
-        new SingleZoneEarnRouter(ZONE_A, makeAddr("vault without code"), address(assetA), address(0), bytes32(0));
+        this.deploySingleZoneEarnRouter(ZONE_A, makeAddr("vault without code"), address(assetA), address(0), bytes32(0));
 
         hostile.setTokens(address(0), address(earnA));
         vm.expectRevert(SingleZoneEarnRouter.InvalidEarnVault.selector);
-        new SingleZoneEarnRouter(ZONE_A, address(hostile), address(assetA), address(0), bytes32(0));
+        this.deploySingleZoneEarnRouter(ZONE_A, address(hostile), address(assetA), address(0), bytes32(0));
 
         hostile.setTokens(address(assetA), address(0));
         vm.expectRevert(SingleZoneEarnRouter.InvalidEarnVault.selector);
-        new SingleZoneEarnRouter(ZONE_A, address(hostile), address(assetA), address(0), bytes32(0));
+        this.deploySingleZoneEarnRouter(ZONE_A, address(hostile), address(assetA), address(0), bytes32(0));
     }
 
     function testConstructorRejectsInvalidPrivateAssetBindings() public {
         address pool = address(_routerPool(address(alternate), address(assetA)));
 
         vm.expectRevert(SingleZoneEarnRouter.InvalidPrivateAsset.selector);
-        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(0), pool, CUSTOMER_ID);
+        this.deploySingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(0), pool, CUSTOMER_ID);
         vm.expectRevert(SingleZoneEarnRouter.InvalidPrivateAsset.selector);
-        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(earnA), pool, CUSTOMER_ID);
+        this.deploySingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(earnA), pool, CUSTOMER_ID);
 
         // A router that needs no conversion binds no pool and no customer ID.
         vm.expectRevert(SingleZoneEarnRouter.InvalidPrivateAsset.selector);
-        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(assetA), pool, bytes32(0));
+        this.deploySingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(assetA), pool, bytes32(0));
         vm.expectRevert(SingleZoneEarnRouter.InvalidPrivateAsset.selector);
-        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(assetA), address(0), CUSTOMER_ID);
+        this.deploySingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(assetA), address(0), CUSTOMER_ID);
 
         vm.expectRevert(SingleZoneEarnRouter.InvalidCustomerId.selector);
-        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), pool, bytes32(0));
+        this.deploySingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), pool, bytes32(0));
 
-        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), pool, CUSTOMER_ID);
+        this.deploySingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), pool, CUSTOMER_ID);
     }
 
     function testConvertingConstructorRequiresAPoolWithCode() public {
         vm.expectRevert(SingleZoneEarnRouter.InvalidPool.selector);
-        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), address(0), CUSTOMER_ID);
+        this.deploySingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), address(0), CUSTOMER_ID);
 
         vm.expectRevert(SingleZoneEarnRouter.InvalidPool.selector);
-        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), makeAddr("pool"), CUSTOMER_ID);
+        this.deploySingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), makeAddr("pool"), CUSTOMER_ID);
     }
 
     /// @dev Callback data shorter than the flow word is rejected before anything is decoded or moved.
@@ -192,5 +192,17 @@ contract SingleZoneEarnRouterGuardsTest is EarnRouterTestBase {
         _deposit(ONE, ONE, ONE);
         assertEq(portalA.depositCount(), 2);
         assertEq(assetA.balanceOf(address(router)), ONE);
+    }
+
+    /// @dev Deploys through an external call, so `vm.expectRevert` checks this one construction and the test
+    ///      goes on to the next case.
+    function deploySingleZoneEarnRouter(
+        uint32 zoneId,
+        address earnVault,
+        address privateAsset,
+        address pool,
+        bytes32 customerId
+    ) external returns (address) {
+        return address(new SingleZoneEarnRouter(zoneId, earnVault, privateAsset, pool, customerId));
     }
 }
