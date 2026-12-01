@@ -1,0 +1,58 @@
+name: Set up solar-verify
+description: >-
+  Install solar-verify, built from the paradigmxyz/solar commit solar-verify.lock pins, and the pinned
+  z3; callers pass both outputs to pnpm solar-verify as SOLAR_VERIFY and SOLAR_VERIFY_Z3. The binary
+  is cached by that commit; a miss builds it with cargo and saves it, unless build is 'false'.
+outputs:
+  solar-verify:
+    description: The solar-verify executable.
+    value: ${{ github.workspace }}/.solar-verify/solar-verify
+  z3:
+    description: The z3 executable.
+    value: ${{ steps.z3.outputs.z3 }}
+inputs:
+  build:
+    description: "'false' fails on a cache miss instead of building, for jobs that follow a build job."
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Read the pinned commit
+      id: pin
+      shell: bash
+      run: |
+        rev=$(tr -d '[:space:]' < solar-verify.lock)
+        [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo 'solar-verify.lock must hold one 40-hex commit' >&2; exit 1; }
+        echo "rev=$rev" >> "$GITHUB_OUTPUT"
+
+    - id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .solar-verify
+        key: solar-verify-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.rev }}
+        fail-on-cache-miss: ${{ inputs.build == 'false' }}
+
+    # solar-verify is not in a solar release, so it builds from source at the pinned commit.
+    - name: Build solar-verify
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        REV: ${{ steps.pin.outputs.rev }}
+      run: |
+        source="$RUNNER_TEMP/solar"
+        git init -q "$source"
+        git -C "$source" fetch -q --depth 1 https://github.com/paradigmxyz/solar "$REV"
+        git -C "$source" checkout -q FETCH_HEAD
+        rustup toolchain install stable --profile minimal --no-self-update
+        cargo +stable build --release --locked -p solar-verify --manifest-path "$source/Cargo.toml"
+        mkdir -p .solar-verify
+        cp "$source/target/release/solar-verify" .solar-verify/solar-verify
+
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .solar-verify
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+
+    - id: z3
+      uses: ./.github/actions/z3

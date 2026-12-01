@@ -36,10 +36,20 @@ jobs:
       contents: read
     uses: tempoxyz/gh-actions/.github/workflows/dependency-scan.yml@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
 
+  # The contracts this change can affect keep their solar-verify results; passes when it affects none.
+  solar-verify:
+    name: Solar verify
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/solar-verify.yml
+    with:
+      scope: changed
+
   required-core:
     name: Required / Core
     if: ${{ always() }}
-    needs: [verify, actions-scan, dependency-scan]
+    needs: [verify, actions-scan, dependency-scan, solar-verify]
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -51,8 +61,10 @@ jobs:
         env:
           ACTIONS_SCAN_RESULT: ${{ needs.actions-scan.result }}
           DEPENDENCY_SCAN_RESULT: ${{ needs.dependency-scan.result }}
+          SOLAR_VERIFY_RESULT: ${{ needs.solar-verify.result }}
           VERIFY_RESULT: ${{ needs.verify.result }}
         run: |
           test "$VERIFY_RESULT" = success
+          test "$SOLAR_VERIFY_RESULT" = success
           test "$ACTIONS_SCAN_RESULT" = success
           test "$DEPENDENCY_SCAN_RESULT" = success

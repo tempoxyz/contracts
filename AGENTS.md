@@ -80,8 +80,9 @@ For Earn application onboarding, use [SKILL.md](SKILL.md) and the
   with its consumers, and check the [external consumers](#external-consumers) before removing a
   contract or interface.
 - A change to a function with [formal specifications](docs/development/README.md#formal-specifications)
-  reruns `solar-verify` on it. Fix the code or the spec in the same change; a change that leaves a
-  proved property unproved does not ship.
+  reruns `solar-verify` on it (`pnpm solar-verify check --contract <name>`, against the
+  [proof baseline](docs/development/README.md#proof-baseline)). Fix the code or the spec in the same
+  change; a change that leaves a proved property unproved does not ship.
 
 ### Gas
 

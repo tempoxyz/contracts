@@ -1,0 +1,714 @@
+{
+  "solar": "f7f283e27829a7033b6fdef085f3e27db05b5175",
+  "functionTimeoutSeconds": 300,
+  "solverTimeoutMs": 120000,
+  "contracts": {
+    "BridgeProvider": {
+      "accepted": {},
+      "file": "src/spend/providers/bridge/BridgeProvider.sol",
+      "verified": [
+        "BridgeProvider.constructor",
+        "BridgeProvider.isAllowedVault",
+        "BridgeProvider.isAuthorizedDestination",
+        "BridgeProvider.paused",
+        "BridgeProvider.payoutData",
+        "BridgeProvider.payoutTarget",
+        "BridgeProvider.supportsInterface"
+      ]
+    },
+    "CardFactory": {
+      "accepted": {},
+      "file": "src/spend/CardFactory.sol",
+      "verified": [
+        "CardFactory.constructor",
+        "CardFactory.deploy",
+        "CardFactory.predict"
+      ]
+    },
+    "CardSpender": {
+      "accepted": {
+        "CardSpender.spendFrom": {
+          "messages": [
+            "assembly assignment to `s` of type CardSpend"
+          ],
+          "status": "unsupported"
+        }
+      },
+      "file": "src/spend/CardSpender.sol",
+      "verified": [
+        "CardSpender.availableBalance",
+        "CardSpender.constructor",
+        "CardSpender.earnWithdrawCallback",
+        "CardSpender.paused",
+        "CardSpender.spend",
+        "CardSpender.warm",
+        "CardSpender.warmVault"
+      ]
+    },
+    "ERC4626Engine": {
+      "accepted": {},
+      "file": "src/earn/engines/erc4626/ERC4626Engine.sol",
+      "verified": [
+        "ERC4626Engine._balanceDecrease",
+        "ERC4626Engine._balanceIncrease",
+        "ERC4626Engine._contextSuffixLength",
+        "ERC4626Engine._initializeEarnVault",
+        "ERC4626Engine._msgData",
+        "ERC4626Engine.acceptOwnership",
+        "ERC4626Engine.asset",
+        "ERC4626Engine.constructor",
+        "ERC4626Engine.deposit",
+        "ERC4626Engine.depositHeld",
+        "ERC4626Engine.depositInKind",
+        "ERC4626Engine.initializeEarnVault",
+        "ERC4626Engine.name",
+        "ERC4626Engine.owner",
+        "ERC4626Engine.pendingOwner",
+        "ERC4626Engine.previewRedeem",
+        "ERC4626Engine.previewWithdraw",
+        "ERC4626Engine.redeem",
+        "ERC4626Engine.renounceOwnership",
+        "ERC4626Engine.shareScale",
+        "ERC4626Engine.supportsInterface",
+        "ERC4626Engine.symbol",
+        "ERC4626Engine.totalAssets",
+        "ERC4626Engine.totalShares",
+        "ERC4626Engine.transferOwnership",
+        "ERC4626Engine.valueOf",
+        "ERC4626Engine.withdraw"
+      ]
+    },
+    "ERC4626EngineFactory": {
+      "accepted": {},
+      "file": "src/earn/engines/erc4626/ERC4626EngineFactory.sol",
+      "verified": [
+        "ERC4626EngineFactory.computeEngineSalt",
+        "ERC4626EngineFactory.constructor",
+        "ERC4626EngineFactory.deploy",
+        "ERC4626EngineFactory.predictEngine"
+      ]
+    },
+    "EarnContributionController": {
+      "accepted": {},
+      "file": "src/earn/rewards/EarnContributionController.sol",
+      "verified": [
+        "EarnContributionController._checkEarnShareSupply",
+        "EarnContributionController._contextSuffixLength",
+        "EarnContributionController._contribute",
+        "EarnContributionController._msgData",
+        "EarnContributionController._pullExact",
+        "EarnContributionController._safeApprove",
+        "EarnContributionController._safeTransferFrom",
+        "EarnContributionController.acceptOwnership",
+        "EarnContributionController.constructor",
+        "EarnContributionController.executeFunding",
+        "EarnContributionController.fund",
+        "EarnContributionController.fundBatchExact",
+        "EarnContributionController.owner",
+        "EarnContributionController.pendingOwner",
+        "EarnContributionController.renounceOwnership",
+        "EarnContributionController.setActive",
+        "EarnContributionController.transferOwnership"
+      ]
+    },
+    "EarnFactory": {
+      "accepted": {},
+      "file": "src/earn/core/EarnFactory.sol",
+      "verified": [
+        "EarnFactory._effectiveTransferPolicyId",
+        "EarnFactory._specControlConfigHash",
+        "EarnFactory._specFeeConfigHash",
+        "EarnFactory._specValidParams",
+        "EarnFactory._validateParams",
+        "EarnFactory._validateTransferPolicy",
+        "EarnFactory.computeEarnShareSalt",
+        "EarnFactory.constructor",
+        "EarnFactory.deploy",
+        "EarnFactory.predictEarnFees",
+        "EarnFactory.predictEarnShare"
+      ]
+    },
+    "EarnFeeMath": {
+      "accepted": {
+        "EarnFeeMath.preview": {
+          "messages": [
+            "memory reference `result` aliases `config` and `result` is written; aliased memory is not modelled"
+          ],
+          "status": "unsupported"
+        }
+      },
+      "file": "src/earn/core/EarnFeeMath.sol",
+      "verified": [
+        "EarnFeeMath._allocateEarn",
+        "EarnFeeMath._capFixedFeeAssets",
+        "EarnFeeMath._withRemainder",
+        "EarnFeeMath.allocatedFeeAssets",
+        "EarnFeeMath.allocatedFeeEarnShares",
+        "EarnFeeMath.allocationCountFor",
+        "EarnFeeMath.cappedTotalFeeAssets",
+        "EarnFeeMath.ceilDiv",
+        "EarnFeeMath.chargesNothing",
+        "EarnFeeMath.feeEarnSharesFor",
+        "EarnFeeMath.isProRata",
+        "EarnFeeMath.lastNonzeroFee",
+        "EarnFeeMath.min",
+        "EarnFeeMath.noFeeEarnShares",
+        "EarnFeeMath.positiveAccrual",
+        "EarnFeeMath.postFeeValue",
+        "EarnFeeMath.preFeeValue",
+        "EarnFeeMath.priced",
+        "EarnFeeMath.sameAllocationAssets",
+        "EarnFeeMath.sameExceptFeeAssets",
+        "EarnFeeMath.sameExceptFeeEarnShares",
+        "EarnFeeMath.sumFeeAssets",
+        "EarnFeeMath.sumFeeEarnShares",
+        "EarnFeeMath.sumFirst",
+        "EarnFeeMath.targetAt",
+        "EarnFeeMath.targetFrom",
+        "EarnFeeMath.targetGrows",
+        "EarnFeeMath.targetValue",
+        "EarnFeeMath.unpaidUnits",
+        "EarnFeeMath.valuePerEarnShare",
+        "EarnFeeMath.valuePerEarnShareUp",
+        "EarnFeeMath.yearlyGrowth"
+      ]
+    },
+    "EarnFees": {
+      "accepted": {
+        "EarnFees._accrueFees": {
+          "messages": [
+            "write through memory reference `result`, which may share its memory with another reference (memory structs and arrays are modelled as values)"
+          ],
+          "status": "unsupported"
+        },
+        "EarnFees._restoreReopenedBaselines": {
+          "messages": [
+            "`_specSnapshotHighWater` reaches storage it also gets as a storage argument (storage parameters are modelled as copies)",
+            "postcondition not satisfied: normalization == 0 ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))"
+          ],
+          "status": "unsupported"
+        },
+        "EarnFees._specLemmaAccrualWithinGrowth": {
+          "messages": [
+            "argument `x` of lemma `_specLemmaFloor` is out of its type's range"
+          ],
+          "status": "failed"
+        },
+        "EarnFees._specLemmaCadence": {
+          "messages": [
+            "argument `d` of lemma `_specLemmaFloor` is out of its type's range",
+            "argument `supply` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
+            "argument `x` of lemma `_specLemmaFloor` is out of its type's range"
+          ],
+          "status": "failed"
+        },
+        "EarnFees._specLemmaFeeEarnShares": {
+          "messages": [
+            "argument `d` of lemma `_specLemmaFloor` is out of its type's range",
+            "argument `x` of lemma `_specLemmaFloor` is out of its type's range"
+          ],
+          "status": "failed"
+        },
+        "EarnFees._specLemmaTargetRoundsDown": {
+          "messages": [
+            "argument `x` of lemma `_specLemmaFloor` is out of its type's range"
+          ],
+          "status": "failed"
+        },
+        "EarnFees.claim": {
+          "messages": [],
+          "status": "timeout"
+        },
+        "EarnFees.previewAccruedFees": {
+          "messages": [],
+          "status": "timeout"
+        },
+        "EarnFees.setFeeConfig": {
+          "messages": [],
+          "status": "timeout"
+        },
+        "EarnFees.settleCancelledRedeem": {
+          "messages": [
+            "`_previewPendingFees` gets a storage argument and may run outside code, which could change that storage before it is written back (storage parameters are modelled as copies)"
+          ],
+          "status": "unsupported"
+        }
+      },
+      "file": "src/earn/core/EarnFees.sol",
+      "verified": [
+        "EarnFees._baselineHalf",
+        "EarnFees._baselines",
+        "EarnFees._chargeableAccrual",
+        "EarnFees._chargedMark",
+        "EarnFees._configHasFees",
+        "EarnFees._coverChargedReentry",
+        "EarnFees._creditAllocatedFeeEarnShares",
+        "EarnFees._creditCalculatedAllocations",
+        "EarnFees._creditFeeEarnShares",
+        "EarnFees._creditTotalClaimable",
+        "EarnFees._entryFloor",
+        "EarnFees._feesActive",
+        "EarnFees._initializeFeeBaselines",
+        "EarnFees._initializeReopenedBaselines",
+        "EarnFees._invalidRecipient",
+        "EarnFees._loadFeeConfig",
+        "EarnFees._previewPendingFees",
+        "EarnFees._remainderAt",
+        "EarnFees._remainders",
+        "EarnFees._setBaselines",
+        "EarnFees._setHighWaterMark",
+        "EarnFees._setTargetBase",
+        "EarnFees._settledValue",
+        "EarnFees._specAccrualOf",
+        "EarnFees._specAccrualWithinGrowth",
+        "EarnFees._specBaselines",
+        "EarnFees._specCharged",
+        "EarnFees._specChargesPending",
+        "EarnFees._specChargingCheckpoint",
+        "EarnFees._specClosed",
+        "EarnFees._specCoversCharged",
+        "EarnFees._specCoversReentry",
+        "EarnFees._specCreditedTo",
+        "EarnFees._specFeesActive",
+        "EarnFees._specInstalled",
+        "EarnFees._specIsRecipient",
+        "EarnFees._specLeavesUncharged",
+        "EarnFees._specLemmaCeilCovers",
+        "EarnFees._specLemmaFeeEarnSharesHolds",
+        "EarnFees._specLemmaFloor",
+        "EarnFees._specLemmaMarkerKeepsRemainders",
+        "EarnFees._specPostFeeValue",
+        "EarnFees._specRecorded",
+        "EarnFees._specRemainder",
+        "EarnFees._specSnapshotHighWater",
+        "EarnFees._specSnapshotTargetNow",
+        "EarnFees._specStored",
+        "EarnFees._specTargetRatchets",
+        "EarnFees._specTargetRestarted",
+        "EarnFees._specTargetRestartedAt",
+        "EarnFees._specValidConfig",
+        "EarnFees._specWithinFeeBounds",
+        "EarnFees._storeFeeConfig",
+        "EarnFees._storeRemainders",
+        "EarnFees._storedConfigHasFees",
+        "EarnFees._updateBaselinesAfterPrincipalEntry",
+        "EarnFees._validateFeeConfig",
+        "EarnFees._waiveClosedHistoricalRemainders",
+        "EarnFees._waiveCurrentRemainders",
+        "EarnFees._waiveRemainders",
+        "EarnFees._wholeUnitAccrual",
+        "EarnFees._withPackedRemainder",
+        "EarnFees.accrueFees",
+        "EarnFees.claimableEarnShares",
+        "EarnFees.closeRedeemRequest",
+        "EarnFees.constructor",
+        "EarnFees.currentFeeConfigId",
+        "EarnFees.disableFees",
+        "EarnFees.earnShareScale",
+        "EarnFees.feeConfig",
+        "EarnFees.feeRemainder",
+        "EarnFees.feesActive",
+        "EarnFees.highWaterMark",
+        "EarnFees.initialize",
+        "EarnFees.initializeBaselines",
+        "EarnFees.pendingFeeSnapshot",
+        "EarnFees.recordRedeemRequest",
+        "EarnFees.reopenBaselines",
+        "EarnFees.settleFees",
+        "EarnFees.shouldChargeRedeem",
+        "EarnFees.targetBase",
+        "EarnFees.totalClaimableEarnShares",
+        "EarnFees.validateFeeConfig"
+      ]
+    },
+    "EarnMerkleRewardDistributor": {
+      "accepted": {
+        "EarnMerkleRewardDistributor.pushBatch": {
+          "messages": [],
+          "status": "timeout"
+        }
+      },
+      "file": "src/earn/rewards/EarnMerkleRewardDistributor.sol",
+      "verified": [
+        "EarnMerkleRewardDistributor._contextSuffixLength",
+        "EarnMerkleRewardDistributor._msgData",
+        "EarnMerkleRewardDistributor._recordPayout",
+        "EarnMerkleRewardDistributor.acceptOwnership",
+        "EarnMerkleRewardDistributor.claim",
+        "EarnMerkleRewardDistributor.constructor",
+        "EarnMerkleRewardDistributor.cumulativePaid",
+        "EarnMerkleRewardDistributor.fundAndPublishRoot",
+        "EarnMerkleRewardDistributor.leaf",
+        "EarnMerkleRewardDistributor.leafVersion",
+        "EarnMerkleRewardDistributor.owner",
+        "EarnMerkleRewardDistributor.pendingOwner",
+        "EarnMerkleRewardDistributor.publishRoot",
+        "EarnMerkleRewardDistributor.renounceOwnership",
+        "EarnMerkleRewardDistributor.returnUnspent",
+        "EarnMerkleRewardDistributor.rootTotalEntitlement",
+        "EarnMerkleRewardDistributor.setPaused",
+        "EarnMerkleRewardDistributor.totalPaid",
+        "EarnMerkleRewardDistributor.transferOwnership"
+      ]
+    },
+    "EarnVault": {
+      "accepted": {
+        "EarnVault._replaceDistributorFee": {
+          "messages": [
+            "write through memory reference `result`, which may share its memory with another reference (memory structs and arrays are modelled as values)"
+          ],
+          "status": "unsupported"
+        },
+        "EarnVault._validateOperatorFeeConfig": {
+          "messages": [
+            "memory argument `pendingFee` of `_replaceDistributorFee` may share its memory with another reference, and `_replaceDistributorFee` writes it"
+          ],
+          "status": "unsupported"
+        },
+        "EarnVault.executeDistributorFeeUpdate": {
+          "messages": [
+            "memory reference `proposed` aliases `nextFee` and `nextFee` is written; aliased memory is not modelled"
+          ],
+          "status": "unsupported"
+        },
+        "EarnVault.initialize": {
+          "messages": [
+            "memory reference `supported` aliases `ids` and `ids` is written; aliased memory is not modelled"
+          ],
+          "status": "unsupported"
+        },
+        "EarnVault.migrateEngine": {
+          "messages": [
+            "contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+            "contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
+            "contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+            "contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+            "contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
+            "contract invariant must hold before an external call (reentrancy): entered ==> initialized",
+            "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+            "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+            "contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+            "contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+            "contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
+            "contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+            "contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+            "contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+            "contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
+            "contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+            "contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
+            "memory reference `supported` aliases `ids` and `ids` is written; aliased memory is not modelled",
+            "precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max"
+          ],
+          "status": "unsupported"
+        },
+        "EarnVault.scheduleDistributorFeeUpdate": {
+          "messages": [
+            "memory reference `proposed` aliases `nextFee` and `nextFee` is written; aliased memory is not modelled"
+          ],
+          "status": "unsupported"
+        }
+      },
+      "file": "src/earn/core/EarnVault.sol",
+      "verified": [
+        "EarnVault._anchor",
+        "EarnVault._convertEngineSharesToEarnShares",
+        "EarnVault._convertToEngineShares",
+        "EarnVault._increaseManagedEngineShares",
+        "EarnVault._isRewardRateWithinLimit",
+        "EarnVault._isTip20Address",
+        "EarnVault._measureEngineShareIncrease",
+        "EarnVault._normalizedRate",
+        "EarnVault._reanchorManaged",
+        "EarnVault._requireAcceptableConversion",
+        "EarnVault._requireAcceptableEarnShareConversion",
+        "EarnVault._requireAcceptableLoss",
+        "EarnVault._requireAcceptableMigrationClassification",
+        "EarnVault._requireDistributor",
+        "EarnVault._requireNegligibleRestart",
+        "EarnVault._requireProtectedDistributorFee",
+        "EarnVault._requireRewardRateWithinLimit",
+        "EarnVault._resetEmptyAnchor",
+        "EarnVault._restartEmptyAnchor",
+        "EarnVault._setAnchor",
+        "EarnVault._setManagedEngineShares",
+        "EarnVault._specAcceptableLoss",
+        "EarnVault._specAnchorEarn",
+        "EarnVault._specAnchorEngine",
+        "EarnVault._specClosedRequest",
+        "EarnVault._specDistance",
+        "EarnVault._specEmptyAnchor",
+        "EarnVault._specEmptyExcess",
+        "EarnVault._specEmptyFee",
+        "EarnVault._specLiveRequest",
+        "EarnVault._specManagedValueAt",
+        "EarnVault._specNoDistributorFeeUpdate",
+        "EarnVault._specNormalizedRate",
+        "EarnVault._specOperatorFeeCount",
+        "EarnVault._specOperatorFeeKept",
+        "EarnVault._specPayableReceiver",
+        "EarnVault._specProtectsDistributorFee",
+        "EarnVault._specRecordedRequest",
+        "EarnVault._specSameExcess",
+        "EarnVault._toEarnShares",
+        "EarnVault._toEarnSharesUp",
+        "EarnVault._toEngineShares",
+        "EarnVault._toMaxManagedAssets",
+        "EarnVault.absorbEngineShareSurplus",
+        "EarnVault.acceptDistributor",
+        "EarnVault.acceptOperator",
+        "EarnVault.accrueFees",
+        "EarnVault.anchorEarnShares",
+        "EarnVault.anchorEngineShares",
+        "EarnVault.cancelDistributorFeeUpdate",
+        "EarnVault.cancelDistributorTransfer",
+        "EarnVault.cancelOperatorTransfer",
+        "EarnVault.cancelRedeem",
+        "EarnVault.constructor",
+        "EarnVault.contribute",
+        "EarnVault.convertEngineSharesToEarnShares",
+        "EarnVault.convertToEngineShares",
+        "EarnVault.deposit",
+        "EarnVault.depositVenueShares",
+        "EarnVault.disableFees",
+        "EarnVault.distributorFee",
+        "EarnVault.engineShares",
+        "EarnVault.finalizeRedeem",
+        "EarnVault.isAccountingAligned",
+        "EarnVault.isFeeValuationFresh",
+        "EarnVault.maxManagedAssets",
+        "EarnVault.normalizedRewardRate",
+        "EarnVault.openRedeemRequestCount",
+        "EarnVault.pendingDistributorFeeUpdate",
+        "EarnVault.pendingRedeem",
+        "EarnVault.previewRedeem",
+        "EarnVault.previewWithdraw",
+        "EarnVault.rawEngineShares",
+        "EarnVault.redeem",
+        "EarnVault.remainingDepositCapacity",
+        "EarnVault.requestRedeem",
+        "EarnVault.rewardRateBaseline",
+        "EarnVault.setDepositsPaused",
+        "EarnVault.setEmergencyRoles",
+        "EarnVault.setFeeConfig",
+        "EarnVault.setMaxManagedAssets",
+        "EarnVault.supportsInterface",
+        "EarnVault.surplusEngineShares",
+        "EarnVault.totalAssets",
+        "EarnVault.totalEarnShares",
+        "EarnVault.transferDistributor",
+        "EarnVault.transferOperator",
+        "EarnVault.withdrawExact",
+        "EarnVault.withdrawExactWithCallback"
+      ]
+    },
+    "HoldEngine": {
+      "accepted": {},
+      "file": "src/earn/engines/hold/HoldEngine.sol",
+      "verified": [
+        "HoldEngine._contextSuffixLength",
+        "HoldEngine._msgData",
+        "HoldEngine.acceptOwnership",
+        "HoldEngine.constructor",
+        "HoldEngine.deposit",
+        "HoldEngine.depositHeld",
+        "HoldEngine.initializeEarnVault",
+        "HoldEngine.owner",
+        "HoldEngine.pendingOwner",
+        "HoldEngine.previewRedeem",
+        "HoldEngine.previewWithdraw",
+        "HoldEngine.redeem",
+        "HoldEngine.renounceOwnership",
+        "HoldEngine.supportsInterface",
+        "HoldEngine.totalAssets",
+        "HoldEngine.totalShares",
+        "HoldEngine.transferOwnership",
+        "HoldEngine.valueOf",
+        "HoldEngine.withdraw"
+      ]
+    },
+    "PropAMMEngine": {
+      "accepted": {},
+      "file": "src/earn/engines/propamm/PropAMMEngine.sol",
+      "verified": [
+        "PropAMMEngine._bind",
+        "PropAMMEngine._contextSuffixLength",
+        "PropAMMEngine._msgData",
+        "PropAMMEngine._nextTradeId",
+        "PropAMMEngine._price",
+        "PropAMMEngine._samePrice",
+        "PropAMMEngine.acceptOwnership",
+        "PropAMMEngine.constructor",
+        "PropAMMEngine.deposit",
+        "PropAMMEngine.depositHeld",
+        "PropAMMEngine.initializeEarnVault",
+        "PropAMMEngine.isFeeValuationFresh",
+        "PropAMMEngine.liquidityStatus",
+        "PropAMMEngine.oracleObservationTime",
+        "PropAMMEngine.owner",
+        "PropAMMEngine.pendingOwner",
+        "PropAMMEngine.previewRedeem",
+        "PropAMMEngine.previewWithdraw",
+        "PropAMMEngine.redeem",
+        "PropAMMEngine.renounceOwnership",
+        "PropAMMEngine.supportsInterface",
+        "PropAMMEngine.totalAssets",
+        "PropAMMEngine.totalShares",
+        "PropAMMEngine.transferOwnership",
+        "PropAMMEngine.valueOf",
+        "PropAMMEngine.withdraw"
+      ]
+    },
+    "RainProvider": {
+      "accepted": {},
+      "file": "src/spend/providers/rain/RainProvider.sol",
+      "verified": [
+        "RainProvider.constructor",
+        "RainProvider.isAcceptedToken",
+        "RainProvider.isAllowedVault",
+        "RainProvider.isAuthorizedDestination",
+        "RainProvider.isProgramCollateral",
+        "RainProvider.isRainCollateral",
+        "RainProvider.paused",
+        "RainProvider.supportsInterface"
+      ]
+    },
+    "SendSpender": {
+      "accepted": {
+        "SendSpender.spendFrom": {
+          "messages": [
+            "assembly assignment to `send` of type Send"
+          ],
+          "status": "unsupported"
+        }
+      },
+      "file": "src/zone/spenders/SendSpender.sol",
+      "verified": [
+        "SendSpender.constructor",
+        "SendSpender.earnWithdrawCallback",
+        "SendSpender.parPrice"
+      ]
+    },
+    "SingleZoneEarnRouter": {
+      "accepted": {},
+      "file": "src/earn/router/SingleZoneEarnRouter.sol",
+      "verified": [
+        "SingleZoneEarnRouter._converts",
+        "SingleZoneEarnRouter._earnVaultTokens",
+        "SingleZoneEarnRouter._isRoutePair",
+        "SingleZoneEarnRouter._requireRoutePair",
+        "SingleZoneEarnRouter._swap",
+        "SingleZoneEarnRouter._toUint128",
+        "SingleZoneEarnRouter._validateSourceReturn",
+        "SingleZoneEarnRouter._validateWithdrawal",
+        "SingleZoneEarnRouter.constructor",
+        "SingleZoneEarnRouter.liquidityStatus",
+        "SingleZoneEarnRouter.onWithdrawalReceived",
+        "SingleZoneEarnRouter.parPrice",
+        "SingleZoneEarnRouter.supportsFlow"
+      ]
+    },
+    "VedaEngine": {
+      "accepted": {},
+      "file": "src/earn/engines/veda/VedaEngine.sol",
+      "verified": [
+        "VedaEngine._checkpointRate",
+        "VedaEngine._contextSuffixLength",
+        "VedaEngine._engineSharesForAssets",
+        "VedaEngine._msgData",
+        "VedaEngine._requireVenueSharesBurned",
+        "VedaEngine._requireVenueSharesQueued",
+        "VedaEngine._requireVenueSharesReturned",
+        "VedaEngine.acceptOwnership",
+        "VedaEngine.accountantRateUpdatedAt",
+        "VedaEngine.asset",
+        "VedaEngine.cancelRedeem",
+        "VedaEngine.claimQueue",
+        "VedaEngine.claimRedeem",
+        "VedaEngine.constructor",
+        "VedaEngine.deposit",
+        "VedaEngine.depositHeld",
+        "VedaEngine.finalizeOneExternal",
+        "VedaEngine.forwardSolved",
+        "VedaEngine.getClaim",
+        "VedaEngine.initializeEarnVault",
+        "VedaEngine.isFeeValuationFresh",
+        "VedaEngine.name",
+        "VedaEngine.openClaimsByQueue",
+        "VedaEngine.owner",
+        "VedaEngine.pendingOwner",
+        "VedaEngine.previewRedeem",
+        "VedaEngine.previewWithdraw",
+        "VedaEngine.rate",
+        "VedaEngine.recoverExternalSettlement",
+        "VedaEngine.redeem",
+        "VedaEngine.renounceOwnership",
+        "VedaEngine.requestRedeem",
+        "VedaEngine.setAuthorizedForwarder",
+        "VedaEngine.setMaxRateAge",
+        "VedaEngine.settled",
+        "VedaEngine.shareScale",
+        "VedaEngine.supportsInterface",
+        "VedaEngine.sweepDust",
+        "VedaEngine.symbol",
+        "VedaEngine.syncVedaPeriphery",
+        "VedaEngine.totalAssets",
+        "VedaEngine.totalShares",
+        "VedaEngine.transferOwnership",
+        "VedaEngine.unresolvedClaimCount",
+        "VedaEngine.valueOf",
+        "VedaEngine.withdraw"
+      ]
+    },
+    "VedaForwardingSolver": {
+      "accepted": {
+        "VedaForwardingSolver.solveAndForward": {
+          "messages": [
+            "write through memory reference `requests`, which may share its memory with another reference (memory structs and arrays are modelled as values)"
+          ],
+          "status": "unsupported"
+        }
+      },
+      "file": "src/earn/engines/veda/VedaForwardingSolver.sol",
+      "verified": [
+        "VedaForwardingSolver._contextSuffixLength",
+        "VedaForwardingSolver._msgData",
+        "VedaForwardingSolver.acceptOwnership",
+        "VedaForwardingSolver.constructor",
+        "VedaForwardingSolver.owner",
+        "VedaForwardingSolver.pendingOwner",
+        "VedaForwardingSolver.renounceOwnership",
+        "VedaForwardingSolver.rescue",
+        "VedaForwardingSolver.setAuthorizedSolver",
+        "VedaForwardingSolver.setTreasury",
+        "VedaForwardingSolver.transferOwnership"
+      ]
+    },
+    "ZoneRouter": {
+      "accepted": {},
+      "file": "src/zone/ZoneRouter.sol",
+      "verified": [
+        "ZoneRouter._checkDepositFee",
+        "ZoneRouter._decodeRawOp",
+        "ZoneRouter._requireRoutePair",
+        "ZoneRouter._toUint128",
+        "ZoneRouter.constructor",
+        "ZoneRouter.isSpender",
+        "ZoneRouter.liquidityStatus",
+        "ZoneRouter.onWithdrawalReceived",
+        "ZoneRouter.parPrice",
+        "ZoneRouter.spenders",
+        "ZoneRouter.supportsFlow",
+        "ZoneRouter.warm"
+      ]
+    },
+    "ZoneRouterFactory": {
+      "accepted": {},
+      "file": "src/zone/ZoneRouterFactory.sol",
+      "verified": [
+        "ZoneRouterFactory.constructor",
+        "ZoneRouterFactory.deploy",
+        "ZoneRouterFactory.predict"
+      ]
+    }
+  }
+}
