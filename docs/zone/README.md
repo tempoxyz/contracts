@@ -2,7 +2,8 @@
 
 One ownerless router per mode for a Zone's withdrawal callbacks on Tempo: Earn deposits and
 redemptions, and spends through spenders fixed at deployment. The design, its invariants and each
-spender are in [zone-router.md](zone-router.md).
+spender are in [zone-router.md](zone-router.md). [org-router.md](org-router.md) specifies the
+single org-scoped router that is not built yet.
 
 The `zone` domain sits in the repository's one Foundry project beside [Earn](../earn/overview.md)
 and [card spend](../spend/README.md). It imports Earn's interfaces from
