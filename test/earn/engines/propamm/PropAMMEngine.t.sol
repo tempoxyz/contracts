@@ -144,11 +144,14 @@ contract PropAMMEngineTest is Test {
         assertEq(engine.totalShares(), 0);
     }
 
-    function testConstructorRejectsVenueWithSameOrCodelessTokens() public {
+    /// @dev Each refused construction ends its test: Forge deploys `new` through a cheatcode whose revert ends the call.
+    function testConstructorRejectsVenueWithSameBaseAndQuote() public {
         PropAMMHostileVenue sameTokens = new PropAMMHostileVenue(address(usdc), address(usdc), address(oracle));
         vm.expectRevert(PropAMMEngine.InvalidConfiguration.selector);
         new PropAMMEngine(address(sameTokens), address(this), 1 days, bytes32(uint256(1)));
+    }
 
+    function testConstructorRejectsVenueWithCodelessBase() public {
         PropAMMHostileVenue codelessBase = new PropAMMHostileVenue(address(0xbeef), address(usdc), address(oracle));
         vm.expectRevert(PropAMMEngine.InvalidConfiguration.selector);
         new PropAMMEngine(address(codelessBase), address(this), 1 days, bytes32(uint256(1)));

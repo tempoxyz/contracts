@@ -286,10 +286,13 @@ contract EarnContributionControllerTest is Test {
         asset.approve(address(controller), amount);
     }
 
-    function testConstructorRejectsZeroEarnVaultAndZeroAsset() public {
+    /// @dev Each refused construction ends its test: Forge deploys `new` through a cheatcode whose revert ends the call.
+    function testConstructorRejectsZeroEarnVault() public {
         vm.expectRevert(EarnContributionController.ZeroAddress.selector);
         new EarnContributionController(IContributionTarget(address(0)), address(this));
+    }
 
+    function testConstructorRejectsEarnVaultWithZeroAsset() public {
         ContributionTargetMock assetless = new ContributionTargetMock(address(0));
         vm.expectRevert(EarnContributionController.ZeroAddress.selector);
         new EarnContributionController(IContributionTarget(address(assetless)), address(this));

@@ -818,16 +818,17 @@ contract EarnMerkleRewardDistributorTest is Test {
         return left < right ? keccak256(bytes.concat(left, right)) : keccak256(bytes.concat(right, left));
     }
 
+    /// @dev Each refused construction ends its test: Forge deploys `new` through a cheatcode whose revert ends the call.
     function testConstructorRejectsDeadlineThatIsNotInTheFuture() public {
-        vm.expectRevert(EarnMerkleRewardDistributor.ZeroDeadline.selector);
-        new EarnMerkleRewardDistributor(
-            IEarnVault(address(vault)), treasury, campaignId, uint40(block.timestamp), owner
-        );
-
         EarnMerkleRewardDistributor next = new EarnMerkleRewardDistributor(
             IEarnVault(address(vault)), treasury, campaignId, uint40(block.timestamp + 1), owner
         );
         assertEq(next.claimDeadline(), block.timestamp + 1);
+
+        vm.expectRevert(EarnMerkleRewardDistributor.ZeroDeadline.selector);
+        new EarnMerkleRewardDistributor(
+            IEarnVault(address(vault)), treasury, campaignId, uint40(block.timestamp), owner
+        );
     }
 
     function testConstructorRejectsAssetApprovalThatRevertsWithoutData() public {
