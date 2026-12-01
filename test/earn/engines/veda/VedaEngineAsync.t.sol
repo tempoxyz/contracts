@@ -588,4 +588,12 @@ contract VedaEngineAsyncTest is VedaEngineTestBase, IMockFinalizeHook {
             }
         }
     }
+
+    function testRequestRedeemRejectsZeroMinimumQueuedAssets() public {
+        vault.mint(address(engine), 40);
+        vm.expectRevert(VedaEngine.ZeroMinimumQueuedAssets.selector);
+        core.requestRedeemWithMinimum(40, address(asset), 0, 3600, 0);
+        assertEq(engine.unresolvedClaimCount(), 0);
+        assertEq(vault.balanceOf(address(engine)), 40);
+    }
 }

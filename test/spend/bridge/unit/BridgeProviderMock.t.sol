@@ -220,9 +220,15 @@ contract BridgeProviderMockTest is Test {
         bytes32 empty = keccak256("no code");
         factory.setClone(empty, makeAddr("no code"));
         vm.expectRevert(BridgeProvider.NoClone.selector);
-        new BridgeProvider(factory, empty);
+        this.deployBridgeProvider(factory, empty);
         vm.expectRevert("unknown spender");
-        new BridgeProvider(factory, keccak256("unknown"));
+        this.deployBridgeProvider(factory, keccak256("unknown"));
+    }
+
+    /// @dev Deploys through an external call: a refused deployment reverts only this call, so the test
+    /// goes on to its next check.
+    function deployBridgeProvider(IBridgeSpenderFactory factory_, bytes32 spenderId) external returns (BridgeProvider) {
+        return new BridgeProvider(factory_, spenderId);
     }
 
     function testIdentity() public view {

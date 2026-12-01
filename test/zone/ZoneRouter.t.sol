@@ -168,44 +168,50 @@ contract ZoneRouterTest is EarnRouterTestBase {
         ZoneRouter.Mode memory mode = _spendMode();
         mode.zoneId = 0;
         vm.expectRevert(ZoneRouter.WrongSourceZone.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
 
         mode = _spendMode();
         mode.enabledOps = 0;
         vm.expectRevert(ZoneRouter.InvalidOps.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
 
         mode.enabledOps = 1 << 3;
         vm.expectRevert(ZoneRouter.InvalidOps.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
 
         mode = _spendMode();
         mode.spenders = new address[](0);
         vm.expectRevert(ZoneRouter.InvalidSpenders.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
 
         mode = _spendMode();
         mode.spenders = new address[](2);
         mode.spenders[0] = address(spender);
         mode.spenders[1] = address(spender);
         vm.expectRevert(ZoneRouter.InvalidSpenders.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
 
         mode = _spendMode();
         mode.spenders[0] = makeAddr("eoa");
         vm.expectRevert(ZoneRouter.InvalidSpenders.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
 
         mode = _spendMode();
         mode.earnVault = address(earnVaultA);
         vm.expectRevert(ZoneRouter.InvalidEarnBinding.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
 
         mode = _earnMode(false);
         mode.spenders = new address[](1);
         mode.spenders[0] = address(spender);
         vm.expectRevert(ZoneRouter.InvalidSpenders.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
+    }
+
+    /// @dev Deploys through an external call: a refused deployment reverts only this call, so the test
+    /// goes on to its next check.
+    function deployZoneRouter(ZoneRouter.Mode memory mode) external returns (ZoneRouter) {
+        return new ZoneRouter(mode);
     }
 
     function testDisabledOpsRevert() public {

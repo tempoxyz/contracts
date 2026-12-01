@@ -70,7 +70,10 @@ those scripts are the list of checks:
   `FOUNDRY_PROFILE=ci`, then the spend tests under `FOUNDRY_PROFILE=spend-ci`), and the [gas snapshot](#gas-baseline).
 - `verify:typescript`: `pnpm check` (lint, formatting, and profile validation), `pnpm check:types`,
   `pnpm test` (every workspace's tests, including the documentation link and anchor check in
-  `deployments/docs.test.ts`).
+  `deployments/docs.test.ts`, and `deployments/forge-tests.test.ts`, which refuses a Forge test that
+  expects a construction to revert and then runs more statements: Forge deploys the contract through
+  `vm.deployCode`, whose expected revert ends the test, so those tests deploy through an external
+  call such as `this.deployX(...)`).
 
 The RPC-environment compatibility test runs against real Forge when it is installed. TypeScript-only
 CI skips that native probe, but always checks the environment helper. An installed Forge that fails
@@ -172,7 +175,22 @@ in the same change.
 [`test/solar-verify-baseline.json`](../../test/solar-verify-baseline.json) records, for every
 function of every contract with specifications, what the pinned verifier proves: verified, or an
 accepted non-verified result (unsupported, unknown, failed, or timeout) with its failing
-obligations, without line numbers. [`pnpm solar-verify`](../../deployments/proofs/solar-verify.ts)
+obligations, without line numbers. It also records what each function is proved against, so a
+deleted spec shows even when the function still verifies:
+
+- `obligations`: each function's distinct proof obligations, as a dry run (`solar-verify --dry-run
+  --json`, no solver) lists them: its postconditions, asserts, loop invariants, `succeeds-if` and
+  reentrancy obligations, its callees' preconditions, and the contract invariants it must preserve.
+  An obligation the encoding settles without a query (a goal that is literally true, or an
+  invariant over state the function does not change) is not listed. An overloaded name records its
+  overload count and each obligation's overload.
+- `specs`: the file's `@custom:` annotations, keyed by the function that holds or documents them,
+  else by the contract, with continuation lines joined as NatSpec reads them. This covers what has
+  no obligation of its own: ghost updates, assumptions, requires, lemma uses, and the specs of
+  functions the verifier inlines into their callers. A `@custom:spec` function also records a hash
+  of its body's code, which defines what the specs calling it mean.
+
+[`pnpm solar-verify`](../../deployments/proofs/solar-verify.ts)
 runs the verifier one function per process (`--jobs` at a time, all cores by default) with a
 120-second solver timeout and a 300-second limit per function, and compares:
 
@@ -184,9 +202,11 @@ pnpm solar-verify check --include-slow                 # everything, as the full
 ```
 
 `check` fails when a function the baseline lists as verified no longer verifies (a timeout
-included), when a function the baseline does not list fails to verify, or when an accepted function
-fails an obligation the baseline does not list. It warns when a result improves, so the baseline can
-be tightened. It allows each function twice the baseline's limit, so a slower machine does not fail
+included), when a function the baseline does not list fails to verify, when an accepted function
+fails an obligation the baseline does not list, or when a function's obligations or spec
+annotations differ from the baseline's, naming each line removed or added; with `--function`, the
+annotations of the contract, its modifiers and its inlined helpers are compared too. It warns when a result
+improves, so the baseline can be tightened. It allows each function twice the baseline's limit, so a slower machine does not fail
 proofs that pass. EarnFees and EarnMerkleRewardDistributor take hours as a whole and run only
 in the full check.
 
@@ -197,6 +217,20 @@ contracts' updates short. A contract with new specifications needs an entry too.
 ```bash
 pnpm solar-verify update --contract EarnVault
 pnpm solar-verify update --function EarnFees.claim
+```
+
+`--obligations-only` compares or rewrites only the obligations and spec annotations, from dry runs
+that take seconds for every contract, slow ones included, and needs no z3. Its check also fails
+when a result the dry run settles without a solver (an unsupported function, or one with nothing to
+prove) differs from the baseline's. CI runs it on every run. Its update keeps every result and
+refuses what needs a solver run: a function listed without a result or the reverse, a settled
+result that changed, or a new obligation. Review the diff it writes: a removed line is a weaker
+proof. A solver update rewrites a contract's spec annotations only when it finishes without a
+verifier error.
+
+```bash
+pnpm solar-verify check --obligations-only                       # every contract
+pnpm solar-verify update --obligations-only --contract EarnVault
 ```
 
 To move to a newer verifier, write its commit to `solar-verify.lock`, rebuild, run
@@ -307,7 +341,7 @@ ruleset also requires `Actions security / Scan GitHub Actions / Scan GitHub Acti
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pull-request.yml`        | Pull request                                                                                                                          | Verify, Solar verify (scope `changed`), Actions security, dependency scan, `Required / Core` over those four                                                                                                                                                                                                                                                                |
 | `verify.yml`              | Called by Pull Request and Main; manual                                                                                               | Contracts (Earn and the Zone router), PropAMM fixture, Symbolic, TypeScript checks, and TypeScript tests, under `FOUNDRY_PROFILE=ci`                                                                                                                                                                                                                                        |
-| `solar-verify.yml`        | Called by Pull Request and Solar verify (full)                                                                                        | The [proof baseline](#proof-baseline) check, one job per contract: on a pull request, the contracts the change can affect apart from the slow ones (passing when there are none); otherwise every contract                                                                                                                                                                  |
+| `solar-verify.yml`        | Called by Pull Request and Solar verify (full)                                                                                        | The [proof baseline](#proof-baseline) check, one job per contract: on a pull request, the contracts the change can affect apart from the slow ones (passing when there are none); otherwise every contract. Every run also checks every contract's obligations and spec annotations (`--obligations-only`)                                                                  |
 | `solar-verify-full.yml`   | Push to `main`; nightly; manual                                                                                                       | Solar verify over every contract, the slow ones included; not a required check                                                                                                                                                                                                                                                                                              |
 | `nightly.yml`             | Nightly; manual                                                                                                                       | The [nightly checks](#nightly-checks): Forge tests under the `audit` profile with a daily seed, and mutation testing of the contracts changed since the last successful scheduled run; not a required check                                                                                                                                                                 |
 | `local-zone.yml`          | Pull request; push to `main`                                                                                                          | On a pull request, two shards per engine kind and `Required / Local E2E` over them; on `main`, only a `deploy`-profile build that warms the Forge cache                                                                                                                                                                                                                     |
@@ -330,7 +364,9 @@ ruleset also requires `Actions security / Scan GitHub Actions / Scan GitHub Acti
   changed file, or every contract for a change to `solar-verify.lock`, the baseline, the
   `deployments/proofs/` script, the Solar verify workflow or actions, or the Foundry configuration and
   lock. It fails when the baseline is stale, builds the pinned verifier once per run (cached by
-  commit, so later runs restore it), and runs one job per contract, each with every core.
+  commit, so later runs restore it), and runs one job per contract, each with every core. One more
+  job compares every contract's obligations and spec annotations with the baseline on every run,
+  slow contracts and unselected ones included.
 - **PropAMM fixture.** The job fetches the
   [pinned PropAMM commit](../earn/modules/propamm.md#pinned-directpropamm-fixture) from the public
   source repository without a token and fails when the committed

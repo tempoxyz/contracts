@@ -245,15 +245,24 @@ contract EarnFactoryTest is Test {
         assertEq(deployed.earnFeesImplementation(), feesImplementation);
 
         vm.expectRevert(EarnFactory.ZeroAddress.selector);
-        new EarnFactory(address(0), vaultImplementation, feesImplementation);
+        this.deployEarnFactory(address(0), vaultImplementation, feesImplementation);
         vm.expectRevert(EarnFactory.ZeroAddress.selector);
-        new EarnFactory(address(tip20Factory), address(0), feesImplementation);
+        this.deployEarnFactory(address(tip20Factory), address(0), feesImplementation);
         vm.expectRevert(EarnFactory.ZeroAddress.selector);
-        new EarnFactory(address(tip20Factory), vaultImplementation, address(0));
+        this.deployEarnFactory(address(tip20Factory), vaultImplementation, address(0));
         vm.expectRevert(EarnFactory.InvalidEarnVaultImplementation.selector);
-        new EarnFactory(address(tip20Factory), makeAddr("codeless vault"), feesImplementation);
+        this.deployEarnFactory(address(tip20Factory), makeAddr("codeless vault"), feesImplementation);
         vm.expectRevert(EarnFactory.InvalidEarnFeesImplementation.selector);
-        new EarnFactory(address(tip20Factory), vaultImplementation, makeAddr("codeless fees"));
+        this.deployEarnFactory(address(tip20Factory), vaultImplementation, makeAddr("codeless fees"));
+    }
+
+    /// @dev Deploys through an external call: a refused deployment reverts only this call, so the test
+    /// goes on to its next check.
+    function deployEarnFactory(address tip20Factory_, address vaultImplementation, address feesImplementation)
+        external
+        returns (EarnFactory)
+    {
+        return new EarnFactory(tip20Factory_, vaultImplementation, feesImplementation);
     }
 
     function testDeployCreatesEarnStackAndRelinquishesEarnAdmin() public {

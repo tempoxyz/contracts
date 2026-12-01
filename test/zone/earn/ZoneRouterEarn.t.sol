@@ -90,10 +90,16 @@ contract ZoneRouterEarnTest is ZoneRouterEarnTestBase {
         ZoneRouter.Mode memory mode = _earnMode(ZONE_A, address(alternate), address(0), bytes32(0));
         zoneFactory.setPortal(address(portalA), false);
         vm.expectRevert(ZoneRouter.InvalidSourcePortal.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
         zoneFactory.setZone(ZONE_A, address(0));
         vm.expectRevert(ZoneRouter.InvalidSourcePortal.selector);
-        new ZoneRouter(mode);
+        this.deployZoneRouter(mode);
+    }
+
+    /// @dev Deploys through an external call: a refused deployment reverts only this call, so the test
+    /// goes on to its next check.
+    function deployZoneRouter(ZoneRouter.Mode memory mode) external returns (ZoneRouter) {
+        return new ZoneRouter(mode);
     }
 
     function testRejectsDifferentCanonicalZone() public {

@@ -37,6 +37,14 @@ contract ZoneRouterEarnCustodyTest is ZoneRouterEarnTestBase {
         _expectDepositRevert(ONE, ONE, abi.encodeWithSelector(ZoneRouter.ResidualBalance.selector));
     }
 
+    /// @dev A pool that leaves the router with less of the output token than it held reverts as short output,
+    ///      not as an arithmetic underflow.
+    function testDepositRejectsAPoolThatTakesOutput() public {
+        assetA.mint(address(router), 1);
+        pool.setMode(MisbehavingParPool.Mode.TakeOutput);
+        _expectDepositRevert(ONE, ONE, abi.encodeWithSelector(ZoneRouter.InsufficientOutput.selector));
+    }
+
     function testRedemptionRejectsShortOutput() public {
         _deposit(2 * ONE, 2 * ONE, 2 * ONE);
         portalA.release(address(earnA), address(router), ONE);

@@ -35,6 +35,23 @@ describe('solar-verify workflows', () => {
     expect(workflow).toContain('run: pnpm solar-verify check --contract "$CONTRACT"')
   })
 
+  test("every run checks every contract's obligations without the solver", () => {
+    const build = workflow.slice(
+      workflow.indexOf('  build:\n'),
+      workflow.indexOf('  obligations:\n'),
+    )
+    expect(build).not.toContain('if:')
+    const obligations = workflow.slice(
+      workflow.indexOf('  obligations:\n'),
+      workflow.indexOf('  check:\n'),
+    )
+    expect(obligations).toContain('needs: build\n')
+    expect(obligations).not.toContain('if:')
+    expect(obligations).toContain('run: pnpm solar-verify check --obligations-only\n')
+    expect(obligations).not.toContain('SOLAR_VERIFY_Z3')
+    expect(workflow).toContain('needs: [plan, build, obligations, check]')
+  })
+
   test('the full run covers main and a nightly schedule, and is not required', () => {
     expect(full).toMatch(/^ {2}push:\n {4}branches: \[main\]$/m)
     expect(full).toMatch(/^ {2}schedule:\n {4}- cron: /m)
@@ -74,26 +91,47 @@ describe('solar-verify workflows', () => {
         },
       )
 
-    test('passes when the change affects no contract', () => {
-      expect(
-        result({ CONTRACTS: '[]', PLAN_RESULT: 'success', RESULTS: 'skipped skipped' }),
-      ).toContain('affects no contract')
+    const passed = { OBLIGATIONS_RESULT: 'success', PLAN_RESULT: 'success' }
+
+    test('passes when the change affects no contract and the obligations match', () => {
+      expect(result({ ...passed, CONTRACTS: '[]', RESULTS: 'success skipped' })).toContain(
+        'affects no contract',
+      )
+    })
+
+    test('fails when the obligations check does not pass, whatever is selected', () => {
+      for (const obligations of ['failure', 'skipped', 'cancelled'])
+        for (const [contracts, results] of [
+          ['[]', 'success skipped'],
+          ['["EarnVault"]', 'success success'],
+        ])
+          expect(() =>
+            result({
+              CONTRACTS: contracts!,
+              OBLIGATIONS_RESULT: obligations,
+              PLAN_RESULT: 'success',
+              RESULTS: results!,
+            }),
+          ).toThrow()
     })
 
     test('passes with contracts selected only when the build and every check pass', () => {
       const contracts = '["EarnVault","ZoneRouter"]'
       expect(() =>
-        result({ CONTRACTS: contracts, PLAN_RESULT: 'success', RESULTS: 'success success' }),
+        result({ ...passed, CONTRACTS: contracts, RESULTS: 'success success' }),
       ).not.toThrow()
       for (const results of ['success failure', 'failure skipped', 'success cancelled'])
-        expect(() =>
-          result({ CONTRACTS: contracts, PLAN_RESULT: 'success', RESULTS: results }),
-        ).toThrow()
+        expect(() => result({ ...passed, CONTRACTS: contracts, RESULTS: results })).toThrow()
     })
 
     test('fails when the contracts could not be selected', () => {
       expect(() =>
-        result({ CONTRACTS: '', PLAN_RESULT: 'failure', RESULTS: 'skipped skipped' }),
+        result({
+          CONTRACTS: '',
+          OBLIGATIONS_RESULT: 'success',
+          PLAN_RESULT: 'failure',
+          RESULTS: 'skipped skipped',
+        }),
       ).toThrow()
     })
   })

@@ -6,6 +6,7 @@ import { EarnMerkleRewardDistributor } from "../../../src/earn/rewards/EarnMerkl
 import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
 import { Test, Vm } from "forge-std/Test.sol";
 import { FaultyMockToken, ReentrantMockToken, RewardVaultMock } from "../helpers/EarnVaultMocks.sol";
+import { MisreportingRewardVault, SilentRevertToken } from "../helpers/RewardGuardMocks.sol";
 
 contract EarnMerkleRewardDistributorTest is Test {
     FaultyMockToken private asset;
@@ -815,5 +816,93 @@ contract EarnMerkleRewardDistributorTest is Test {
 
     function _hashPair(bytes32 left, bytes32 right) private pure returns (bytes32) {
         return left < right ? keccak256(bytes.concat(left, right)) : keccak256(bytes.concat(right, left));
+    }
+
+    /// @dev Each refused construction ends its test: Forge deploys `new` through a cheatcode whose revert ends the call.
+    function testConstructorRejectsDeadlineThatIsNotInTheFuture() public {
+        EarnMerkleRewardDistributor next = new EarnMerkleRewardDistributor(
+            IEarnVault(address(vault)), treasury, campaignId, uint40(block.timestamp + 1), owner
+        );
+        assertEq(next.claimDeadline(), block.timestamp + 1);
+
+        vm.expectRevert(EarnMerkleRewardDistributor.ZeroDeadline.selector);
+        new EarnMerkleRewardDistributor(
+            IEarnVault(address(vault)), treasury, campaignId, uint40(block.timestamp), owner
+        );
+    }
+
+    function testConstructorRejectsAssetApprovalThatRevertsWithoutData() public {
+        SilentRevertToken silentAsset = new SilentRevertToken();
+        silentAsset.setRevertApprove(true);
+        MisreportingRewardVault silentVault = new MisreportingRewardVault(address(silentAsset), address(share));
+
+        vm.expectRevert(EarnMerkleRewardDistributor.TokenCallFailed.selector);
+        new EarnMerkleRewardDistributor(IEarnVault(address(silentVault)), treasury, campaignId, deadline, owner);
+    }
+
+    function testFundingRejectsDepositThatMintsNoEarnShares() public {
+        MisreportingRewardVault emptyVault = new MisreportingRewardVault(address(asset), address(share));
+        EarnMerkleRewardDistributor emptyDistributor =
+            new EarnMerkleRewardDistributor(IEarnVault(address(emptyVault)), treasury, campaignId, deadline, owner);
+        vm.prank(funder);
+        asset.approve(address(emptyDistributor), type(uint256).max);
+        uint256 funderBalance = asset.balanceOf(funder);
+
+        // The deposit takes the assets and reports what it minted, which is nothing.
+        vm.prank(owner);
+        vm.expectRevert(EarnMerkleRewardDistributor.ZeroAmount.selector);
+        emptyDistributor.fundAndPublishRoot(
+            keccak256("empty-settlement"), 0, funder, 1 ether, 1, keccak256("root"), 0, keccak256("statement")
+        );
+
+        assertEq(asset.balanceOf(funder), funderBalance);
+        assertEq(emptyDistributor.rootVersion(), 0);
+        assertEq(emptyDistributor.lastSettlementId(), bytes32(0));
+    }
+
+    function testRootPublicationRejectsZeroStatementHash() public {
+        _fund(150 ether);
+        (bytes32 root,,) = _twoLeafRoot(100 ether, 50 ether);
+        vm.prank(owner);
+        vm.expectRevert(EarnMerkleRewardDistributor.ZeroStatementHash.selector);
+        distributor.publishRoot(0, root, 150 ether, bytes32(0));
+
+        vm.prank(owner);
+        vm.expectRevert(EarnMerkleRewardDistributor.ZeroStatementHash.selector);
+        distributor.fundAndPublishRoot(
+            keccak256("settlement"), 0, funder, 1 ether, 1 ether, root, 150 ether, bytes32(0)
+        );
+        assertEq(distributor.rootVersion(), 0);
+    }
+
+    function testRootPublicationRequiresBalanceForUnpaidEntitlement() public {
+        _fund(150 ether);
+        (bytes32 root, bytes32 aliceLeaf, bytes32 bobLeaf) = _twoLeafRoot(100 ether, 50 ether);
+        vm.prank(owner);
+        vm.expectRevert(
+            abi.encodeWithSelector(EarnMerkleRewardDistributor.InsufficientFunding.selector, 151 ether, 150 ether)
+        );
+        distributor.publishRoot(0, root, 151 ether, keccak256("statement-0"));
+        assertEq(distributor.rootVersion(), 0);
+
+        vm.prank(owner);
+        distributor.publishRoot(0, root, 150 ether, keccak256("statement-1"));
+        bytes32[] memory aliceProof = new bytes32[](1);
+        aliceProof[0] = bobLeaf;
+        distributor.claim(aliceIndex, alice, 100 ether, aliceProof);
+
+        // Paid entitlement leaves the balance, so only the unpaid part of a larger total needs backing.
+        (bytes32 nextRoot,,) = _twoLeafRoot(100 ether, 60 ether);
+        assertTrue(nextRoot != root && aliceLeaf != bytes32(0));
+        vm.prank(owner);
+        vm.expectRevert(
+            abi.encodeWithSelector(EarnMerkleRewardDistributor.InsufficientFunding.selector, 60 ether, 50 ether)
+        );
+        distributor.publishRoot(1, nextRoot, 160 ether, keccak256("statement-2"));
+
+        _fund(10 ether);
+        vm.prank(owner);
+        distributor.publishRoot(1, nextRoot, 160 ether, keccak256("statement-2"));
+        assertEq(distributor.rootTotalEntitlement(), 160 ether);
     }
 }
