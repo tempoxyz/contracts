@@ -4,7 +4,8 @@ name: Solar verify
 # function of a contract with specifications keeps the result test/solar-verify-baseline.json records,
 # so a proof that passes today keeps passing. A pull request (scope 'changed') checks the contracts
 # whose source or imports it changes, apart from the slow ones, and Required / Core requires it; a
-# push to main, the nightly run, and a manual run (scope 'all') check every contract.
+# push to main, the nightly run, and a manual run (scope 'all') check every contract. Every run also
+# checks every contract's proof obligations and spec annotations, without the solver.
 on:
   workflow_call:
     inputs:
@@ -60,7 +61,6 @@ jobs:
   build:
     name: Build solar-verify
     needs: plan
-    if: ${{ needs.plan.outputs.contracts != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -76,9 +76,48 @@ jobs:
 
       - uses: $/.github/actions/solar-verify
 
+  # Dry runs of every contract, slow ones included, take seconds: a removed or changed spec fails here
+  # even where the solver run is skipped.
+  obligations:
+    name: Check obligations
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/solar-cache
+
+      # The verifier resolves imports into lib/ through foundry.toml's remappings.
+      - name: Install Solidity dependencies
+        run: scripts/solidity-deps.sh
+
+      - uses: $/.github/actions/setup
+        with:
+          workspace: '@tempoxyz/contracts'
+
+      - id: verifier
+        uses: $/.github/actions/solar-verify
+        with:
+          build: 'false'
+
+      - name: Check obligations against the baseline
+        env:
+          SOLAR_VERIFY: ${{ steps.verifier.outputs.solar-verify }}
+        run: pnpm solar-verify check --obligations-only
+
   check:
     name: Check ${{ matrix.contract }}
     needs: [plan, build]
+    if: ${{ needs.plan.outputs.contracts != '[]' }}
     runs-on: ubuntu-latest
     # The slow contracts run one function per solver process for hours; the rest take minutes.
     timeout-minutes: ${{ inputs.scope == 'changed' && 60 || 345 }}
@@ -122,7 +161,7 @@ jobs:
   result:
     name: Result
     if: ${{ always() }}
-    needs: [plan, build, check]
+    needs: [plan, build, obligations, check]
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -130,16 +169,18 @@ jobs:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
 
-      # With no contract selected, the build and checks are skipped and this passes; otherwise every
-      # job must pass.
+      # The obligations check always runs and must pass. With no contract selected, the solver checks
+      # are skipped and this passes; otherwise every job must pass.
       - name: Require every selected contract to keep its results
         env:
           PLAN_RESULT: ${{ needs.plan.result }}
+          OBLIGATIONS_RESULT: ${{ needs.obligations.result }}
           CONTRACTS: ${{ needs.plan.outputs.contracts }}
           RESULTS: ${{ needs.build.result }} ${{ needs.check.result }}
         run: |
           set -euo pipefail
           test "$PLAN_RESULT" = success
+          test "$OBLIGATIONS_RESULT" = success
           if [[ "$CONTRACTS" == '[]' ]]; then
             echo 'The change affects no contract with specifications'
             exit 0
