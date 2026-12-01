@@ -215,10 +215,6 @@
           ],
           "status": "failed"
         },
-        "EarnFees._storeRemainders": {
-          "messages": [],
-          "status": "timeout"
-        },
         "EarnFees.claim": {
           "messages": [],
           "status": "timeout"
@@ -280,6 +276,7 @@
         "EarnFees._specLemmaCeilCovers",
         "EarnFees._specLemmaFeeEarnSharesHolds",
         "EarnFees._specLemmaFloor",
+        "EarnFees._specLemmaMarkerKeepsRemainders",
         "EarnFees._specPostFeeValue",
         "EarnFees._specRecorded",
         "EarnFees._specRemainder",
@@ -292,6 +289,7 @@
         "EarnFees._specValidConfig",
         "EarnFees._specWithinFeeBounds",
         "EarnFees._storeFeeConfig",
+        "EarnFees._storeRemainders",
         "EarnFees._storedConfigHasFees",
         "EarnFees._updateBaselinesAfterPrincipalEntry",
         "EarnFees._validateFeeConfig",
@@ -610,33 +608,7 @@
       ]
     },
     "VedaEngine": {
-      "accepted": {
-        "VedaEngine.cancelRedeem": {
-          "messages": [
-            "postcondition not satisfied: old(_claims[requestId].status) == ClaimStatus.Open && _claims[requestId].status == ClaimStatus.Cancelled"
-          ],
-          "status": "unknown"
-        },
-        "VedaEngine.forwardSolved": {
-          "messages": [],
-          "status": "timeout"
-        },
-        "VedaEngine.recoverExternalSettlement": {
-          "messages": [],
-          "status": "timeout"
-        },
-        "VedaEngine.requestRedeem": {
-          "messages": [
-            "`old()` of return variable `requestId`, which has no value before the call: write `requestId` for its value on return",
-            "contract invariant must hold before an external call (reentrancy): forall address a :: a != baseAsset ==> _settled[a] == 0",
-            "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _claims[id].status != ClaimStatus.LegacyAwaitingDetails",
-            "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _claims[id].status == ClaimStatus.None <==> address(_claims[id].requestQueue) == address(0)",
-            "contract invariant must hold before an external call (reentrancy): maxRateAge > 0 && !authorizedForwarder[address(0)]",
-            "postcondition not satisfied: old(earnVault) != address(0) && msg.sender == old(earnVault)"
-          ],
-          "status": "unsupported"
-        }
-      },
+      "accepted": {},
       "file": "src/earn/engines/veda/VedaEngine.sol",
       "verified": [
         "VedaEngine._checkpointRate",
@@ -649,12 +621,14 @@
         "VedaEngine.acceptOwnership",
         "VedaEngine.accountantRateUpdatedAt",
         "VedaEngine.asset",
+        "VedaEngine.cancelRedeem",
         "VedaEngine.claimQueue",
         "VedaEngine.claimRedeem",
         "VedaEngine.constructor",
         "VedaEngine.deposit",
         "VedaEngine.depositHeld",
         "VedaEngine.finalizeOneExternal",
+        "VedaEngine.forwardSolved",
         "VedaEngine.getClaim",
         "VedaEngine.initializeEarnVault",
         "VedaEngine.isFeeValuationFresh",
@@ -665,8 +639,10 @@
         "VedaEngine.previewRedeem",
         "VedaEngine.previewWithdraw",
         "VedaEngine.rate",
+        "VedaEngine.recoverExternalSettlement",
         "VedaEngine.redeem",
         "VedaEngine.renounceOwnership",
+        "VedaEngine.requestRedeem",
         "VedaEngine.setAuthorizedForwarder",
         "VedaEngine.setMaxRateAge",
         "VedaEngine.settled",
