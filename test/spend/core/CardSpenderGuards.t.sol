@@ -61,18 +61,29 @@ contract CardSpenderGuardsTest is CoreEnv {
         assertEq(usd.balanceOf(address(program)), 0);
     }
 
-    /// @dev A vault without the callback is quoted first, and a quote above `maxShares` takes nothing.
+    /// @dev A vault without the callback is quoted first: a quote above `maxShares` takes nothing from the payer,
+    ///      and the same spend capped at the quote settles from the payer's shares.
     function test_revert_publicSpend_quoteAboveMaxSharesWithoutCallback() public {
         LiteralReceiverVault vault = new LiteralReceiverVault(address(usd));
         _fundVault(address(vault));
+        VirtualAwareToken share = VirtualAwareToken(vault.earnShare());
+        uint256 cost = vault.previewWithdraw(4e6);
         CardSpend memory s = _vaultSpend(address(vault), 4e6);
-        s.maxShares = vault.previewWithdraw(4e6) - 1;
-        _approveShares(address(vault), s.maxShares + 1);
+        s.maxShares = cost - 1;
+        _approveShares(address(vault), cost);
+        uint256 sharesBefore = share.balanceOf(alice);
+
         vm.prank(alice);
-        vm.expectRevert(
-            abi.encodeWithSelector(CardSpender.ShareCostExceeded.selector, vault.previewWithdraw(4e6), s.maxShares)
-        );
+        vm.expectRevert(abi.encodeWithSelector(CardSpender.ShareCostExceeded.selector, cost, cost - 1));
         program.spend(s);
+        assertEq(share.balanceOf(alice), sharesBefore);
+        assertEq(usd.balanceOf(pooledWallet), 0);
+
+        s.maxShares = cost;
+        vm.prank(alice);
+        program.spend(s);
+        assertEq(share.balanceOf(alice), sharesBefore - cost);
+        assertEq(usd.balanceOf(pooledWallet), 4e6);
     }
 
     /// @dev A vault that reports the callback but never calls it cannot settle, even when it pays the destination.
