@@ -1031,8 +1031,11 @@ async function prepareEarn(
       return undefined
     }
     await Provenance.assertClone(l1Public, program)
+    const governance = privateKeyToAccount(governancePk)
+    // It pays the governance call's fee in pathUSD.
+    await l1Public.faucet.fundSync({ account: governance.address, timeout: 180_000 })
     // Send, then wait: Moderato's gateway can drop a synchronous send that waits for its block.
-    const hash = await l1Wallet(privateKeyToAccount(governancePk)).writeContract({
+    const hash = await l1Wallet(governance).writeContract({
       address: program.factory,
       abi: tsAbi,
       functionName: 'governorCall',
