@@ -3,11 +3,13 @@ import { describe, expect, test } from 'vitest'
 import {
   baselinePath,
   compare,
+  compareFingerprints,
   contractBaseline,
   importClosure,
   importPaths,
   lockedCommit,
   normalizeMessage,
+  obligations,
   parseRows,
   plan,
   readBaseline,
@@ -16,6 +18,8 @@ import {
   results,
   root,
   slowContracts,
+  settledChanges,
+  specAnnotations,
   specContracts,
   staleness,
   type ContractBaseline,
@@ -35,6 +39,14 @@ const contract: ContractBaseline = {
     'C.asm': { messages: ['assembly assignment to `p` of type Pair'], status: 'unsupported' },
   },
   file: 'src/C.sol',
+  obligations: {
+    'C.a': ['postcondition not satisfied: y > 0'],
+    'C.asm': [],
+    'C.b': [],
+    'C.hard': ['postcondition not satisfied: x == 1'],
+    'C.slow': [],
+  },
+  specs: { C: ['@custom:invariant y > 0'], 'C.hard': ['@custom:ensures x == 1'] },
   verified: ['C.a', 'C.b'],
 }
 const actual = (entries: Record<string, Result>) =>
@@ -166,6 +178,8 @@ describe('verifier output', () => {
             C: {
               accepted: { 'C.f': { messages: ['x'], status: 'error' } },
               file: 'src/C.sol',
+              obligations: { 'C.f': [] },
+              specs: {},
               verified: [],
             },
           },
@@ -190,8 +204,273 @@ describe('verifier output', () => {
     ).toEqual({
       accepted: { 'C.b': { messages: ['assert x'], status: 'unknown' } },
       file: 'src/C.sol',
+      obligations: {},
+      specs: {},
       verified: ['C.a', 'C.z'],
     })
+  })
+
+  test('records the obligations of functions with a result, and the specs, sorted', () => {
+    const entry = contractBaseline(
+      'src/C.sol',
+      new Map([['C.a', verified]]),
+      new Map([
+        ['C.a', ['b', 'a']],
+        ['C.gone', ['c']],
+      ]),
+      { 'C.a': ['@custom:ensures z', '@custom:assert y'], C: ['@custom:invariant x'] },
+    )
+    expect(entry.obligations).toEqual({ 'C.a': ['a', 'b'] })
+    expect(Object.entries(entry.specs)).toEqual([
+      ['C', ['@custom:invariant x']],
+      ['C.a', ['@custom:assert y', '@custom:ensures z']],
+    ])
+  })
+})
+
+describe('obligations', () => {
+  test('tells overloads apart and counts them', () => {
+    const rows = parseRows(
+      'JSON [{"file":"src/C.sol","fn":"C.f","status":"unknown","ms":1,"checks":1,"msgs":["3:assertion failed: x"]},' +
+        '{"file":"src/C.sol","fn":"C.f","status":"verified","ms":0,"checks":0,"msgs":[]}]',
+    )!
+    expect(obligations(rows).get('C.f')).toEqual([
+      'overload 1: assertion failed: x',
+      'overloads: 2',
+    ])
+  })
+
+  test("lists each function's distinct obligations without line numbers", () => {
+    const rows = parseRows(
+      'JSON [{"file":"src/C.sol","fn":"C.f","status":"unknown","ms":1,"checks":3,"msgs":[' +
+        '"9:postcondition not satisfied: x > 0 (solver returned unknown (--dry-run))",' +
+        '"4:contract invariant not preserved: y != 0 (solver returned unknown (--dry-run))",' +
+        '"4:contract invariant not preserved: y != 0 (solver returned unknown (--dry-run))",' +
+        '"12:assertion failed: z (solver returned unknown (--dry-run))"]},' +
+        '{"file":"src/C.sol","fn":"C.g","status":"verified","ms":0,"checks":1,"msgs":[]}]',
+    )!
+    expect(Object.fromEntries(obligations(rows))).toEqual({
+      'C.f': [
+        'assertion failed: z',
+        'contract invariant not preserved: y != 0',
+        'postcondition not satisfied: x > 0',
+      ],
+      'C.g': [],
+    })
+  })
+})
+
+describe('specAnnotations', () => {
+  const source = [
+    '// SPDX-License-Identifier: MIT',
+    'import { X } from "./X.sol"; // @custom:ensures not a spec',
+    '/// @title C',
+    '/// @custom:invariant total <= cap',
+    '/// @custom:ghost uint256 paid',
+    'contract C {',
+    '    /// @custom:storage-location erc7201:c.main',
+    '    struct Main { uint256 a; }',
+    '    /// @custom:ensures result',
+    '    ///     && paid == 0',
+    '    /// @notice Not part of the tag.',
+    '    function f(uint256 a) external returns (bool result) {',
+    '        string memory s = "/// @custom:assert fake";',
+    '        /// @custom:invariant i <= a',
+    '        for (uint256 i; i < a; i++) {',
+    '            /* @custom:assert not a doc comment */',
+    '            /// @custom:assert   i < a',
+    '        }',
+    '        /// @custom:ghost paid = paid + a',
+    '        result = true;',
+    '    }',
+    '    /// @custom:requires a > 0',
+    '    function f() external {}',
+    '    /// @custom:ensures x',
+    '    function g() external view;',
+    '    /** @custom:ensures y',
+    '     *  && z */',
+    '    constructor() {}',
+    '    /// @custom:spec Helper.',
+    '    uint256 public total;',
+    '}',
+    'library L {',
+    '    /// @custom:assume ok',
+    '    modifier m() { _; }',
+    '}',
+  ].join('\n')
+
+  test('keys each annotation by the function holding or documenting it, else by contract', () => {
+    expect(specAnnotations(source)).toEqual({
+      C: ['@custom:ghost uint256 paid', '@custom:invariant total <= cap', '@custom:spec Helper.'],
+      'C.constructor': ['@custom:ensures y && z'],
+      // Two overloads of f, told apart by their position.
+      'C.f': [
+        'overload 1: @custom:assert i < a',
+        'overload 1: @custom:ensures result && paid == 0',
+        'overload 1: @custom:ghost paid = paid + a',
+        'overload 1: @custom:invariant i <= a',
+        'overload 2: @custom:requires a > 0',
+      ],
+      'C.g': ['@custom:ensures x'],
+      'L.m': ['@custom:assume ok'],
+    })
+  })
+
+  test('keeps repeated annotations, so deleting one of two shows', () => {
+    const twice =
+      'contract C {\n  function f() external {\n    /// @custom:assert x\n    /// @custom:assert x\n  }\n}'
+    expect(specAnnotations(twice)).toEqual({ 'C.f': ['@custom:assert x', '@custom:assert x'] })
+  })
+
+  test("records a spec function's body, which changes with its code but not its comments", () => {
+    const helper = (body: string) =>
+      specAnnotations(
+        `contract C {\n  /// @custom:spec Positive.\n  function _specOk(uint256 x) internal pure returns (bool) {\n${body}\n  }\n  function f() external {}\n}`,
+      )['C._specOk']!
+    const base = helper('    return x > 0;')
+    expect(base).toEqual([
+      '@custom:spec Positive.',
+      expect.stringMatching(/^body sha256:[0-9a-f]{16}$/),
+    ])
+    expect(helper('    // keeps x positive\n    return   x > 0;')).toEqual(base)
+    expect(helper('    return x >= 0;')).not.toEqual(base)
+    // Only spec functions record a body.
+    expect(
+      specAnnotations(
+        'contract C {\n  /// @custom:ensures x\n  function f() external { y = 1; }\n}',
+      ),
+    ).toEqual({
+      'C.f': ['@custom:ensures x'],
+    })
+  })
+
+  test('tells overloads apart, so moving an annotation between them shows', () => {
+    const scan = (first: string, second: string) =>
+      specAnnotations(
+        `contract C {\n  ${first}\n  function f(uint256 a) external {}\n  ${second}\n  function f() external {}\n}`,
+      )
+    expect(scan('/// @custom:ensures x', '')).not.toEqual(scan('', '/// @custom:ensures x'))
+  })
+
+  test('reads block comments as the verifier does', () => {
+    // Every leading asterisk is dropped, and a comment separates tokens.
+    expect(
+      specAnnotations(
+        'contract C {\n  /**\n   ** @custom:assume ok\n   */\n  function/* c */deploy() external {}\n}',
+      ),
+    ).toEqual({ 'C.deploy': ['@custom:assume ok'] })
+  })
+
+  test('takes names Object.prototype also has', () => {
+    expect(
+      specAnnotations(
+        'contract C {\n  /// @custom:ensures x\n  function toString() external {}\n}',
+      ),
+    ).toEqual({ 'C.toString': ['@custom:ensures x'] })
+  })
+})
+
+describe('compareFingerprints', () => {
+  const recorded = { obligations: contract.obligations, specs: contract.specs }
+
+  test('passes when obligations and specs match', () => {
+    expect(compareFingerprints(contract, recorded)).toEqual([])
+  })
+
+  test('names the function and each obligation or annotation removed or added', () => {
+    const { 'C.hard': _, ...specs } = contract.specs
+    expect(
+      compareFingerprints(contract, {
+        obligations: { ...contract.obligations, 'C.hard': [], 'C.b': ['assertion failed: w'] },
+        specs,
+      }),
+    ).toEqual([
+      'C.b: proof obligations differ from the baseline\n  + added: assertion failed: w',
+      'C.hard: proof obligations differ from the baseline\n  - removed: postcondition not satisfied: x == 1',
+      'C.hard: spec annotations differ from the baseline\n  - removed: @custom:ensures x == 1',
+    ])
+  })
+
+  test('fails when a function appears or disappears, even without obligations', () => {
+    const { 'C.b': _, ...rest } = contract.obligations
+    expect(compareFingerprints(contract, { ...recorded, obligations: rest })).toEqual([
+      'C.b: has obligations in the baseline, but the verifier no longer lists it',
+    ])
+    expect(
+      compareFingerprints(contract, {
+        ...recorded,
+        obligations: { ...contract.obligations, 'C.new': [] },
+      }),
+    ).toEqual(['C.new: listed by the verifier, but has no obligations in the baseline'])
+  })
+
+  test('catches a contract invariant removed from every function', () => {
+    expect(
+      compareFingerprints(contract, {
+        obligations: { ...contract.obligations, 'C.a': [] },
+        specs: { ...contract.specs, C: [] },
+      }),
+    ).toEqual([
+      'C.a: proof obligations differ from the baseline\n  - removed: postcondition not satisfied: y > 0',
+      'C: spec annotations differ from the baseline\n  - removed: @custom:invariant y > 0',
+    ])
+  })
+
+  test('compares only the selected functions', () => {
+    expect(
+      compareFingerprints(
+        contract,
+        { obligations: { 'C.a': contract.obligations['C.a']! }, specs: { C: contract.specs.C! } },
+        ['C.a'],
+      ),
+    ).toEqual([])
+  })
+
+  test('compares annotations no listed function owns for a selected function', () => {
+    // A modifier or the contract may hold annotations the selected proof uses.
+    expect(
+      compareFingerprints(
+        contract,
+        { ...recorded, specs: { ...contract.specs, 'C.nonReentrant': ['@custom:assume ok'] } },
+        ['C.a'],
+      ),
+    ).toEqual([
+      'C.nonReentrant: spec annotations differ from the baseline\n  + added: @custom:assume ok',
+    ])
+  })
+
+  test('takes names Object.prototype also has', () => {
+    expect(
+      compareFingerprints(contract, {
+        ...recorded,
+        specs: { ...contract.specs, toString: ['@custom:ensures x'] },
+      }),
+    ).toEqual(['toString: spec annotations differ from the baseline\n  + added: @custom:ensures x'])
+  })
+})
+
+describe('settledChanges', () => {
+  const row = (fn: string, status: string, checks: number) => ({ checks, fn, msgs: [], status })
+
+  test("fails a settled result that differs from the baseline's", () => {
+    expect(
+      settledChanges(contract, [
+        row('C.a', 'unsupported', 0),
+        row('C.b', 'verified', 0),
+        row('C.hard', 'verified', 0),
+        row('C.asm', 'unsupported', 0),
+      ]),
+    ).toEqual([
+      'C.a: the dry run settles it as unsupported, but the baseline records verified',
+      'C.hard: the dry run settles it as verified, but the baseline records unknown',
+    ])
+  })
+
+  test('leaves what needs the solver, and functions outside the selection', () => {
+    expect(
+      settledChanges(contract, [row('C.a', 'unknown', 2), row('C.hard', 'unknown', 1)]),
+    ).toEqual([])
+    expect(settledChanges(contract, [row('C.a', 'unsupported', 0)], ['C.b'])).toEqual([])
   })
 })
 
@@ -280,6 +559,11 @@ describe('committed baseline', () => {
     for (const name of slowContracts) expect(baseline.contracts[name], name).toBeDefined()
   })
 
+  test("records each file's spec annotations as the source holds them", () => {
+    for (const [name, { file, specs }] of Object.entries(baseline.contracts))
+      expect(specs, name).toEqual(specAnnotations(readFileSync(`${root}/${file}`, 'utf8')))
+  })
+
   test('lists each function once', () => {
     for (const [name, { accepted, verified }] of Object.entries(baseline.contracts)) {
       const functions = [...verified, ...Object.keys(accepted)]
@@ -299,5 +583,15 @@ describe('committed baseline', () => {
       'Added (src/Added.sol) has specifications but no baseline',
     ])
     expect(() => readBaseline('{"contracts":{},"solar":"x"}')).toThrow()
+  })
+
+  test('reports results without obligations, and obligations without results', () => {
+    const entry: ContractBaseline = { ...contract, obligations: { 'C.a': [], 'C.extra': [] } }
+    expect(
+      staleness({ ...baseline, contracts: { C: entry } }, { C: 'src/C.sol' }, baseline.solar),
+    ).toEqual([
+      'C: no obligations recorded for C.b, C.hard, C.slow, C.asm',
+      'C: obligations recorded for C.extra, which has no result',
+    ])
   })
 })
