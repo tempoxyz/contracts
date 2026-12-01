@@ -62,6 +62,8 @@ describe('nightly workflow', () => {
       expect(dated === `seed=${today}\n` || /^seed=\d{8}\n$/.test(dated)).toBe(true)
       expect(step('Choose seed', { INPUT: '42' }).output).toBe('seed=42\n')
       expect(() => step('Choose seed', { INPUT: '1; true' })).toThrow()
+      expect(() => step('Choose seed', { INPUT: '007' })).toThrow()
+      expect(step('Choose seed', { INPUT: '9'.repeat(20) }).output).toBe(`seed=${'9'.repeat(20)}\n`)
     })
   })
 
@@ -116,6 +118,8 @@ describe('nightly workflow', () => {
         'run: pnpm mutation check --contract "$CONTRACT" --max-mutants "$MAX_MUTANTS" --seed "$SEED"',
       )
       expect(workflow).toContain('fetch-depth: 0')
+      // A changed contract runs every mutant, so nothing it has goes unchecked until its next change.
+      expect(workflow).toContain("MAX_MUTANTS: ${{ inputs.max-mutants || '0' }}")
       expect(read('package.json')).toContain(
         '"mutation": "pnpm --filter @tempoxyz/contracts exec tsx mutation/mutation.ts"',
       )

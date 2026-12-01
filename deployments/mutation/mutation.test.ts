@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
 import {
@@ -122,19 +123,21 @@ describe('mutants', () => {
 
 describe('select', () => {
   test('keeps every mutant without a budget, and fills a budget by operator priority', () => {
-    expect(select(all, 0, 1)).toHaveLength(all.length)
-    const picked = select(all, 5, 1)
+    expect(select(all, 0, 1n)).toHaveLength(all.length)
+    const picked = select(all, 5, 1n)
     expect(picked.filter(({ operator }) => operator === 'GDL')).toHaveLength(3)
     expect(picked.filter(({ operator }) => operator === 'ROUND')).toHaveLength(2)
-    expect(select(all, 5, 1)).toEqual(picked)
+    expect(select(all, 5, 1n)).toEqual(picked)
     const seeds = new Set(
-      [1, 2, 3, 4, 5, 6].map((seed) =>
+      [1n, 2n, 3n, 4n, 5n, 6n].map((seed) =>
         select(all, 5, seed)
           .map((m) => m.mutation)
           .join(),
       ),
     )
     expect(seeds.size).toBeGreaterThan(1)
+    // A seed above 2^53 samples like any other.
+    expect(select(all, 5, 99999999999999999999n)).toHaveLength(5)
   })
 })
 
@@ -145,15 +148,24 @@ describe('plan', () => {
     'src/earn/Lib.sol': 'library L {}',
     'src/spend/S.sol': 'import "../zone/B.sol"; contract S {}',
     'src/zone/B.sol': 'import "../earn/Lib.sol"; contract B {}',
+    'test/earn/helpers/Base.sol': 'import "../../../src/earn/A.sol"; contract Base {}',
+    'test/zone/B.t.sol': 'import "../earn/helpers/Base.sol"; import "../../src/zone/B.sol";',
   }
+  const tests = (dir: string) => Object.keys(files).filter((path) => path.startsWith(dir))
   const run = (changed?: string[]) =>
-    plan({ changed, contracts, remapped: [], source: (path) => files[path] })
+    plan({ changed, contracts, remapped: [], source: (path) => files[path], tests })
 
   test('selects through imports and through the tests of importing domains', () => {
     expect(run(['src/earn/Lib.sol'])).toEqual(['B', 'S'])
     expect(run(['test/spend/X.t.sol'])).toEqual(['A', 'B', 'S'])
     expect(run(['test/earn/X.t.sol'])).toEqual(['A'])
     expect(run(['docs/README.md'])).toEqual([])
+  })
+
+  test('selects through the helpers outside src/ that a suite imports', () => {
+    expect(run(['test/earn/helpers/Base.sol'])).toEqual(['A', 'B'])
+    // A contract only a suite deploys does not select the others.
+    expect(run(['src/earn/A.sol'])).toEqual(['A'])
   })
 
   test('selects every contract for a global input or without a change list', () => {
@@ -246,6 +258,16 @@ describe('stripMetadata', () => {
     expect(stripMetadata('0x6001a1626869' + '0004')).toBe('6001')
     expect(stripMetadata('0x')).toBe('')
   })
+
+  test('zeroes the digest of embedded metadata, as in a factory holding its child', () => {
+    const trailer = (digest: string) =>
+      `a2646970667358221220${digest.repeat(32)}64736f6c63430008260033`
+    const factory = (digest: string) => `0x6001${trailer(digest)}6002${trailer('ff')}`
+    expect(stripMetadata(factory('aa'))).toBe(stripMetadata(factory('bb')))
+    expect(stripMetadata(factory('aa'))).not.toBe(
+      stripMetadata(factory('aa').replace('6002', '6003')),
+    )
+  })
 })
 
 describe('suites', () => {
@@ -253,4 +275,39 @@ describe('suites', () => {
     expect(Object.keys(suites).sort()).toEqual(['earn', 'spend', 'zone'])
     expect(suites.zone!.map(({ path }) => path)).toEqual(['test/zone/**', 'test/spend/**'])
   })
+})
+
+describe('command line', () => {
+  const list = (...flags: string[]) =>
+    execFileSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        new URL('./mutation.ts', import.meta.url).pathname,
+        'list',
+        '--contract',
+        'SpenderAuth',
+        ...flags,
+      ],
+      { encoding: 'utf8', stdio: 'pipe' },
+    )
+
+  test('takes decimal counts and seeds of any size', () => {
+    expect(list('--max-mutants', '1', '--seed', '99999999999999999999')).toContain(
+      'SpenderAuth: 1 of',
+    )
+  }, 60_000)
+
+  test('refuses counts and seeds that are not plain decimals', () => {
+    for (const [flag, value] of [
+      ['--max-mutants', ' '],
+      ['--max-mutants', '0x10'],
+      ['--max-mutants', '1e2'],
+      ['--max-mutants', '1.0'],
+      ['--seed', '-1'],
+      ['--seed', '01'],
+    ] as const)
+      expect(() => list(flag, value), `${flag} ${value}`).toThrow()
+  }, 60_000)
 })

@@ -13,7 +13,7 @@ import { availableParallelism, tmpdir } from 'node:os'
 import { posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { array, exactKeys, nonemptyString, object } from '../core/parse.js'
+import { array, decimalString, exactKeys, nonemptyString, object } from '../core/parse.js'
 import {
   importClosure,
   parseRows,
@@ -69,14 +69,20 @@ export const fuzzEnvironment = {
 }
 /** Changes to these paths (exact, or a prefix ending in `/`) can change any result. */
 export const globalInputs: readonly string[] = [
+  '.github/actions/solar-verify/',
+  '.github/actions/z3/',
   '.github/workflows/nightly.yml',
+  'deployments/core/parse.ts',
   'deployments/mutation/',
+  'deployments/proofs/',
   'foundry.lock',
   'foundry.toml',
   'scripts/solidity-deps.sh',
   'solar-releases.json',
   'solar-solc',
+  'solar-verify.lock',
   'solar.lock',
+  'test/solar-verify-baseline.json',
   survivorsPath,
 ]
 
@@ -372,12 +378,12 @@ export function declaredFunctions(): Set<string> {
 
 /**
  * Up to `max` mutants (all when `max` is 0), in operator priority order; the operator that
- * overflows the budget is sampled with `seed`, so a rotating seed covers it over successive runs.
+ * overflows the budget is sampled with `seed`.
  */
-export function select(all: readonly Mutant[], max: number, seed: number): Mutant[] {
+export function select(all: readonly Mutant[], max: number, seed: bigint): Mutant[] {
   if (max === 0 || all.length <= max) return [...all]
   const mask64 = (1n << 64n) - 1n
-  let state = BigInt(seed) & mask64
+  let state = seed & mask64
   const random = () => {
     state = (state * 6364136223846793005n + 1442695040888963407n) & mask64
     return Number(state >> 33n)
@@ -400,26 +406,52 @@ export function select(all: readonly Mutant[], max: number, seed: number): Mutan
   return picked.sort((left, right) => left.start - right.start)
 }
 
+/** Every Solidity file under a directory of the repository. */
+function solidityFiles(dir: string): string[] {
+  if (!existsSync(posix.join(root, dir))) return []
+  return readdirSync(posix.join(root, dir), { encoding: 'utf8', recursive: true })
+    .filter((file) => file.endsWith('.sol'))
+    .map((file) => posix.join(dir, file))
+}
+
 /**
  * The contracts a change can affect: every contract for a change to a global input, otherwise those
- * whose import closure or suites hold a changed file. Without `changed`, every contract.
+ * whose import closure, suites, or the files outside `src/` their suites import (shared helpers and
+ * mocks) hold a changed file. Without `changed`, every contract.
  */
 export function plan(options: {
   changed?: readonly string[] | undefined
   contracts: Record<string, string>
   remapped: readonly string[]
   source?: (path: string) => string | undefined
+  tests?: (dir: string) => string[]
 }): string[] {
-  const { changed, contracts, remapped, source } = options
+  const { changed, contracts, remapped, source, tests = solidityFiles } = options
   const names = Object.keys(contracts).sort()
   const global = (path: string) =>
     globalInputs.some((input) => (input.endsWith('/') ? path.startsWith(input) : path === input))
   if (changed === undefined || changed.some(global)) return names
+  // A suite's own `src/` imports are left out: they would select every contract for any change.
+  const helpers = new Map<string, Set<string>>()
+  const suiteInputs = (dir: string) => {
+    let found = helpers.get(dir)
+    if (found === undefined) {
+      found = new Set<string>()
+      for (const file of tests(dir))
+        for (const path of importClosure(file, remapped, source))
+          if (!path.startsWith('src/')) found.add(path)
+      helpers.set(dir, found)
+    }
+    return found
+  }
   return names.filter((name) => {
     const file = contracts[name]!
-    const tests = (suites[domain(file) ?? ''] ?? []).map(({ path }) => path.replace(/\*\*$/, ''))
+    const dirs = (suites[domain(file) ?? ''] ?? []).map(({ path }) => path.replace(/\*\*$/, ''))
     const closure = importClosure(file, remapped, source)
-    return changed.some((path) => closure.has(path) || tests.some((dir) => path.startsWith(dir)))
+    return changed.some(
+      (path) =>
+        closure.has(path) || dirs.some((dir) => path.startsWith(dir) || suiteInputs(dir).has(path)),
+    )
   })
 }
 
@@ -520,12 +552,15 @@ export function updated(run: Run, complete: readonly string[]): Accepted {
   return { contracts, survivors }
 }
 
-/** Bytecode without its trailing CBOR metadata, which changes with any source edit. */
+/**
+ * Bytecode without its trailing CBOR metadata, which changes with any source edit, and with the
+ * IPFS digest of every embedded one (a factory holds its child's creation code) zeroed.
+ */
 export function stripMetadata(bytecode: string): string {
-  const hex = bytecode.replace(/^0x/, '')
-  if (hex.length < 4) return hex
-  const length = Number.parseInt(hex.slice(-4), 16) * 2 + 4
-  return length <= hex.length ? hex.slice(0, -length) : hex
+  const hex = bytecode.replace(/^0x/, '').toLowerCase()
+  const length = hex.length < 4 ? 0 : Number.parseInt(hex.slice(-4), 16) * 2 + 4
+  const code = length > 0 && length <= hex.length ? hex.slice(0, -length) : hex
+  return code.replace(/(a2646970667358221220)[0-9a-f]{64}/g, `$1${'0'.repeat(64)}`)
 }
 
 /** The bytecode compiled from `src/` in a Forge output directory, by artifact. */
@@ -769,14 +804,15 @@ async function main(argv: string[]) {
   const ops = (values.ops ?? operators.join(',')).split(',')
   for (const op of ops)
     if (!(operators as readonly string[]).includes(op)) throw new Error(`unknown operator ${op}`)
+  const decimal = (value: string | undefined, fallback: string, flag: string) =>
+    BigInt(decimalString(value ?? fallback, flag))
   const count = (value: string | undefined, fallback: number, flag: string) => {
-    const parsed = value === undefined ? fallback : Number(value)
-    if (!Number.isSafeInteger(parsed) || parsed < 0)
-      throw new Error(`${flag} must be a nonnegative integer`)
-    return parsed
+    const parsed = decimal(value, String(fallback), flag)
+    if (parsed > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`${flag} is too large`)
+    return Number(parsed)
   }
   const max = count(values['max-mutants'], 0, '--max-mutants')
-  const seed = count(values.seed, 0, '--seed')
+  const seed = decimal(values.seed, '0', '--seed')
   const jobs = Math.max(1, count(values.jobs, availableParallelism(), '--jobs'))
   const seconds = count(values['verify-seconds'], 180, '--verify-seconds')
   const declared = declaredFunctions()

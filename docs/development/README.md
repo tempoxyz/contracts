@@ -234,7 +234,8 @@ and those of the domains that import it (Earn: `test/earn`, `test/zone`, `test/s
 `test/zone`, `test/spend`; spend: `test/spend`), with a fixed fuzz seed and short campaigns. A
 mutant those tests miss is run through `solar-verify` in each function the
 [proof baseline](#proof-baseline) verifies that can reach it; a counterexample kills it, a timeout does
-not. A mutant that compiles to the original bytecode is equivalent and does not count.
+not. A mutant that compiles to the original bytecode, apart from metadata (including the metadata a
+factory embeds with its child's creation code), is equivalent and does not count.
 
 [`test/mutation-survivors.json`](../../test/mutation-survivors.json) names the seeded contracts,
 those every mutant has run for, and lists their accepted survivors, each with its contract,
@@ -256,15 +257,16 @@ adds new survivors with an empty reason,
 which `check` refuses until each has one: kill a survivor with a test where it matters, and accept
 it only with the reason it cannot or need not be killed. `--max-mutants` takes every guard deletion
 first, then rounding flips, then operators, sampling the operator that overflows the budget by
-`--seed`. Both commands need the pinned `solar-verify` ([formal specifications](#formal-specifications))
+`--seed` (decimal, any size). Both commands need the pinned `solar-verify` ([formal specifications](#formal-specifications))
 unless run with `--no-verify`, which overstates survivors.
 
-The nightly run mutates the seeded contracts whose import closure or suites changed since its last
-successful scheduled run (every seeded contract for a change to the mutation tooling, the survivors
-file, or the build configuration), up to 150 mutants each with the date as the seed, one job per
-contract; `plan` warns about the contracts it skips because they are not seeded. A manual run takes
-the contracts (a JSON array, empty for every seeded one), the budget (0 for every mutant) and the
-seed.
+The nightly run mutates every mutant of each seeded contract whose import closure, suites, or the
+files outside `src/` its suites import (shared helpers and mocks) changed since its last successful
+scheduled run, one job per contract. A change to the mutation tooling, the survivors file, the build
+configuration, or what `solar-verify` verdicts rest on (its pin and actions, the proof baseline and
+its tooling) selects every seeded contract. `plan` warns about the contracts it skips because they
+are not seeded. A manual run takes the contracts (a JSON array, empty for every seeded one), a
+budget (default 0, every mutant) and the seed.
 
 The first seeds ran every mutant of CardSpender, EarnContributionController, SendSpender,
 SingleZoneEarnRouter and ZoneRouter: a reason that starts with `untested:` records a mutant no test

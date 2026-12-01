@@ -16,7 +16,7 @@ on:
       max-mutants:
         description: 'Mutants per contract, sampled by the seed; 0 runs every mutant.'
         type: string
-        default: '150'
+        default: '0'
       seed:
         description: 'Fuzz and sampling seed (decimal); empty uses the UTC date.'
         type: string
@@ -50,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           seed=${INPUT:-$(date -u +%Y%m%d)}
-          [[ "$seed" =~ ^[0-9]{1,20}$ ]] || { echo 'seed must be a decimal number' >&2; exit 1; }
+          [[ "$seed" =~ ^(0|[1-9][0-9]{0,19})$ ]] || { echo 'seed must be a decimal number without leading zeros' >&2; exit 1; }
           echo "Seed: $seed"
           echo "seed=$seed" >> "$GITHUB_OUTPUT"
 
@@ -199,7 +199,7 @@ jobs:
       - name: Compare survivors with the accepted list
         env:
           CONTRACT: ${{ matrix.contract }}
-          MAX_MUTANTS: ${{ inputs.max-mutants || '150' }}
+          MAX_MUTANTS: ${{ inputs.max-mutants || '0' }}
           SEED: ${{ needs.seed.outputs.seed }}
           SOLAR_VERIFY: ${{ steps.verifier.outputs.solar-verify }}
           SOLAR_VERIFY_Z3: ${{ steps.verifier.outputs.z3 }}
