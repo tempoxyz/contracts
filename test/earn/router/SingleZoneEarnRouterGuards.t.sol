@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.36;
+
+// Test fixtures use bounded uint128 amounts.
+// forge-lint: disable-start(unsafe-typecast)
+
+import { ZONE_MESSENGER_ADDRESS } from "../../../src/interfaces/external/tempo/IZone.sol";
+import { SingleZoneEarnRouter } from "../../../src/earn/router/SingleZoneEarnRouter.sol";
+import { EarnRouterTestBase, IRouterPropAMMPool } from "../helpers/EarnRouterTestBase.sol";
+import { HostileEarnVault, MessengerRelay } from "./RouterHostileMocks.sol";
+
+/// @dev The router's own checks against an EarnVault that ignores the caller's minimums, misreports its output
+///      or calls back, and against bindings and callback data no honest deployment produces.
+contract SingleZoneEarnRouterGuardsTest is EarnRouterTestBase {
+    HostileEarnVault internal hostile;
+
+    function setUp() public override {
+        super.setUp();
+        hostile = new HostileEarnVault(address(assetA), address(earnA));
+        router = new SingleZoneEarnRouter(ZONE_A, address(hostile), address(assetA), address(0), bytes32(0));
+    }
+
+    function testConstructorRequiresAVaultWithBothTokens() public {
+        vm.expectRevert(SingleZoneEarnRouter.InvalidEarnVault.selector);
+        new SingleZoneEarnRouter(ZONE_A, address(0), address(assetA), address(0), bytes32(0));
+
+        vm.expectRevert(SingleZoneEarnRouter.InvalidEarnVault.selector);
+        new SingleZoneEarnRouter(ZONE_A, makeAddr("vault without code"), address(assetA), address(0), bytes32(0));
+
+        hostile.setTokens(address(0), address(earnA));
+        vm.expectRevert(SingleZoneEarnRouter.InvalidEarnVault.selector);
+        new SingleZoneEarnRouter(ZONE_A, address(hostile), address(assetA), address(0), bytes32(0));
+
+        hostile.setTokens(address(assetA), address(0));
+        vm.expectRevert(SingleZoneEarnRouter.InvalidEarnVault.selector);
+        new SingleZoneEarnRouter(ZONE_A, address(hostile), address(assetA), address(0), bytes32(0));
+    }
+
+    function testConstructorRejectsInvalidPrivateAssetBindings() public {
+        address pool = address(_routerPool(address(alternate), address(assetA)));
+
+        vm.expectRevert(SingleZoneEarnRouter.InvalidPrivateAsset.selector);
+        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(0), pool, CUSTOMER_ID);
+        vm.expectRevert(SingleZoneEarnRouter.InvalidPrivateAsset.selector);
+        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(earnA), pool, CUSTOMER_ID);
+
+        // A router that needs no conversion binds no pool and no customer ID.
+        vm.expectRevert(SingleZoneEarnRouter.InvalidPrivateAsset.selector);
+        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(assetA), pool, bytes32(0));
+        vm.expectRevert(SingleZoneEarnRouter.InvalidPrivateAsset.selector);
+        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(assetA), address(0), CUSTOMER_ID);
+
+        vm.expectRevert(SingleZoneEarnRouter.InvalidCustomerId.selector);
+        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), pool, bytes32(0));
+
+        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), pool, CUSTOMER_ID);
+    }
+
+    function testConvertingConstructorRequiresAPoolWithCode() public {
+        vm.expectRevert(SingleZoneEarnRouter.InvalidPool.selector);
+        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), address(0), CUSTOMER_ID);
+
+        vm.expectRevert(SingleZoneEarnRouter.InvalidPool.selector);
+        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), makeAddr("pool"), CUSTOMER_ID);
+    }
+
+    /// @dev Callback data shorter than the flow word is rejected before anything is decoded or moved.
+    function testFuzzCallbackShorterThanOneWordIsBadFlow(uint256 length, bytes32 fill) public {
+        length = bound(length, 0, 31);
+        bytes memory data = new bytes(length);
+        for (uint256 i = 0; i < length; i++) {
+            data[i] = fill[i];
+        }
+        assetA.mint(address(router), ONE);
+
+        vm.prank(ZONE_MESSENGER_ADDRESS);
+        vm.expectRevert(SingleZoneEarnRouter.BadFlow.selector);
+        router.onWithdrawalReceived(ZONE_A, address(portalA), bytes32(0), address(assetA), uint128(ONE), data);
+    }
+
+    function testRejectsAZeroAmountAndAFlowPastRedeem() public {
+        vm.prank(ZONE_MESSENGER_ADDRESS);
+        vm.expectRevert(SingleZoneEarnRouter.ZeroAmount.selector);
+        router.onWithdrawalReceived(
+            ZONE_A,
+            address(portalA),
+            bytes32(0),
+            address(assetA),
+            0,
+            _callback(SingleZoneEarnRouter.Flow.Deposit, 0, 0, 0)
+        );
+
+        bytes memory data = _callback(SingleZoneEarnRouter.Flow.Deposit, uint128(ONE), uint128(ONE), 0);
+        // The flow is the tuple's first word, after the one-word offset.
+        assembly ("memory-safe") {
+            mstore(add(data, 0x40), 2)
+        }
+        assetA.mint(address(router), ONE);
+        vm.prank(ZONE_MESSENGER_ADDRESS);
+        vm.expectRevert(SingleZoneEarnRouter.BadFlow.selector);
+        router.onWithdrawalReceived(ZONE_A, address(portalA), bytes32(0), address(assetA), uint128(ONE), data);
+    }
+
+    /// @dev A minimum above the input fails before the pool is asked: a paused pool's own error never surfaces.
+    function testConversionMinimumAboveTheInputFailsBeforeThePool() public {
+        IRouterPropAMMPool pool = _routerPool(address(alternate), address(assetA));
+        router = _admittedRouter(pool);
+        pool.pause();
+        _expectDepositRevert(ONE + 1, 0, abi.encodeWithSelector(SingleZoneEarnRouter.InsufficientOutput.selector));
+    }
+
+    function testRedeemRejectsVaultAssetsBelowTheMinimum() public {
+        _deposit(2 * ONE, 2 * ONE, 2 * ONE);
+        portalA.release(address(earnA), address(router), ONE);
+        hostile.setMode(HostileEarnVault.Mode.PayShort);
+        uint256 deposits = portalA.depositCount();
+
+        // The output minimum alone would pass: only the vault-asset minimum catches the short payment.
+        vm.prank(ZONE_MESSENGER_ADDRESS);
+        vm.expectRevert(SingleZoneEarnRouter.InsufficientOutput.selector);
+        router.onWithdrawalReceived(
+            ZONE_A,
+            address(portalA),
+            bytes32(0),
+            address(earnA),
+            uint128(ONE),
+            _callback(SingleZoneEarnRouter.Flow.Redeem, uint128(ONE), 0, 0)
+        );
+
+        assertEq(earnA.balanceOf(address(router)), ONE);
+        assertEq(assetA.balanceOf(address(router)), 0);
+        assertEq(portalA.depositCount(), deposits);
+    }
+
+    function testDepositRejectsEarnSharesBelowTheMinimum() public {
+        hostile.setMode(HostileEarnVault.Mode.PayShort);
+        _expectDepositRevert(ONE, ONE, abi.encodeWithSelector(SingleZoneEarnRouter.InsufficientOutput.selector));
+    }
+
+    function testDepositRejectsEarnSharesAboveUint128() public {
+        hostile.setMode(HostileEarnVault.Mode.PayHuge);
+        _expectDepositRevert(ONE, ONE, abi.encodeWithSelector(SingleZoneEarnRouter.AmountOverflow.selector));
+    }
+
+    function testRedeemRejectsOutputAboveUint128() public {
+        _deposit(ONE, ONE, ONE);
+        portalA.release(address(earnA), address(router), ONE);
+        hostile.setMode(HostileEarnVault.Mode.PayHuge);
+
+        vm.prank(ZONE_MESSENGER_ADDRESS);
+        vm.expectRevert(SingleZoneEarnRouter.AmountOverflow.selector);
+        router.onWithdrawalReceived(
+            ZONE_A,
+            address(portalA),
+            bytes32(0),
+            address(earnA),
+            uint128(ONE),
+            _callback(SingleZoneEarnRouter.Flow.Redeem, uint128(ONE), 0, uint128(ONE))
+        );
+        assertEq(earnA.balanceOf(address(router)), ONE);
+    }
+
+    /// @dev The vault calls the router back as the messenger mid-callback: the lock refuses the inner call,
+    ///      the outer callback settles, and the lock is free again afterwards.
+    function testReentryThroughTheMessengerIsRefused() public {
+        vm.etch(ZONE_MESSENGER_ADDRESS, address(new MessengerRelay()).code);
+        assetA.mint(address(router), ONE);
+        hostile.armReentry(
+            address(router),
+            abi.encodeCall(
+                router.onWithdrawalReceived,
+                (
+                    ZONE_A,
+                    address(portalA),
+                    bytes32(0),
+                    address(assetA),
+                    uint128(ONE),
+                    _callback(SingleZoneEarnRouter.Flow.Deposit, uint128(ONE), uint128(ONE), 0)
+                )
+            )
+        );
+        hostile.setMode(HostileEarnVault.Mode.Reenter);
+
+        _deposit(ONE, ONE, ONE);
+        assertTrue(hostile.reentered());
+        assertFalse(hostile.reentryOk());
+        assertEq(hostile.reentryResult(), abi.encodeWithSelector(SingleZoneEarnRouter.ReentrantCall.selector));
+        assertEq(portalA.depositCount(), 1);
+        assertEq(portalA.lastAmount(), ONE);
+
+        hostile.setMode(HostileEarnVault.Mode.Honest);
+        _deposit(ONE, ONE, ONE);
+        assertEq(portalA.depositCount(), 2);
+        assertEq(assetA.balanceOf(address(router)), ONE);
+    }
+}
