@@ -469,8 +469,49 @@ also requires `TEMPO_API_KEY` or `ZONE_RPC_URL` to confirm the live Zone; `--ski
 everything else and reports the Zone as not verified. `--validate-only` fails on what `verify` only
 reports: engine or capability readiness, custody, EarnShare issuer exclusivity, accounting
 alignment, and required TIP-403 members ([profile acceptance](e2e-environments.md#profile-acceptance)).
-Nothing reruns these checks on a schedule, here or in a deployments repository that holds
-other stacks ([profiles in another repository](../../profiles/README.md#profiles-in-another-repository)).
+Neither runs on a schedule; the [live-state check](#live-state-check) does.
+
+### Live-state check
+
+`pnpm live-state` ([`core/live.ts`](../../deployments/core/live.ts)) checks with read-only calls
+that each hosted network still runs what this checkout records, and exits 1 when any check fails.
+The [Live state workflow](../development/README.md#continuous-integration) runs it nightly on every
+hosted network, with no key or secret. For each network it checks:
+
+- the RPC's chain ID, and each record's genesis hash;
+- every shared contract in the [release registry](#releases), compared with this checkout's build
+  of it as release deploys compare them: immutable slots zeroed once each immutable's copies agree,
+  and compiler metadata removed. The core release also checks the EarnVault and EarnFees
+  implementations its EarnFactory names and its TIP-20 factory. A source change merged without a
+  fresh release fails here;
+- every recorded contract's runtime against the record's `runtimeCodeHashes`, each recorded
+  proxy's implementation (the EarnVault's ERC-1967 slot, the EarnFees EIP-1167 clone's target), and
+  that implementation's code hash;
+- each EarnVault, all at one block: `isAccountingAligned()`, and the vault and its EarnFees each
+  holding at least one of the two EarnShare units the vault locks out of its active supply, EarnFees
+  on top of `totalClaimableEarnShares()` (an implementation from before the locked units locks
+  none). Anyone can send either more, which neither can move out, so these are lower bounds, and
+  the asset the vault holds (its [gas residue](#gas-residue-after-deployment) or a transfer) is
+  reported, not checked;
+- each router a capability records (the `SingleZoneEarnRouter` and the `ZoneRouter`): the recorded
+  router holds its pool admission and Portal role, and every router an earlier committed version of
+  the record held, unless a current record still holds it, holds no pool admission (on the
+  configured pool or its own) and no role on any recorded Portal ([replaced Zone
+  routers](#replaced-zone-routers)).
+
+It reads earlier records from git history, following renames and keeping only versions on the
+record's chain and genesis, so it refuses a shallow clone and fails when git cannot read a version.
+A read that fails fails its own check. Each network is read through its public RPC, or through
+`TEMPO_RPC_URL` (with the optional `TEMPO_RPC_USERNAME` and `TEMPO_RPC_PASSWORD`, which never
+reach a public RPC) when one `--network` is selected; errors print without RPC URLs or
+credentials, and the client follows no CCIP Read redirects. `--summary <file>` appends a Markdown report, and `--profiles <dir>` with
+`--trusted-identity <path>` checks another repository's profiles
+([profiles in another repository](../../profiles/README.md#profiles-in-another-repository)).
+
+```sh
+pnpm live-state                     # every hosted network
+pnpm live-state --network moderato  # one network
+```
 
 ## Authority boundaries
 
@@ -732,7 +773,8 @@ gateway stay until their owners remove them, since a router address can serve mo
 profile. Once nothing uses the old router, the pool owner calls `setTakerAllowed(old, false)` and
 `setRecipientAllowed(old, false)` on the pool, and the Zone administrator calls
 `setGateway(old, false)` on the Portal. Read all three back, and confirm the replacement keeps
-its own.
+its own. The [live-state check](#live-state-check) reports a replaced router that
+still holds any of them.
 
 ### Card programs
 

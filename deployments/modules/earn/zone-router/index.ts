@@ -1,7 +1,12 @@
 import { erc20Abi, getAddress, zeroAddress, type Address, type PublicClient } from 'viem'
 import { Addresses } from 'viem/tempo'
 
-import { earnEngineBindingAbi, earnVaultAbi, propAMMPoolAbi } from '../../../abis/index.js'
+import {
+  earnEngineBindingAbi,
+  earnRouterAbi,
+  earnVaultAbi,
+  propAMMPoolAbi,
+} from '../../../abis/index.js'
 import { requireCode } from '../../../chain/inspect.js'
 import { tempoApiRpcUrl } from '../../../chain/tempo.js'
 import {
@@ -23,6 +28,7 @@ import {
   type CapabilityModule,
 } from '../../../../deployments/modules/module.js'
 import { zoneRouterStackFields } from './stack.js'
+import { recordedOutputs, replacedOutputs, routerGrantChecks } from './grants.js'
 import { inspectRouterBinding, inspectRouterReadiness } from './inspection.js'
 import { discoverZoneOutputs, isZoneSequencerOutput } from './outputs.js'
 import { configuredZone, routerArgs, zoneIdentityAddresses } from './profile.js'
@@ -54,6 +60,17 @@ export const zoneRouterModule: CapabilityModule = {
       getAddress(Addresses.zoneOutbox),
     ]
   },
+  liveState: (client, options) =>
+    routerGrantChecks(client, {
+      label: `${options.profile.id} earnRouter`,
+      router: options.addresses.earnRouter,
+      pool: configuredZone(options.profile)?.pool,
+      portal: options.addresses.zonePortal,
+      replaced: replacedOutputs(options, 'earnRouter'),
+      portals: recordedOutputs([options.addresses, ...options.earlier], 'zonePortal'),
+      boundPool: (router) =>
+        client.readContract({ address: router, abi: earnRouterAbi, functionName: 'pool' }),
+    }),
   async inspect(client, profile, outputs) {
     const zone = configuredZone(profile)
     if (!zone) return undefined

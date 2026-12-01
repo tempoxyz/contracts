@@ -1,0 +1,46 @@
+name: Live state
+
+# Read-only check that each hosted network still runs what main records
+# (docs/deployment/deployment.md#live-state-check). It holds no key or secret, reads each network
+# through its public RPC, sends no transaction, and fails when any check does not hold.
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  live-state:
+    name: Live state on ${{ matrix.network }}
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        # The live-state workflow test asserts this list matches the hosted networks.
+        network: [moderato, mainnet]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+
+      # Earlier versions of each deployment record name the routers later deployments replaced.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Forge compiles the release contracts to compare them with what the registry addresses run.
+      - uses: $/.github/actions/setup
+        with:
+          forge-cache: live-state
+          workspace: '@tempoxyz/contracts'
+
+      - name: Check the live state
+        env:
+          NETWORK: ${{ matrix.network }}
+        run: pnpm live-state --network "$NETWORK" --summary "$GITHUB_STEP_SUMMARY"
