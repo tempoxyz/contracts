@@ -15,6 +15,7 @@ import { FeeConfig, FixedFeeRecipient } from "../../../src/interfaces/earn/EarnF
 import { IEarnFees } from "../../../src/interfaces/earn/IEarnFees.sol";
 import { EarnVaultTestDeployer } from "../helpers/EarnVaultTestDeployer.sol";
 import { FaultyMockToken, ReentrantMockToken, earnVaultTestNoFees } from "../helpers/EarnVaultMocks.sol";
+import { ContributionTargetMock, SilentRevertToken } from "../helpers/RewardGuardMocks.sol";
 
 contract EarnContributionControllerTest is Test {
     FaultyMockToken asset;
@@ -283,5 +284,98 @@ contract EarnContributionControllerTest is Test {
         asset.mint(funder, amount);
         vm.prank(funder);
         asset.approve(address(controller), amount);
+    }
+
+    function testConstructorRejectsZeroEarnVaultAndZeroAsset() public {
+        vm.expectRevert(EarnContributionController.ZeroAddress.selector);
+        new EarnContributionController(IContributionTarget(address(0)), address(this));
+
+        ContributionTargetMock assetless = new ContributionTargetMock(address(0));
+        vm.expectRevert(EarnContributionController.ZeroAddress.selector);
+        new EarnContributionController(IContributionTarget(address(assetless)), address(this));
+    }
+
+    function testInactiveControllerRejectsSingleAndBatchFunding() public {
+        rewards.setActive(false);
+        (address[] memory funders, uint256[] memory amounts) = _batch(primaryFunder, 1 ether, secondaryFunder, 1 ether);
+
+        vm.expectRevert(EarnContributionController.Inactive.selector);
+        rewards.fund(primaryFunder, 1 ether, 1000 ether);
+        vm.expectRevert(EarnContributionController.Inactive.selector);
+        rewards.fundBatchExact(funders, amounts, 1000 ether);
+
+        assertEq(asset.balanceOf(primaryFunder), 100 ether);
+        assertEq(asset.balanceOf(secondaryFunder), 100 ether);
+        assertEq(earnVault.engineShares(), 100 ether);
+    }
+
+    function testFundRejectsZeroFunder() public {
+        vm.expectRevert(EarnContributionController.ZeroAddress.selector);
+        rewards.fund(address(0), 1 ether, 1000 ether);
+    }
+
+    function testFundBatchExactRejectsMalformedBatches() public {
+        address[] memory single = new address[](1);
+        single[0] = primaryFunder;
+        uint256[] memory singleAmount = new uint256[](1);
+        singleAmount[0] = 1 ether;
+        vm.expectRevert(EarnContributionController.InvalidArrayLengths.selector);
+        rewards.fundBatchExact(single, singleAmount, 1000 ether);
+
+        (address[] memory funders, uint256[] memory amounts) = _batch(primaryFunder, 1 ether, secondaryFunder, 1 ether);
+        vm.expectRevert(EarnContributionController.InvalidArrayLengths.selector);
+        rewards.fundBatchExact(funders, singleAmount, 1000 ether);
+
+        (funders, amounts) = _batch(primaryFunder, 1 ether, address(0), 1 ether);
+        vm.expectRevert(EarnContributionController.ZeroAddress.selector);
+        rewards.fundBatchExact(funders, amounts, 1000 ether);
+
+        (funders, amounts) = _batch(primaryFunder, 1 ether, secondaryFunder, 0);
+        vm.expectRevert(EarnContributionController.ZeroAmount.selector);
+        rewards.fundBatchExact(funders, amounts, 1000 ether);
+
+        assertEq(asset.balanceOf(primaryFunder), 100 ether);
+        assertEq(earnVault.engineShares(), 100 ether);
+    }
+
+    function testFundBatchExactSurfacesTokenCallsThatRevertWithoutData() public {
+        SilentRevertToken silent = new SilentRevertToken();
+        ContributionTargetMock target = new ContributionTargetMock(address(silent));
+        EarnContributionController controller =
+            new EarnContributionController(IContributionTarget(address(target)), address(this));
+        silent.mint(primaryFunder, 2);
+        silent.mint(secondaryFunder, 2);
+        vm.prank(primaryFunder);
+        silent.approve(address(controller), type(uint256).max);
+        vm.prank(secondaryFunder);
+        silent.approve(address(controller), type(uint256).max);
+        (address[] memory funders, uint256[] memory amounts) = _batch(primaryFunder, 1, secondaryFunder, 1);
+
+        silent.setRevertTransferFrom(true);
+        vm.expectRevert(EarnContributionController.TokenCallFailed.selector);
+        controller.fundBatchExact(funders, amounts, 1);
+        silent.setRevertTransferFrom(false);
+
+        silent.setRevertApprove(true);
+        vm.expectRevert(EarnContributionController.TokenCallFailed.selector);
+        controller.fundBatchExact(funders, amounts, 1);
+        silent.setRevertApprove(false);
+
+        assertEq(controller.fundBatchExact(funders, amounts, 1), 2);
+        assertEq(target.contributed(), 2);
+        assertEq(silent.balanceOf(address(controller)), 0);
+    }
+
+    function _batch(address firstFunder, uint256 firstAmount, address secondFunder, uint256 secondAmount)
+        private
+        pure
+        returns (address[] memory funders, uint256[] memory amounts)
+    {
+        funders = new address[](2);
+        funders[0] = firstFunder;
+        funders[1] = secondFunder;
+        amounts = new uint256[](2);
+        amounts[0] = firstAmount;
+        amounts[1] = secondAmount;
     }
 }
