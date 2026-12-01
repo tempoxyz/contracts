@@ -7,6 +7,7 @@ pragma solidity ^0.8.36;
 import { ZONE_MESSENGER_ADDRESS } from "../../../src/interfaces/external/tempo/IZone.sol";
 import { SingleZoneEarnRouter } from "../../../src/earn/router/SingleZoneEarnRouter.sol";
 import { EarnRouterTestBase, IRouterPropAMMPool } from "../helpers/EarnRouterTestBase.sol";
+import { MemoMockToken } from "../helpers/PropAMMEngineMocks.sol";
 import { HostileEarnVault, MessengerRelay } from "./RouterHostileMocks.sol";
 
 /// @dev The router's own checks against an EarnVault that ignores the caller's minimums, misreports its output
@@ -54,6 +55,43 @@ contract SingleZoneEarnRouterGuardsTest is EarnRouterTestBase {
         this.deploySingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), pool, bytes32(0));
 
         this.deploySingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), pool, CUSTOMER_ID);
+    }
+
+    /// @dev A standing approval the token refuses, by reverting or by returning false, stops the deployment.
+    function testConstructorRejectsATokenThatRefusesTheStandingApproval() public {
+        // The oracle has no `approve`, so the call reverts.
+        hostile.setTokens(address(oracle), address(earnA));
+        vm.expectRevert(SingleZoneEarnRouter.TokenCallFailed.selector);
+        this.deploySingleZoneEarnRouter(ZONE_A, address(hostile), address(oracle), address(0), bytes32(0));
+
+        MemoMockToken refusing = new MemoMockToken("Refusing", "REF", 6);
+        refusing.setForceApproveFalse(true);
+        hostile.setTokens(address(refusing), address(earnA));
+        vm.expectRevert(SingleZoneEarnRouter.TokenCallFalse.selector);
+        this.deploySingleZoneEarnRouter(ZONE_A, address(hostile), address(refusing), address(0), bytes32(0));
+
+        refusing.setForceApproveFalse(false);
+        this.deploySingleZoneEarnRouter(ZONE_A, address(hostile), address(refusing), address(0), bytes32(0));
+    }
+
+    function testDepositRequiresARefundRecipient() public {
+        assetA.mint(address(router), ONE);
+        bytes memory data = abi.encode(
+            SingleZoneEarnRouter.CallbackData({
+                flow: SingleZoneEarnRouter.Flow.Deposit,
+                minVaultAssets: uint128(ONE),
+                minEarnShares: uint128(ONE),
+                minOutputAmount: 0,
+                actionId: ACTION_ID,
+                zoneReturn: SingleZoneEarnRouter.ZoneReturn({
+                    keyIndex: 1, encrypted: _encrypted(), refundRecipient: address(0)
+                })
+            })
+        );
+        vm.prank(ZONE_MESSENGER_ADDRESS);
+        vm.expectRevert(SingleZoneEarnRouter.ZeroAddress.selector);
+        router.onWithdrawalReceived(ZONE_A, address(portalA), bytes32(0), address(assetA), uint128(ONE), data);
+        assertEq(portalA.depositCount(), 0);
     }
 
     function testConvertingConstructorRequiresAPoolWithCode() public {
