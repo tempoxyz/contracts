@@ -244,4 +244,22 @@ contract VedaEngineTransactionBoundaryTest is VedaEngineTestBase {
         assertEq(core.deposit(20), 10);
         assertEq(vault.balanceOf(address(engine)), 20);
     }
+
+    function testEngineRefusesEarnVaultCallsBeforeBinding() public {
+        _deployVedaStack(6);
+        vm.expectRevert(VedaEngine.EarnVaultNotSet.selector);
+        engine.deposit(1);
+    }
+
+    function testExactWithdrawRejectsZeroReceiver() public {
+        asset.mint(address(core), 30);
+        core.deposit(30);
+        uint256 shares = vault.balanceOf(address(engine));
+        uint256 held = asset.balanceOf(address(engine));
+
+        vm.expectRevert(VedaEngine.ZeroAddress.selector);
+        core.withdraw(10, address(0));
+        assertEq(vault.balanceOf(address(engine)), shares);
+        assertEq(asset.balanceOf(address(engine)), held);
+    }
 }

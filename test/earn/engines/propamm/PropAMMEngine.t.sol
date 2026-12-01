@@ -9,6 +9,7 @@ import {
     PropAMMTestEarnVault
 } from "../../helpers/PropAMMEngineMocks.sol";
 import { PropAMMEngine } from "../../../../src/earn/engines/propamm/PropAMMEngine.sol";
+import { PropAMMHostileVenue } from "../../helpers/PropAMMHostileVenue.sol";
 
 contract PropAMMEngineTest is Test {
     PropAMMTestToken usdc;
@@ -131,5 +132,101 @@ contract PropAMMEngineTest is Test {
         vault.redeem(shares, alice, 1);
         assertEq(engine.totalShares(), shares);
         assertEq(usdc.balanceOf(alice), 895e6);
+    }
+
+    function testOnlyBoundVaultCanDepositEvenWithAnAllowance() public {
+        vm.startPrank(alice);
+        usdc.approve(address(engine), 1e6);
+        vm.expectRevert(PropAMMEngine.NotEarnVault.selector);
+        engine.deposit(1e6);
+        vm.stopPrank();
+        assertEq(usdc.balanceOf(alice), 1000e6);
+        assertEq(engine.totalShares(), 0);
+    }
+
+    /// @dev Each refused construction ends its test: Forge deploys `new` through a cheatcode whose revert ends the call.
+    function testConstructorRejectsVenueWithSameBaseAndQuote() public {
+        PropAMMHostileVenue sameTokens = new PropAMMHostileVenue(address(usdc), address(usdc), address(oracle));
+        vm.expectRevert(PropAMMEngine.InvalidConfiguration.selector);
+        new PropAMMEngine(address(sameTokens), address(this), 1 days, bytes32(uint256(1)));
+    }
+
+    function testConstructorRejectsVenueWithCodelessBase() public {
+        PropAMMHostileVenue codelessBase = new PropAMMHostileVenue(address(0xbeef), address(usdc), address(oracle));
+        vm.expectRevert(PropAMMEngine.InvalidConfiguration.selector);
+        new PropAMMEngine(address(codelessBase), address(this), 1 days, bytes32(uint256(1)));
+    }
+
+    function testZeroDepositRevertsAsInvalidAmount() public {
+        vm.prank(alice);
+        vm.expectRevert(PropAMMEngine.InvalidAmount.selector);
+        vault.deposit(0);
+    }
+
+    function testDepositHeldRequiresTheHeldCash() public {
+        usdc.mint(address(engine), 1e6 - 1);
+        vm.prank(address(vault));
+        vm.expectRevert(PropAMMEngine.InexactTransfer.selector);
+        engine.depositHeld(1e6);
+        assertEq(usdc.balanceOf(address(engine)), 1e6 - 1);
+    }
+
+    function testWithdrawCoveredByRoundingCreditRevertsAsInvalidAmount() public {
+        // 22 units at 1.05 buy 20 base and leave rounding credit worth exactly one unit, so an exact
+        // withdrawal of one unit quotes no base input.
+        assertEq(buy(alice, 22), 20);
+        vm.expectRevert(PropAMMEngine.InvalidAmount.selector);
+        vault.withdraw(1, alice);
+        assertEq(engine.totalShares(), 20);
+        assertEq(usdc.balanceOf(alice), 1000e6 - 22);
+    }
+
+    function testPreviewWithdrawRevertsDuringSettlement() public {
+        (PropAMMHostileVenue venue, PropAMMEngine hostileEngine, PropAMMTestEarnVault hostileVault) = _hostile();
+        venue.setReadTarget(address(hostileEngine));
+        vm.prank(alice);
+        hostileVault.deposit(105e6);
+
+        assertTrue(venue.readAttempted());
+        assertFalse(venue.previewWithdrawSucceeded());
+        assertEq(hostileEngine.previewWithdraw(1), 1);
+    }
+
+    function testRedeemRejectsVenuePullingMoreBaseThanRedeemed() public {
+        (PropAMMHostileVenue venue, PropAMMEngine hostileEngine, PropAMMTestEarnVault hostileVault) = _hostile();
+        vm.prank(alice);
+        uint256 shares = hostileVault.deposit(105e6);
+        assertEq(shares, 100e6);
+
+        // Exact input approves one unit above the shares; a venue taking it must not go unnoticed.
+        venue.setExtraBasePull(1);
+        vm.expectRevert(PropAMMEngine.InexactTransfer.selector);
+        hostileVault.redeem(shares / 2, alice, 1);
+        assertEq(hostileEngine.totalShares(), shares);
+        assertEq(usdc.balanceOf(alice), 1000e6 - 105e6);
+    }
+
+    function testDepositRejectsPriceMovedDuringTheSwap() public {
+        (PropAMMHostileVenue venue, PropAMMEngine hostileEngine, PropAMMTestEarnVault hostileVault) = _hostile();
+        venue.setMovedPrice(110_000_000);
+        vm.prank(alice);
+        vm.expectRevert(PropAMMEngine.QuoteMismatch.selector);
+        hostileVault.deposit(105e6);
+        assertEq(hostileEngine.totalShares(), 0);
+        assertEq(usdc.balanceOf(alice), 1000e6);
+    }
+
+    function _hostile()
+        internal
+        returns (PropAMMHostileVenue venue, PropAMMEngine hostileEngine, PropAMMTestEarnVault hostileVault)
+    {
+        venue = new PropAMMHostileVenue(address(baseToken), address(usdc), address(oracle));
+        baseToken.mint(address(venue), 10000e6);
+        usdc.mint(address(venue), 10000e6);
+        hostileEngine = new PropAMMEngine(address(venue), address(this), 1 days, bytes32(uint256(3)));
+        hostileVault = new PropAMMTestEarnVault(hostileEngine, usdc);
+        hostileEngine.initializeEarnVault(address(hostileVault));
+        vm.prank(alice);
+        usdc.approve(address(hostileVault), type(uint256).max);
     }
 }

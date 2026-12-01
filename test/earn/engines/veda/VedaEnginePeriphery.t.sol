@@ -319,4 +319,23 @@ contract VedaEnginePeripheryTest is VedaEngineTestBase {
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, address(0xDEAD)));
         engine.syncVedaPeriphery(1e6, 1e6);
     }
+
+    function testConstructorRejectsZeroRegistry() public {
+        vm.expectRevert(VedaEngine.ZeroAddress.selector);
+        new VedaEngine(IVedaPeripheryRegistry(address(0)), address(this), MAX_RATE_AGE, "Veda Vault", "vVAULT");
+    }
+
+    function testConstructorRejectsRegistryWithoutPublishedPeriphery() public {
+        VedaPeripheryRegistry unpublished = new VedaPeripheryRegistry(IBoringVault(address(vault)), address(asset));
+        vm.expectRevert(VedaEngine.NoPublishedVedaPeriphery.selector);
+        new VedaEngine(
+            IVedaPeripheryRegistry(address(unpublished)), address(this), MAX_RATE_AGE, "Veda Vault", "vVAULT"
+        );
+    }
+
+    function testSetMaxRateAgeRejectsZero() public {
+        vm.expectRevert(VedaEngine.InvalidMaxRateAge.selector);
+        engine.setMaxRateAge(0);
+        assertEq(engine.maxRateAge(), MAX_RATE_AGE);
+    }
 }
