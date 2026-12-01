@@ -3,13 +3,12 @@
 This page owns audit coverage for every contract the repository deploys: the completed reports, the
 commit each covered, and whether each contract has changed since.
 
-[Sigma Prime](https://sigmaprime.io) completed two security reviews of Earn in August 2026 and one
-of card spend in November 2026. Every Earn finding is resolved; each card spend finding is resolved
-or closed. The reports are in [`audits/`](../audits/), except the Zones & Earn Review, which is
-published in
+[Sigma Prime](https://sigmaprime.io) reviewed Earn twice in August 2026 and card spend once in
+November 2026. All Earn findings are resolved. Each card spend finding is resolved or closed. The
+reports are in [`audits/`](../audits/), except the Zones & Earn Review, which is in
 [tempoxyz/tempo](https://github.com/tempoxyz/tempo/blob/main/audits/2026-08-sigma-prime-zones-earn-v1.1.pdf).
-Each report is authoritative for its own scope. The Earn reports' final commits are from Earn's
-history before it was published, so they are not in this repository, which starts at `62babdf`.
+Each report is authoritative for its own scope. The Earn reports' final commits predate this
+repository, which starts at `62babdf`.
 
 | Report                                                                                                            | Auditor     | Version | Date          | Final commit |
 | ----------------------------------------------------------------------------------------------------------------- | ----------- | ------- | ------------- | ------------ |
@@ -21,10 +20,9 @@ The Zones & Earn Review covered `EarnVault` and `EarnFees` vault and fee account
 `ERC4626Engine`, `SingleZoneEarnRouter` and `EarnContributionController`. The PropAMM & Earn
 Review covered `EarnMerkleRewardDistributor`, `VedaEngine`, `VedaForwardingSolver`,
 `VedaPeripheryRegistry`, the `EarnVault` asynchronous redemption integration, and the DirectPropAMM
-pool contract outside this repository. The Card Spender Contracts review covered the card contracts
-at `b501f9c`, when they were under `cards/src/`: `CardFactory`, `CardSpender` and its `CardSpend`
-library, `BridgeProvider`, `SpenderTempoSpend` and `RainProvider`. It assessed the fixes, from #63,
-at `bc8b114`.
+pool contract outside this repository. The Card Spender Contracts review covered `CardFactory`,
+`CardSpender`, the `CardSpend` library, `BridgeProvider`, `SpenderTempoSpend` and `RainProvider` at
+`b501f9c`, when they lived in `cards/src/`. Sigma Prime checked the fixes from #63 at `bc8b114`.
 
 ## Coverage
 
@@ -32,8 +30,8 @@ Every contract in [`src/`](../src/) that is deployed. A report covers a contract
 commit, so a contract that changed since is not covered as it is now. "Changed since" says whether
 the contract changed after the report: "before publication" marks changes between the report's final
 commit and `62babdf`, which this repository does not hold, and the numbers list every pull request
-since `62babdf` (since `bc8b114` for the card contracts) whose diff changes the contract's code rather than only its comments, NatSpec, imports,
-or file path. Libraries count with the contracts they compile into (`EarnFeeMath` into `EarnVault` and
+since `62babdf` (`bc8b114` for the card contracts) whose diff changes the contract's code
+rather than only its comments, NatSpec, imports, or file path. Libraries count with the contracts they compile into (`EarnFeeMath` into `EarnVault` and
 `EarnFees`, `SpenderAuth` into each spender). To list them, run
 `git log --follow --oneline 62babdf.. -- <source>` for the contract and each library it compiles in.
 
