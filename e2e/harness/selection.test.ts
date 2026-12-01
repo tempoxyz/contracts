@@ -8,8 +8,9 @@ import { selectCases } from './runner.js'
 const target: E2eTarget = {
   engineKind: 'erc4626',
   environment: 'moderato',
+  // Every capability but queued exits, whose cases need an engine with a queue.
   capabilities: Object.fromEntries(
-    capabilityKeys.map((key) => [key, true]),
+    capabilityKeys.map((key) => [key, key !== 'asyncRedeem']),
   ) as DeploymentCapabilities,
   accessKind: 'open',
   periphery: {},
@@ -20,7 +21,12 @@ const ids = (selection: Parameters<typeof selectCases>[0], selected = target) =>
 
 describe('E2E selection', () => {
   test('deterministically partitions the complete suite into disjoint balanced shards', () => {
-    const veda = { ...target, engineKind: 'veda', environment: 'local' } as const
+    const veda = {
+      ...target,
+      engineKind: 'veda',
+      environment: 'local',
+      capabilities: { ...target.capabilities, asyncRedeem: true },
+    } as const
     const all = ids({ mode: 'all' }, veda)
     const first = ids({ mode: 'all', shard: '1/2' }, veda)
     const second = ids({ mode: 'all', shard: '2/2' }, veda)

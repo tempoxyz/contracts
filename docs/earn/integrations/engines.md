@@ -9,16 +9,14 @@ installation checks, and the recipe for a new engine kind. Each kind is a module
 | `erc4626` | `ERC4626Engine` | ERC-4626 vault     | Factory from venue, or existing  | Yes           | No                        | [ERC-4626](../modules/erc4626-engine.md) |
 | `veda`    | `VedaEngine`    | BoringVault        | Existing engine                  | No            | When a Queue is active    | [Veda](../modules/veda.md)               |
 | `propamm` | `PropAMMEngine` | DirectPropAMM pool | Existing engine                  | No            | No                        | [PropAMM](../modules/propamm.md)         |
+| `upshift` | `UpshiftEngine` | Upshift vault      | Existing engine                  | No            | Yes, without cancellation | [Upshift](../modules/upshift.md)         |
 | None      | `HoldEngine`    | None (holds asset) | Contract only (no registry kind) | No            | No                        | [Hold](../modules/hold.md)               |
-| None      | `UpshiftEngine` | Upshift vault      | Contract only (no registry kind) | No            | Yes, without cancellation | [Upshift](../modules/upshift.md)         |
 
-Every kind supports immediate redemption and exact withdrawal. Tooling, localnet, and E2E
-read each kind's properties from the shared
+Every kind supports immediate redemption, and every kind but `upshift` exact withdrawal. Tooling,
+localnet, and E2E read each kind's properties from the shared
 [engine registry](../../../deployments/modules/earn/engines/index.ts) instead of branching on the kind.
 `HoldEngine` has no registry kind, so the lifecycle, localnet and E2E cannot deploy it; it is
-deployed by hand ([Hold deployment](../modules/hold.md#deployment)). `UpshiftEngine` also has no
-registry kind and is deployed by hand ([Upshift deployment](../modules/upshift.md#deployment)); it
-supports immediate redemption but not exact withdrawal.
+deployed by hand ([Hold deployment](../modules/hold.md#deployment)).
 
 ## Engine contract
 

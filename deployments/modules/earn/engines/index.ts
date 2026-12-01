@@ -4,6 +4,7 @@ import { earnEngineBindingAbi, earnFeesAbi, earnVaultAbi } from '../../../abis/i
 import type { Engine, EngineFactory, EngineStack } from './engine.js'
 import { erc4626 } from './erc4626.js'
 import { propamm } from './propamm.js'
+import { upshift } from './upshift.js'
 import { veda } from './veda.js'
 
 export { factoryReleaseEntryPoint, factoryReleaseStep } from './engine.js'
@@ -17,7 +18,7 @@ export type {
 } from './engine.js'
 
 /** Every engine kind. A new kind is its own `defineEngine` module plus one entry here. */
-const registry = { erc4626, veda, propamm }
+const registry = { erc4626, veda, propamm, upshift }
 
 export type EngineKind = keyof typeof registry
 

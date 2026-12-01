@@ -7,7 +7,8 @@ import {
   vedaForwardingSolverAbi,
 } from '@tempoxyz/contracts/abis'
 import type { E2eCase, LaunchFeature } from '../../harness/case.js'
-import { engineFixtures, type E2eContext } from '../../harness/context.js'
+import { e2eEngines } from '../../engines/index.js'
+import type { E2eContext } from '../../harness/context.js'
 import {
   approve,
   mintVaultAsset,
@@ -69,6 +70,7 @@ export const cases: readonly E2eCase[] = [
     default: false,
     launch: true,
     requiredCapabilities: ['asyncRedeem'],
+    requiredEngineHooks: ['vedaQueue'],
     coverage: { 'queued-redeem': ['positive', 'recovery'] },
     async run(context) {
       await cancelTrackedRequest(context)
@@ -300,7 +302,7 @@ function pendingCount(context: E2eContext) {
 }
 
 function requireVeda(context: E2eContext) {
-  const veda = engineFixtures(context, ['forwardingSolver', 'queue'])
+  const veda = e2eEngines[context.engineKind].vedaQueue?.(context)
   if (!veda) throw new Error('Veda E2E case requires Veda periphery addresses')
   return veda
 }

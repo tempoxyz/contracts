@@ -215,14 +215,18 @@ async function pauseBlocksEntryButPreservesExits(context: E2eContext) {
     assert(after[1] === before[1], 'paused entry attempts changed backing')
     assert(after[2] === before[2], 'paused in-kind entry consumed venue shares')
 
-    const exact = await withdrawExact(context, {
-      assets: WITHDRAW,
-      maxEarnShares: position.earnShares,
-      receiver: context.user.address,
-    })
-    assert(exact.earnSharesBurned > 0n, 'exact withdrawal stopped while deposits were paused')
+    let remaining = position.earnShares
+    if (context.deployment.capabilities.exactWithdraw) {
+      const exact = await withdrawExact(context, {
+        assets: WITHDRAW,
+        maxEarnShares: position.earnShares,
+        receiver: context.user.address,
+      })
+      assert(exact.earnSharesBurned > 0n, 'exact withdrawal stopped while deposits were paused')
+      remaining -= exact.earnSharesBurned
+    }
     await redeem(context, {
-      earnShares: position.earnShares - exact.earnSharesBurned,
+      earnShares: remaining,
       receiver: context.user.address,
     })
   }, [

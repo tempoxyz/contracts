@@ -3,8 +3,7 @@
 This page owns `UpshiftEngine` and `UpshiftRedeemReceiver`: their valuation, immediate and queued
 exits, authorities, failure modes, deployment, and tests. The shared engine contract is in
 [yield engines](../integrations/engines.md). Neither contract is covered by a completed audit
-([audits](../../audits.md#coverage)), and the engine has no registry kind, so the lifecycle,
-localnet, and E2E cannot deploy it.
+([audits](../../audits.md#coverage)).
 
 `UpshiftEngine` ([source](../../../src/earn/engines/upshift/UpshiftEngine.sol)) holds the receipt
 tokens of one Upshift (August) tokenized vault for one EarnVault. The vault is not ERC-4626: it
@@ -144,13 +143,21 @@ need no entry.
 ## Deployment
 
 The engine has no factory. Deploy it unbound with the vault, a setup owner, `maxNavAge`, a name, and
-a symbol; deploy the EarnVault with it as an existing engine; then the setup owner calls
-`initializeEarnVault(earnVault, finalOwner)`, which requires the EarnVault's asset to equal the
-vault's. Add the engine to the vault's sender whitelist before opening deposits when the vault
+a symbol, then write a profile whose engine is `{ "kind": "upshift", "address": "0x…" }`
+([profile schema](../../../profiles/README.md#schema)). The lifecycle deploys the EarnVault over it
+and binds it with `initializeEarnVault(earnVault, finalOwner)`, which requires the EarnVault's asset
+to equal the vault's; a stack records the vault as its `vault` periphery and the receipt token as
+its venue. Add the engine to the vault's sender whitelist before opening deposits when the vault
 enforces one. Set `maxNavAge` above the vault's NAV reporting interval, or deposits stop between
 reports.
 
 ## Tests
+
+```bash
+forge test --match-path 'test/earn/engines/upshift/*'
+pnpm --filter @tempoxyz/contracts abis:check
+pnpm e2e:local -- --variant upshift --all
+```
 
 Foundry, in
 [`UpshiftEngine.t.sol`](../../../test/earn/engines/upshift/UpshiftEngine.t.sol): capabilities,
@@ -163,3 +170,9 @@ The suite runs against
 [`MockUpshiftVault`](../../../test/earn/helpers/UpshiftEngineMocks.sol), a fixture that follows the
 vault's queue, fee, pause, and whitelist rules. It is not the vault's bytecode and proves nothing
 about release compatibility.
+
+Local E2E runs the shared cases and `upshift-async-redeem` over
+[`LocalUpshiftVault`](../../../script/earn/local/contracts/LocalUpshift.sol), a stand-in with the
+same queue, fee, pause, and whitelist rules and nonzero redemption fees, whose operator pays a
+queued redemption before its claim date, as an Upshift vault's operator can. The hosted fixture
+bootstrap deploys the same stand-in over PATHUSD on a testnet.

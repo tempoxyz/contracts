@@ -23,13 +23,17 @@ export type E2eEngine = {
    * replace, or undefined when the stack has none. Absent when the venue cannot be wrapped.
    */
   morphoFeeWrapper?(context: E2eContext): Address | undefined
+  /** The Veda fixtures a queued redemption is solved through, or undefined without them. */
+  vedaQueue?(context: E2eContext): { forwardingSolver: Address; queue: Address } | undefined
+  /** The fixture Upshift vault whose operator pays a queued redemption, or undefined without it. */
+  upshiftVault?(context: E2eContext): Address | undefined
 }
 
 /** A custom error name or the exact decoded reason of a Solidity Error(string) revert. */
 export type E2eBoundError = string | { reason: string }
 
 /** Optional engine behavior a case can require. */
-export type E2eEngineHook = 'morphoFeeWrapper' | 'pendingFeeGrowth'
+export type E2eEngineHook = 'morphoFeeWrapper' | 'pendingFeeGrowth' | 'upshiftVault' | 'vedaQueue'
 
 const enginesDirectory = new URL('./', import.meta.url)
 const discovered = readdirSync(enginesDirectory, { withFileTypes: true })

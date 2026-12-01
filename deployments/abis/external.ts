@@ -2,9 +2,9 @@ import { erc4626Abi, parseAbi } from 'viem'
 
 /**
  * Hand-maintained ABIs for contracts built outside this repository: Tempo Zone predeploys, the
- * PropAMM pool, oracle, and controller, the Veda periphery, and the Morpho fee wrapper. The pinned
- * DirectPropAMM test fixture (`test/fixtures/propamm/`) is a test build, not the deployed pool
- * interface, so it is not a source of truth.
+ * PropAMM pool, oracle, and controller, the Veda periphery, the Upshift vault, and the Morpho fee
+ * wrapper. The pinned DirectPropAMM test fixture (`test/fixtures/propamm/`) is a test build, not the
+ * deployed pool interface, so it is not a source of truth.
  * Earn contract ABIs come from `generated.ts`; token ABIs from `viem` (`erc20Abi`, `erc4626Abi`) and
  * `viem/tempo` (`Abis.tip20`). Keep this the only hand-written ABI module and add a function here
  * once, not at each call site.
@@ -138,6 +138,12 @@ export const vedaBoringVaultAbi = parseAbi([
 /** Veda `RolesAuthority` guarding the BoringVault. */
 export const vedaRolesAuthorityAbi = parseAbi([
   'function canCall(address user, address target, bytes4 functionSig) view returns (bool)',
+])
+
+/** An Upshift vault: its deposit preview, and the claim that pays a queued redemption. */
+export const upshiftVaultAbi = parseAbi([
+  'function claim(uint256 year, uint256 month, uint256 day, address receiverAddr) returns (uint256 shares, uint256 assetsAfterFee)',
+  'function previewDeposit(address assetIn, uint256 amountIn) view returns (uint256 shares, uint256 referenceAmount)',
 ])
 
 /** A Morpho fee wrapper: an ERC-4626 vault over a Morpho `venue`. */
