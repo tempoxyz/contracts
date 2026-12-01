@@ -14,6 +14,7 @@
     "e2e:benchmark": "pnpm --filter e2e exec tsx harness/benchmark.ts",
     "e2e:profile": "pnpm --filter e2e exec tsx harness/cli.ts --earn-file",
     "profiles": "pnpm --filter @tempoxyz/contracts exec tsx core/profiles.ts",
+    "live-state": "pnpm --filter @tempoxyz/contracts exec tsx core/live.ts",
     "solar-verify": "pnpm --filter @tempoxyz/contracts exec tsx proofs/solar-verify.ts",
     "e2e:fixture": "pnpm --filter e2e exec tsx fixtures/bootstrap.ts",
     "e2e:devnet": "pnpm --filter e2e run devnet --",

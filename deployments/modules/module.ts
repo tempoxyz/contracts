@@ -144,6 +144,33 @@ export type CapabilityModule = {
   ): Promise<InspectionReport | undefined>
   /** The capability's fields of a deployed profile's `EarnStack`, from its record and live reads. */
   stack?(options: profileStack.Options): Promise<StackSlice>
+  /** Read-only checks of a recorded deployment's live state, run by `pnpm live-state`. */
+  liveState?(
+    client: Pick<PublicClient, 'readContract'>,
+    options: LiveStateOptions,
+  ): Promise<readonly LiveStateCheck[]>
+}
+
+/** What a capability's live-state checks read besides the chain. */
+export type LiveStateOptions = {
+  profile: EarnDeploymentProfile
+  /** The addresses the profile's committed record holds. */
+  addresses: Partial<Record<DeploymentAddressKey, Address>>
+  /** The addresses each committed version of that record held, newest first. */
+  earlier: readonly Readonly<Record<string, Address>>[]
+  /** Every address a committed record on the same chain holds, since profiles may share one. */
+  current: ReadonlySet<Address>
+}
+
+/** One property `pnpm live-state` read from the chain, and whether it held. */
+export type LiveStateCheck = {
+  /** What was read, such as a profile's recorded contract. */
+  subject: string
+  /** The property that must hold. */
+  check: string
+  ok: boolean
+  /** What was read instead, when the property does not hold. */
+  detail?: string | undefined
 }
 
 /**
