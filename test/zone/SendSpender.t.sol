@@ -291,22 +291,22 @@ contract SendSpenderTest is EarnRouterTestBase {
         IEarnVault vault = IEarnVault(address(earnVaultA));
         IPropAMMVenue venue = IPropAMMVenue(address(pool));
         vm.expectRevert(SendSpender.InvalidPool.selector);
-        new SendSpender(f, vault, venue, bytes32(0));
+        this.deploySendSpender(f, vault, venue, bytes32(0));
         vm.expectRevert(SendSpender.InvalidPool.selector);
-        new SendSpender(f, vault, IPropAMMVenue(address(0)), CUSTOMER_ID);
+        this.deploySendSpender(f, vault, IPropAMMVenue(address(0)), CUSTOMER_ID);
         vm.expectRevert(SendSpender.InvalidPool.selector);
-        new SendSpender(f, IEarnVault(address(0)), venue, CUSTOMER_ID);
+        this.deploySendSpender(f, IEarnVault(address(0)), venue, CUSTOMER_ID);
         vm.expectRevert(SendSpender.InvalidPool.selector);
-        new SendSpender(f, IEarnVault(address(0)), IPropAMMVenue(address(0)), CUSTOMER_ID);
+        this.deploySendSpender(f, IEarnVault(address(0)), IPropAMMVenue(address(0)), CUSTOMER_ID);
         vm.expectRevert(SendSpender.InvalidVault.selector);
-        new SendSpender(f, IEarnVault(makeAddr("noVault")), venue, CUSTOMER_ID);
+        this.deploySendSpender(f, IEarnVault(makeAddr("noVault")), venue, CUSTOMER_ID);
     }
 
     function testRequiresARouterFactoryWithCode() public {
         vm.expectRevert(SendSpender.InvalidRouterFactory.selector);
-        new SendSpender(address(0), IEarnVault(address(0)), IPropAMMVenue(address(0)), bytes32(0));
+        this.deploySendSpender(address(0), IEarnVault(address(0)), IPropAMMVenue(address(0)), bytes32(0));
         vm.expectRevert(SendSpender.InvalidRouterFactory.selector);
-        new SendSpender(makeAddr("noFactory"), IEarnVault(address(0)), IPropAMMVenue(address(0)), bytes32(0));
+        this.deploySendSpender(makeAddr("noFactory"), IEarnVault(address(0)), IPropAMMVenue(address(0)), bytes32(0));
     }
 
     function testRejectsAPoolThatDoesNotPairTheVaultAssetWithAnotherEqualUnitStablecoin() public {
@@ -319,11 +319,20 @@ contract SendSpenderTest is EarnRouterTestBase {
         ];
         for (uint256 i = 0; i < pools.length; i++) {
             vm.expectRevert(SendSpender.InvalidRoutePair.selector);
-            new SendSpender(address(factory), vault, IPropAMMVenue(pools[i]), CUSTOMER_ID);
+            this.deploySendSpender(address(factory), vault, IPropAMMVenue(pools[i]), CUSTOMER_ID);
         }
         // Either side of the pool may be the vault asset.
         IPropAMMVenue quoteSide = IPropAMMVenue(address(_routerPool(address(assetA), address(alternate))));
         assertEq(new SendSpender(address(factory), vault, quoteSide, CUSTOMER_ID).parToken(), address(alternate));
+    }
+
+    /// @dev Deploys through an external call: a refused deployment reverts only this call, so the test
+    /// goes on to its next check.
+    function deploySendSpender(address routerFactory, IEarnVault convertVault, IPropAMMVenue pool_, bytes32 customerId)
+        external
+        returns (SendSpender)
+    {
+        return new SendSpender(routerFactory, convertVault, pool_, customerId);
     }
 
     // ---------------------------------------------------------------------------------------------

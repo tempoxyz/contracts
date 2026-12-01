@@ -83,11 +83,25 @@ contract SingleZoneEarnRouterTest is EarnRouterTestBase {
     function testConstructorRequiresRegisteredZonePortal() public {
         // The Portal is read once at construction: a Zone without a registered Portal can't get a router.
         vm.expectRevert(SingleZoneEarnRouter.InvalidSourcePortal.selector);
-        new SingleZoneEarnRouter(ZONE_A + 100, address(earnVaultA), address(alternate), address(pool), CUSTOMER_ID);
+        this.deploySingleZoneEarnRouter(
+            ZONE_A + 100, address(earnVaultA), address(alternate), address(pool), CUSTOMER_ID
+        );
 
         zoneFactory.setPortal(address(portalA), false);
         vm.expectRevert(SingleZoneEarnRouter.InvalidSourcePortal.selector);
-        new SingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), address(pool), CUSTOMER_ID);
+        this.deploySingleZoneEarnRouter(ZONE_A, address(earnVaultA), address(alternate), address(pool), CUSTOMER_ID);
+    }
+
+    /// @dev Deploys through an external call: a refused deployment reverts only this call, so the test
+    /// goes on to its next check.
+    function deploySingleZoneEarnRouter(
+        uint32 zoneId,
+        address earnVault,
+        address privateAsset,
+        address pool_,
+        bytes32 customerId
+    ) external returns (SingleZoneEarnRouter) {
+        return new SingleZoneEarnRouter(zoneId, earnVault, privateAsset, pool_, customerId);
     }
 
     function testRejectsDifferentCanonicalZone() public {

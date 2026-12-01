@@ -70,7 +70,10 @@ those scripts are the list of checks:
   `FOUNDRY_PROFILE=ci`, then the spend tests under `FOUNDRY_PROFILE=spend-ci`), and the [gas snapshot](#gas-baseline).
 - `verify:typescript`: `pnpm check` (lint, formatting, and profile validation), `pnpm check:types`,
   `pnpm test` (every workspace's tests, including the documentation link and anchor check in
-  `deployments/docs.test.ts`).
+  `deployments/docs.test.ts`, and `deployments/forge-tests.test.ts`, which refuses a Forge test that
+  expects a construction to revert and then runs more statements: Forge deploys the contract through
+  `vm.deployCode`, whose expected revert ends the test, so those tests deploy through an external
+  call such as `this.deployX(...)`).
 
 The RPC-environment compatibility test runs against real Forge when it is installed. TypeScript-only
 CI skips that native probe, but always checks the environment helper. An installed Forge that fails
