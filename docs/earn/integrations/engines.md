@@ -20,6 +20,10 @@ deployed by hand ([Hold deployment](../modules/hold.md#deployment)). `UpshiftEng
 registry kind and is deployed by hand ([Upshift deployment](../modules/upshift.md#deployment)); it
 supports immediate redemption but not exact withdrawal.
 
+`ManagedPropAMMEngine`, over one pair of a ManagedDirectPropAMM pool and settling every swap
+through that pool's Settler, is not deployed and is not a
+registered kind; the [PropAMM page](../modules/propamm.md#managed-pools) owns it.
+
 ## Engine contract
 
 [`IEarnEngine`](../../../src/interfaces/earn/engines/IEarnEngine.sol) defines single-client custody and
