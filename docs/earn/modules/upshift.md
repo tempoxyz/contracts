@@ -169,7 +169,11 @@ on the engine or a settled receiver, both allowances stay at the standing unit, 
 the EarnVault's open requests, the EarnVault's engine shares match the engine's receipt tokens, and
 every settlement pays its stored receiver exactly what the vault paid that request.
 [`UpshiftEngineGas.t.sol`](../../../test/earn/gas/UpshiftEngineGas.t.sol) records steady deposit,
-immediate redemption, request and settlement gas in `.gas-snapshot`.
+immediate redemption, request and settlement gas in `.gas-snapshot`, and
+[`EarnUpshiftTip20Gas.t.sol`](../../../test/spend/gas/EarnUpshiftTip20Gas.t.sol) measures the same
+paths on a real TIP-20 base asset under Tempo's hardfork in
+[`snapshots/earn-upshift-tip20.json`](../../../snapshots/earn-upshift-tip20.json), beside the
+EarnVault's cost over a mock async engine.
 
 The suite runs against
 [`MockUpshiftVault`](../../../test/earn/helpers/UpshiftEngineMocks.sol), a fixture that follows the

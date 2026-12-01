@@ -1,0 +1,13 @@
+{
+  "deposit.returning": "417401",
+  "deposit.returning.engine-residue": "165189",
+  "engine.request.second": "1401188",
+  "floor.finalize": "100523",
+  "floor.request.first": "1109762",
+  "floor.request.second": "857955",
+  "redeem.instant": "143166",
+  "request.first": "2712302",
+  "request.second": "1716595",
+  "settle.claim": "436945",
+  "settle.operator-paid": "116875"
+}
