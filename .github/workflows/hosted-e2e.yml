@@ -160,3 +160,79 @@ jobs:
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 90
+
+  # The Bridge card E2E (e2e/spend/bridge) on testnet, with the card program and Spend router the
+  # e2e-moderato profile deploys, beside that profile's default acceptance run. It never changes the
+  # Zone's Portal (no --admit): when a role the run needs is missing, the private steps report
+  # BLOCKED and the run exits 3 after the public steps.
+  bridge-card:
+    name: Bridge card E2E on moderato
+    needs: network
+    if: github.ref == 'refs/heads/main' && needs.network.outputs.profile == 'profiles/e2e-moderato/profile.json' && !inputs.validate-only && inputs.group == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # The testnet release environment holds the third-party end user, which this run uses as the
+    # cardholder.
+    environment: factory-release-moderato
+    # The cardholder also signs in the e2e job, so both wait in the network's queue.
+    concurrency:
+      group: hosted-contracts-moderato
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Forge builds the card contracts from scratch; the keys reach only the run step.
+      - uses: ./.github/actions/setup
+        with:
+          forge-cache: bridge-card
+          workspace: e2e
+          caches: 'false'
+
+      # No SpenderFactory governance key, so the run never allows the Earn vault for the program: when
+      # the vault is not allowed already, it skips the Earn steps.
+      - name: Run the Bridge card E2E
+        env:
+          CARDHOLDER_PRIVATE_KEY: ${{ secrets.END_USER_PRIVATE_KEY }}
+          TEMPO_API_KEY: ${{ secrets.TEMPO_API_KEY }}
+        run: |
+          # The runner starts bash with -e; turn it off so a blocked run (exit 3) reaches the summary.
+          set -u +e -o pipefail
+          # Like the e2e job's third-party cases, the run is blocked, not failed, without the end user.
+          if [[ -z "$CARDHOLDER_PRIVATE_KEY" ]]; then
+            echo '::warning title=Bridge card E2E blocked::factory-release-moderato has no END_USER_PRIVATE_KEY for the cardholder'
+            printf '## Bridge card E2E · moderato · BLOCKED\n\nNo END_USER_PRIVATE_KEY for the cardholder.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          pnpm --filter e2e bridge:moderato 2>&1 | tee "$RUNNER_TEMP/bridge-card.log"
+          status=${PIPESTATUS[0]}
+          # A run that skips the Earn steps still passes; say so rather than pass silently.
+          if grep -q 'Earn steps skipped' "$RUNNER_TEMP/bridge-card.log"; then
+            echo '::warning title=Earn steps skipped::The Bridge card E2E skipped its Earn spend steps; the log says why.'
+          fi
+          if [[ "$status" == 3 ]]; then
+            echo '::error title=Bridge card E2E blocked::Public steps passed; the private steps are BLOCKED on a Zone Portal role the run never grants. The BLOCKED lines name the call the Zone administrator must make.'
+            {
+              echo '## Bridge card E2E · moderato · BLOCKED'
+              echo
+              grep '^BLOCKED' "$RUNNER_TEMP/bridge-card.log" | sed 's/^/- /'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+
+      - name: Upload the latency report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bridge-card-e2e-moderato-${{ github.run_id }}-${{ github.run_attempt }}
+          path: reports/zone-e2e-latency-moderato.json
+          if-no-files-found: ignore
+          retention-days: 90

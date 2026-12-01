@@ -152,6 +152,9 @@ sole owner of the threshold-1 Safe that is, as in Tempo Earn's deployment toolin
 pnpm --filter e2e bridge:moderato   # --admit grants the Portal roles the run lacks
 ```
 
+The [Hosted E2E workflow](../../deployment/e2e-environments.md#profile-acceptance) runs it without
+`--admit` beside each default `e2e-moderato` run.
+
 ## Layout
 
 ```text

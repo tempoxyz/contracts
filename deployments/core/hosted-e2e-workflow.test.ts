@@ -34,6 +34,17 @@ describe('hosted E2E workflow', () => {
     expect(workflow).toContain('pnpm e2e:profile "$' + '{arguments[@]}"')
   })
 
+  test('runs the testnet Bridge card E2E beside e2e-moderato, never changing the Portal', () => {
+    const job = workflow.slice(workflow.indexOf('\n  bridge-card:\n'))
+    expect(job).toContain(
+      "if: github.ref == 'refs/heads/main' && needs.network.outputs.profile == 'profiles/e2e-moderato/profile.json' && !inputs.validate-only && inputs.group == ''",
+    )
+    expect(job).toContain('environment: factory-release-moderato')
+    expect(job).toContain('group: hosted-contracts-moderato')
+    expect(job).toContain('pnpm --filter e2e bridge:moderato 2>&1')
+    expect(job).not.toMatch(/--admit|ZONE_ADMIN_PRIVATE_KEY|DEPLOYER_PRIVATE_KEY/)
+  })
+
   test('gives the keys only to the run step, after a setup that restores no cache', () => {
     const lines = workflow.split('\n')
     const readers = lines.flatMap((line, index) => {
@@ -45,18 +56,23 @@ describe('hosted E2E workflow', () => {
         .find((previous) => /^ {6}- name: /.test(previous))
       return [{ secret, step: step?.trim(), indent: /^ */.exec(line)![0].length }]
     })
-    expect(readers).toEqual(
-      ['DEPLOYER_PRIVATE_KEY', 'END_USER_PRIVATE_KEY', 'TEMPO_API_KEY'].map((secret) => ({
+    expect(readers).toEqual([
+      ...['DEPLOYER_PRIVATE_KEY', 'END_USER_PRIVATE_KEY', 'TEMPO_API_KEY'].map((secret) => ({
         secret,
         step: '- name: Run the cases',
         indent: 10,
       })),
-    )
-    // Both jobs: the network job's outputs choose the environment the keys come from.
+      ...['END_USER_PRIVATE_KEY', 'TEMPO_API_KEY'].map((secret) => ({
+        secret,
+        step: '- name: Run the Bridge card E2E',
+        indent: 10,
+      })),
+    ])
+    // Every job: the network job's outputs choose the environment the keys come from.
     expect(
       workflow.match(/uses: \.\/\.github\/actions\/setup\n(?: {8,}.*\n)* {10}caches: 'false'\n/g),
-    ).toHaveLength(2)
-    expect(workflow.match(/uses: \.\/\.github\/actions\/setup$/gm)).toHaveLength(2)
+    ).toHaveLength(3)
+    expect(workflow.match(/uses: \.\/\.github\/actions\/setup$/gm)).toHaveLength(3)
     // With caches: 'false', setup-foundry neither restores nor saves ~/.foundry/cache.
     expect(setupAction).toMatch(
       /uses: tempoxyz\/gh-actions\/actions\/setup-foundry@.*\n {6}with:\n(?: {8}.*\n)* {8}cache: \$\{\{ inputs\.caches == 'true' \}\}\n/,
@@ -158,6 +174,104 @@ describe('hosted E2E workflow', () => {
     } finally {
       rmSync(temp, { recursive: true, force: true })
     }
+  })
+})
+
+describe('running the Bridge card E2E', { timeout: 30_000 }, () => {
+  // Runs the step with a `pnpm` that prints `output` and exits with `code`.
+  const runCard = (options: { cardholder: string; code: number; output: string }) => {
+    const temp = mkdtempSync(join(tmpdir(), 'hosted-e2e-card-'))
+    try {
+      mkdirSync(join(temp, 'bin'))
+      writeFileSync(
+        join(temp, 'bin/pnpm'),
+        `#!/usr/bin/env bash\nprintf '%s\\n' ${JSON.stringify(options.output)}\nexit ${options.code}\n`,
+        { mode: 0o755 },
+      )
+      const summary = join(temp, 'summary.md')
+      writeFileSync(summary, '')
+      let status = 0
+      let stdout = ''
+      try {
+        // As the runner's default shell runs it: bash -e.
+        stdout = execFileSync('bash', ['-e', '-c', step('Run the Bridge card E2E')], {
+          cwd: temp,
+          encoding: 'utf8',
+          stdio: 'pipe',
+          env: {
+            ...process.env,
+            CARDHOLDER_PRIVATE_KEY: options.cardholder,
+            GITHUB_STEP_SUMMARY: summary,
+            PATH: `${join(temp, 'bin')}:${process.env.PATH}`,
+            RUNNER_TEMP: temp,
+            TEMPO_API_KEY: 'key',
+          },
+        })
+      } catch (error) {
+        const failed = error as { status: number; stdout: string }
+        status = failed.status
+        stdout = failed.stdout
+      }
+      return { status, stdout, summary: readFileSync(summary, 'utf8') }
+    } finally {
+      rmSync(temp, { recursive: true, force: true })
+    }
+  }
+
+  test('passes when the run passes', () => {
+    expect(runCard({ cardholder: '0x01', code: 0, output: 'all checks passed' })).toMatchObject({
+      status: 0,
+      summary: '',
+    })
+  })
+
+  test('fails as blocked, listing the missing roles, when the run exits 3', () => {
+    const result = runCard({
+      cardholder: '0x01',
+      code: 3,
+      output: 'BLOCKED private steps 5-16: router 0x01 is not a callback gateway',
+    })
+    expect(result.status).toBe(3)
+    expect(result.stdout).toContain('::error title=Bridge card E2E blocked::')
+    expect(result.summary).toMatchInlineSnapshot(`
+      "## Bridge card E2E · moderato · BLOCKED
+
+      - BLOCKED private steps 5-16: router 0x01 is not a callback gateway
+      "
+    `)
+  })
+
+  test('warns when the run skips the Earn steps', () => {
+    const result = runCard({
+      cardholder: '0x01',
+      code: 0,
+      output: '[4] Earn steps skipped: see above',
+    })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('::warning title=Earn steps skipped::')
+    expect(
+      runCard({ cardholder: '0x01', code: 0, output: 'all checks passed' }).stdout,
+    ).not.toContain('::warning')
+  })
+
+  test('fails on any other failure', () => {
+    expect(runCard({ cardholder: '0x01', code: 1, output: 'reverted' })).toMatchObject({
+      status: 1,
+      summary: '',
+    })
+  })
+
+  test('reports blocked, without running, when there is no cardholder', () => {
+    const result = runCard({ cardholder: '', code: 1, output: 'ran' })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('::warning title=Bridge card E2E blocked::')
+    expect(result.stdout).not.toContain('ran')
+    expect(result.summary).toMatchInlineSnapshot(`
+      "## Bridge card E2E · moderato · BLOCKED
+
+      No END_USER_PRIVATE_KEY for the cardholder.
+      "
+    `)
   })
 })
 
