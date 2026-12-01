@@ -9,18 +9,6 @@
   "survivors": [
     {
       "contract": "CardSpender",
-      "function": "CardSpender._approve",
-      "mutation": "ROR < -> <=: if (IERC20Allowance(token).allowance(address(this), spender) < amount) {",
-      "reason": "untested: no test leaves the allowance exactly at the amount; raising it to the maximum one call early changes no payment"
-    },
-    {
-      "contract": "CardSpender",
-      "function": "CardSpender._payDirectWithCallback",
-      "mutation": "GDL: if (_callbackVault != address(0)) revert NothingSpent();",
-      "reason": "untested: no test fails without this check"
-    },
-    {
-      "contract": "CardSpender",
       "function": "CardSpender._payDirectWithCallback",
       "mutation": "ROR != -> ==: if (IERC20Like(s.token).balanceOf(address(this)) != before + s.fromVault) _revertNotCredited(s);",
       "reason": "untested: no test fails with the replaced comparison"
@@ -42,18 +30,6 @@
       "function": "CardSpender._payee",
       "mutation": "GDL: if (word >> 160 != 0) revert();",
       "reason": "untested: no test returns an address word with high bits set"
-    },
-    {
-      "contract": "CardSpender",
-      "function": "CardSpender._readWord",
-      "mutation": "LCR || -> &&: if (!success || ret.length < 32) return (false, 0);",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "CardSpender",
-      "function": "CardSpender._spendDirect",
-      "mutation": "GDL: if (s.amount > maxInput) revert InsufficientInput();",
-      "reason": "untested: no test uses a token or venue that pays short or leaves a balance behind"
     },
     {
       "contract": "CardSpender",
@@ -98,42 +74,6 @@
       "reason": "untested: no test leaves the allowance exactly at the amount; raising it to the maximum one call early changes no payment"
     },
     {
-      "contract": "EarnContributionController",
-      "function": "EarnContributionController.constructor",
-      "mutation": "GDL: if (address(earnVault_) == address(0)) revert ZeroAddress();",
-      "reason": "untested: no test fails without this check"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._callOptionalReturn",
-      "mutation": "GDL: if (!ok) revert TokenCallFailed();",
-      "reason": "untested: no test uses a token whose call reverts"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._callOptionalReturn",
-      "mutation": "GDL: if (returnData.length != 0 && !abi.decode(returnData, (bool))) revert TokenCallFalse();",
-      "reason": "untested: no test uses a token that returns false"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._callOptionalReturn",
-      "mutation": "ROR != -> ==: if (returnData.length != 0 && !abi.decode(returnData, (bool))) revert TokenCallFalse();",
-      "reason": "untested: no test uses a token that returns false"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._convertAtPar",
-      "mutation": "GDL: if (IERC20Like(parToken).balanceOf(address(this)) != outBefore + amount) revert DestinationNotPaid();",
-      "reason": "untested: no test uses a token or venue that pays short or leaves a balance behind"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._payee",
-      "mutation": "GDL: if (size != 32) revert UnresolvedRecipient();",
-      "reason": "untested: no test fails without this check"
-    },
-    {
       "contract": "SendSpender",
       "function": "SendSpender._payee",
       "mutation": "GDL: if (word >> 160 != 0) revert();",
@@ -154,49 +94,13 @@
     {
       "contract": "SendSpender",
       "function": "SendSpender._spendFrom",
-      "mutation": "GDL: if (IERC20Like(asset).balanceOf(address(this)) != assetBefore) revert ResidualBalance(asset);",
-      "reason": "untested: no test uses a token or venue that pays short or leaves a balance behind"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
       "mutation": "GDL: if (converts && IERC20Like(parToken).balanceOf(address(this)) != outBefore) { revert ResidualBalance(parToken); }",
       "reason": "untested: no test uses a token or venue that pays short or leaves a balance behind"
     },
     {
       "contract": "SendSpender",
       "function": "SendSpender._spendFrom",
-      "mutation": "GDL: if (payee == address(0)) revert ZeroAddress();",
-      "reason": "untested: no test fails without this check"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
-      "mutation": "GDL: if (send.amount == 0 || maxInput == 0 || maxInput > type(uint128).max) revert InvalidAmount();",
-      "reason": "untested: no test fails without this check"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
-      "mutation": "GDL: if (send.to == address(0) || send.token == address(0)) revert ZeroAddress();",
-      "reason": "untested: no test fails without this check"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
       "mutation": "GDL: if (send.to == address(this) || send.to == msg.sender) revert InvalidRecipient();",
-      "reason": "untested: no test fails without this check"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
-      "mutation": "GDL: if (send.token == token || asset == token) revert WrongInputToken(token);",
-      "reason": "untested: no test fails without this check"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
-      "mutation": "GDL: if (unused >= maxInput) revert NothingSpent();",
       "reason": "untested: no test fails without this check"
     },
     {
@@ -208,31 +112,7 @@
     {
       "contract": "SendSpender",
       "function": "SendSpender._spendFrom",
-      "mutation": "LCR || -> &&: if (send.amount == 0 || maxInput == 0 || maxInput > type(uint128).max) revert InvalidAmount();",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
-      "mutation": "LCR || -> &&: if (send.amount == 0 || maxInput == 0 || maxInput > type(uint128).max) revert InvalidAmount(); (#2)",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
-      "mutation": "LCR || -> &&: if (send.to == address(0) || send.token == address(0)) revert ZeroAddress();",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
       "mutation": "LCR || -> &&: if (send.to == address(this) || send.to == msg.sender) revert InvalidRecipient();",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
-      "mutation": "LCR || -> &&: if (send.token == token || asset == token) revert WrongInputToken(token);",
       "reason": "untested: no test makes one condition hold without the other"
     },
     {
@@ -243,33 +123,9 @@
     },
     {
       "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
-      "mutation": "ROR >= -> >: if (unused >= maxInput) revert NothingSpent();",
-      "reason": "untested: no test hits the boundary value"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._withdraw",
-      "mutation": "GDL: if (callbackVault != address(0)) revert NothingSpent();",
-      "reason": "untested: no test fails without this check"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender.constructor",
-      "mutation": "GDL: if (address(pool_).code.length == 0) revert InvalidPool();",
-      "reason": "untested: no test passes an address without code here"
-    },
-    {
-      "contract": "SendSpender",
       "function": "SendSpender.earnWithdrawCallback",
       "mutation": "LCR || -> &&: if (vault == address(0) || msg.sender != vault) revert NotVault();",
       "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender.nonReentrant",
-      "mutation": "GDL: if (locked) revert Reentrancy();",
-      "reason": "untested: no test re-enters through a hostile token or venue"
     },
     {
       "contract": "SingleZoneEarnRouter",
@@ -294,24 +150,6 @@
       "function": "SingleZoneEarnRouter._decodeRawFlow",
       "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < 32) revert BadFlow();",
       "reason": "untested: no test sends callback data with an out-of-range offset or length"
-    },
-    {
-      "contract": "SingleZoneEarnRouter",
-      "function": "SingleZoneEarnRouter._earnVaultTokens",
-      "mutation": "GDL: if (earnVault_ == address(0) || earnVault_.code.length == 0) revert InvalidEarnVault();",
-      "reason": "untested: no test passes an address without code here"
-    },
-    {
-      "contract": "SingleZoneEarnRouter",
-      "function": "SingleZoneEarnRouter._earnVaultTokens",
-      "mutation": "LCR || -> &&: if (earnVault_ == address(0) || earnVault_.code.length == 0) revert InvalidEarnVault();",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "SingleZoneEarnRouter",
-      "function": "SingleZoneEarnRouter._swap",
-      "mutation": "GDL: if (outputBalanceAfter <= outputBalanceBefore) revert InsufficientOutput();",
-      "reason": "untested: no test uses a token or venue that pays short or leaves a balance behind"
     },
     {
       "contract": "SingleZoneEarnRouter",
@@ -350,46 +188,10 @@
       "reason": "untested: no test sends callback data with an out-of-range offset or length"
     },
     {
-      "contract": "SingleZoneEarnRouter",
-      "function": "SingleZoneEarnRouter.constructor",
-      "mutation": "GDL: if (pool_ == address(0) || pool_.code.length == 0) revert InvalidPool();",
-      "reason": "untested: no test passes an address without code here"
-    },
-    {
-      "contract": "SingleZoneEarnRouter",
-      "function": "SingleZoneEarnRouter.constructor",
-      "mutation": "LCR || -> &&: if (pool_ == address(0) || pool_.code.length == 0) revert InvalidPool();",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "SingleZoneEarnRouter",
-      "function": "SingleZoneEarnRouter.constructor",
-      "mutation": "LCR || -> &&: if (zonePortal_ == address(0) || !IZoneFactory(ZONE_FACTORY_ADDRESS).isZonePortal(zonePortal_)) {",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
       "contract": "ZoneRouter",
       "function": "ZoneRouter._approvePortal",
       "mutation": "ROR < -> <=: if (IERC20Allowance(token).allowance(address(this), portal) < amount) {",
       "reason": "untested: no test leaves the allowance exactly at the amount; raising it to the maximum one call early changes no payment"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._callOptionalReturn",
-      "mutation": "GDL: if (!ok) revert TokenCallFailed();",
-      "reason": "untested: no test uses a token whose call reverts"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._callOptionalReturn",
-      "mutation": "GDL: if (returnData.length != 0 && !abi.decode(returnData, (bool))) revert TokenCallFalse();",
-      "reason": "untested: no test uses a token that returns false"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._callOptionalReturn",
-      "mutation": "ROR != -> ==: if (returnData.length != 0 && !abi.decode(returnData, (bool))) revert TokenCallFalse();",
-      "reason": "untested: no test uses a token that returns false"
     },
     {
       "contract": "ZoneRouter",
@@ -406,12 +208,6 @@
     {
       "contract": "ZoneRouter",
       "function": "ZoneRouter._swap",
-      "mutation": "GDL: if (outputBalanceAfter <= outputBalanceBefore) revert InsufficientOutput();",
-      "reason": "untested: no test uses a token or venue that pays short or leaves a balance behind"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._swap",
       "mutation": "ROR <= -> <: if (outputBalanceAfter <= outputBalanceBefore) revert InsufficientOutput();",
       "reason": "untested: no test hits the boundary value"
     },
@@ -424,18 +220,6 @@
     {
       "contract": "ZoneRouter",
       "function": "ZoneRouter._tupleStart",
-      "mutation": "GDL: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < headSize) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._tupleStart",
-      "mutation": "LCR || -> &&: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < headSize) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._tupleStart",
       "mutation": "ROR < -> <=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < headSize) revert BadFlow();",
       "reason": "untested: no test sends callback data with an out-of-range offset or length"
     },
@@ -444,36 +228,6 @@
       "function": "ZoneRouter._tupleStart",
       "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < headSize) revert BadFlow();",
       "reason": "untested: no test sends callback data with an out-of-range offset or length"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._validateEarn",
-      "mutation": "GDL: if (earnVault_ == address(0) || earnVault_.code.length == 0) revert InvalidEarnVault();",
-      "reason": "untested: no test passes an address without code here"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._validateEarn",
-      "mutation": "GDL: if (pool_ == address(0) || pool_.code.length == 0) revert InvalidPool();",
-      "reason": "untested: no test passes an address without code here"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._validateEarn",
-      "mutation": "LCR || -> &&: if (earnVault_ == address(0) || earnVault_.code.length == 0) revert InvalidEarnVault();",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._validateEarn",
-      "mutation": "LCR || -> &&: if (pool_ != address(0) || customerId_ != bytes32(0)) revert InvalidPrivateAsset();",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._validateEarn",
-      "mutation": "LCR || -> &&: if (pool_ == address(0) || pool_.code.length == 0) revert InvalidPool();",
-      "reason": "untested: no test makes one condition hold without the other"
     },
     {
       "contract": "ZoneRouter",
