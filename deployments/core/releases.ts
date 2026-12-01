@@ -80,6 +80,11 @@ const canonicalReleases: Readonly<Record<HostedEnvironmentId, NetworkRelease>> =
   },
 }
 
+/** A hosted network's registry entry: each shared contract's release address, `null` where it has none. */
+export function networkReleases(network: HostedEnvironmentId): Readonly<NetworkRelease> {
+  return canonicalReleases[network]
+}
+
 /**
  * Bridge's `SpenderFactory` on each hosted network: the one declaration of it, read by the release,
  * which deploys its "TS" handler, and by every profile's card program on that network. `null` until

@@ -191,9 +191,9 @@ contract UpshiftEngineTest is Test {
         assertEq(engine.totalAssets(), 100e6);
         assertEq(vault.totalAssets(), 100e6);
         assertEq(asset.balanceOf(address(upshift)), 100e6);
-        // Nothing rests on the engine or stays approved.
+        // Nothing rests on the engine, and only the standing unit stays approved.
         assertEq(asset.balanceOf(address(engine)), 0);
-        assertEq(asset.allowance(address(engine), address(upshift)), 0);
+        assertEq(asset.allowance(address(engine), address(upshift)), 1);
     }
 
     function testValueFollowsVaultNavNetOfWithdrawalFee() public {
@@ -269,16 +269,70 @@ contract UpshiftEngineTest is Test {
         vm.stopPrank();
         assertEq(engine.totalShares(), 5e6);
         assertEq(asset.balanceOf(address(engine)), 0);
-        assertEq(asset.allowance(address(engine), address(upshift)), 0);
+        assertEq(asset.allowance(address(engine), address(upshift)), 1);
+    }
+
+    function testConstructorLeavesOneUnitStandingAllowances() public {
+        UpshiftEngine fresh = new UpshiftEngine(upshift, address(this), MAX_NAV_AGE, "Upshift USD", "upUSD");
+        assertEq(asset.allowance(address(fresh), address(upshift)), 1);
+        assertEq(receipt.allowance(address(fresh), address(upshift)), 1);
     }
 
     function testDepositRevertsWhenVaultLeavesAllowance() public {
         vm.mockCall(
-            address(asset), abi.encodeCall(asset.allowance, (address(engine), address(upshift))), abi.encode(uint256(1))
+            address(asset), abi.encodeCall(asset.allowance, (address(engine), address(upshift))), abi.encode(uint256(2))
         );
         vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSelector(UpshiftEngine.UnexpectedAllowance.selector, address(upshift), 1));
+        vm.expectRevert(abi.encodeWithSelector(UpshiftEngine.UnexpectedAllowance.selector, address(upshift), 2));
         vault.deposit(5e6, alice, 1);
+    }
+
+    /// The vault must take the whole approved amount: a pull that leaves nothing standing is as wrong as one
+    /// that leaves more than the unit.
+    function testDepositRevertsWhenVaultConsumesTheStandingUnit() public {
+        vm.mockCall(
+            address(asset), abi.encodeCall(asset.allowance, (address(engine), address(upshift))), abi.encode(uint256(0))
+        );
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(UpshiftEngine.UnexpectedAllowance.selector, address(upshift), 0));
+        vault.deposit(5e6, alice, 1);
+    }
+
+    function testApprovalsWorkWithTokensThatReturnNoData() public {
+        asset.setForceApproveNoReturn(true);
+        receipt.setForceApproveNoReturn(true);
+        UpshiftEngine fresh = new UpshiftEngine(upshift, address(this), MAX_NAV_AGE, "Upshift USD", "upUSD");
+        CoreMockToken freshShare = new CoreMockToken("Earn USD", "eUSD", 6);
+        FeeConfig memory noFees;
+        EarnVault freshVault = EarnVaultTestDeployer.deploy(address(fresh), address(freshShare), address(this), noFees);
+        fresh.initializeEarnVault(address(freshVault));
+        // The holder's own approval goes through the typed interface, which needs a return value.
+        asset.setForceApproveNoReturn(false);
+        vm.startPrank(alice);
+        asset.approve(address(freshVault), type(uint256).max);
+        freshShare.approve(address(freshVault), type(uint256).max);
+        vm.stopPrank();
+        asset.setForceApproveNoReturn(true);
+        vm.startPrank(alice);
+        freshVault.deposit(100e6, alice, 1);
+        freshVault.requestRedeem(40e6, bytes(""));
+        vm.stopPrank();
+        assertEq(asset.allowance(address(fresh), address(upshift)), 1);
+        assertEq(receipt.allowance(address(fresh), address(upshift)), 1);
+        assertEq(fresh.totalShares(), 60e6);
+    }
+
+    /// Repeated deposits and requests of any size leave both allowances at exactly the standing unit.
+    function testFuzzAllowancesReturnToTheStandingUnit(uint256 first, uint256 second, uint256 requested) public {
+        first = bound(first, 1, 400_000e6);
+        second = bound(second, 1, 400_000e6);
+        _deposit(alice, first);
+        _deposit(bob, second);
+        assertEq(asset.allowance(address(engine), address(upshift)), 1);
+        requested = bound(requested, 1, share.balanceOf(alice));
+        _request(alice, requested);
+        assertEq(receipt.allowance(address(engine), address(upshift)), 1);
+        assertEq(asset.allowance(address(engine), address(upshift)), 1);
     }
 
     function testFundFlowsCannotBeReentered() public {
@@ -379,7 +433,7 @@ contract UpshiftEngineTest is Test {
         assertEq(upshift.globalLiabilityShares(), 50e6);
         assertEq(engine.totalShares(), 100e6);
         assertEq(receipt.balanceOf(address(upshift)), 50e6);
-        assertEq(receipt.allowance(address(engine), address(upshift)), 0);
+        assertEq(receipt.allowance(address(engine), address(upshift)), 1);
         assertEq(vault.openRedeemRequestCount(), 2);
         assertEq(share.balanceOf(alice), 60e6);
     }
@@ -434,7 +488,7 @@ contract UpshiftEngineTest is Test {
         balances[1] = abi.encode(uint256(60e6));
         vm.mockCalls(address(receipt), abi.encodeCall(receipt.balanceOf, (address(engine))), balances);
         vm.mockCall(
-            address(receipt), abi.encodeCall(receipt.allowance, (address(engine), address(upshift))), abi.encode(0)
+            address(receipt), abi.encodeCall(receipt.allowance, (address(engine), address(upshift))), abi.encode(1)
         );
         vm.prank(address(vault));
         vm.expectRevert(abi.encodeWithSelector(UpshiftEngine.UnexpectedClaimDate.selector, 70_000, 1, 1));
@@ -483,6 +537,17 @@ contract UpshiftEngineTest is Test {
 
         vm.prank(alice);
         assertEq(vault.redeem(40e6, alice, 40e6), 40e6);
+    }
+
+    function testRequestRevertsWhenVaultLeavesShareAllowance() public {
+        _deposit(alice, 100e6);
+        vm.mockCall(
+            address(receipt), abi.encodeCall(receipt.allowance, (address(engine), address(upshift))), abi.encode(2)
+        );
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(UpshiftEngine.UnexpectedAllowance.selector, address(upshift), 2));
+        vault.requestRedeem(40e6, bytes(""));
+        assertEq(vault.openRedeemRequestCount(), 0);
     }
 
     function testRequestRevertsAtomicallyWhenVaultUnderpullsShares() public {
@@ -677,6 +742,76 @@ contract UpshiftEngineTest is Test {
         vm.expectRevert(UpshiftRedeemReceiver.NotEngine.selector);
         implementation.sweep(address(asset), alice);
         assertEq(asset.balanceOf(_receiverOf(id)), 40e6);
+    }
+
+    // --- boundaries ---
+
+    function testConstructorAcceptsTheLargestShareDecimals() public {
+        vm.mockCall(address(receipt), abi.encodeCall(receipt.decimals, ()), abi.encode(uint8(77)));
+        UpshiftEngine wide = new UpshiftEngine(upshift, address(this), MAX_NAV_AGE, "Upshift", "up");
+        assertEq(wide.shareScale(), 10 ** 77);
+    }
+
+    function testNavExactlyMaxNavAgeOldIsFresh() public {
+        uint256 updatedAt = upshift.assetsUpdatedOn();
+        vm.warp(updatedAt + MAX_NAV_AGE);
+        assertTrue(engine.isFeeValuationFresh());
+        assertEq(_deposit(alice, 10e6), 10e6);
+    }
+
+    /// The largest share count that fits a claim passes the size check and reaches the vault.
+    function testRequestAcceptsTheLargestShareCount() public {
+        uint256 largest = type(uint128).max;
+        vm.prank(address(vault));
+        vm.expectRevert(bytes("BALANCE"));
+        engine.requestRedeem(largest, bytes(""));
+    }
+
+    function testRequestStoresTheLargestClaimDate() public {
+        _deposit(alice, 100e6);
+        _mockVaultQueue(type(uint16).max, type(uint8).max, type(uint8).max);
+        vm.prank(address(vault));
+        bytes32 id = engine.requestRedeem(40e6, bytes(""));
+        (,,, uint256 year, uint256 month, uint256 day) = engine.getClaim(id);
+        assertEq(year, type(uint16).max);
+        assertEq(month, type(uint8).max);
+        assertEq(day, type(uint8).max);
+    }
+
+    /// Each date field is checked on its own.
+    function testRequestRejectsAMonthOrDayThatDoesNotFit() public {
+        _deposit(alice, 100e6);
+        _mockVaultQueue(2026, 256, 1);
+        vm.prank(address(vault));
+        vm.expectRevert(abi.encodeWithSelector(UpshiftEngine.UnexpectedClaimDate.selector, 2026, 256, 1));
+        engine.requestRedeem(40e6, bytes(""));
+
+        _mockVaultQueue(2026, 1, 256);
+        vm.prank(address(vault));
+        vm.expectRevert(abi.encodeWithSelector(UpshiftEngine.UnexpectedClaimDate.selector, 2026, 1, 256));
+        engine.requestRedeem(40e6, bytes(""));
+    }
+
+    /// @dev Replaces the vault's queue with one that returns the given claim date and replays the share
+    ///      movement and standing allowance a real request would leave.
+    function _mockVaultQueue(uint256 year, uint256 month, uint256 day) internal {
+        vm.mockCall(
+            address(upshift),
+            abi.encodeWithSelector(IUpshiftVault.requestRedeem.selector),
+            abi.encode(uint256(0), year, month, day)
+        );
+        bytes[] memory balances = new bytes[](2);
+        balances[0] = abi.encode(uint256(100e6));
+        balances[1] = abi.encode(uint256(60e6));
+        vm.mockCalls(address(receipt), abi.encodeCall(receipt.balanceOf, (address(engine))), balances);
+        vm.mockCall(
+            address(receipt), abi.encodeCall(receipt.allowance, (address(engine), address(upshift))), abi.encode(1)
+        );
+        vm.mockCall(
+            address(upshift),
+            abi.encodeWithSelector(IUpshiftVault.getBurnableAmountByReceiver.selector),
+            abi.encode(uint256(40e6))
+        );
     }
 
     /// A queued exit pays exactly what the vault quotes at claim time, burns exactly the queued receipt

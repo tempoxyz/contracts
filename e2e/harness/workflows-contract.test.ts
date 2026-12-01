@@ -20,7 +20,14 @@ describe('external profile repositories', () => {
   // holds Earn as a submodule would resolve inside Earn; `exec` keeps the caller's directory.
   test('runs every profile entry point with exec', () => {
     const root = scripts('../../package.json')
-    for (const name of ['earn', 'profiles', 'e2e:profile', 'e2e:benchmark', 'e2e:fixture']) {
+    for (const name of [
+      'earn',
+      'profiles',
+      'live-state',
+      'e2e:profile',
+      'e2e:benchmark',
+      'e2e:fixture',
+    ]) {
       expect(root[name], name).toMatch(/^pnpm --filter \S+ exec /)
     }
   })

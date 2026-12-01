@@ -15,6 +15,7 @@ import { stackAddress } from '../../core/stack.js'
 import { transferPolicyId } from '../earn/access-policy/profile.js'
 import { preflightRouterRoute } from '../earn/zone-router/index.js'
 import { inspectRouterReadiness } from '../earn/zone-router/inspection.js'
+import { recordedOutputs, replacedOutputs, routerGrantChecks } from '../earn/zone-router/grants.js'
 import { profileCardProgram } from '../cards/steps.js'
 import { requiredOutput, type CapabilityModule, type CapabilityReadiness } from '../module.js'
 import {
@@ -41,6 +42,17 @@ import { zoneRouterTokens } from './steps.js'
  */
 export const zoneRouterModeModule: CapabilityModule = {
   preflight: preflightZoneRouter,
+  liveState: (client, options) =>
+    routerGrantChecks(client, {
+      label: `${options.profile.id} zoneRouter`,
+      router: options.addresses.zoneRouter,
+      pool: options.profile.zoneRouter?.earn?.pool,
+      portal: options.addresses.zoneRouterPortal,
+      replaced: replacedOutputs(options, 'zoneRouter'),
+      portals: recordedOutputs([options.addresses, ...options.earlier], 'zoneRouterPortal'),
+      boundPool: (router) =>
+        client.readContract({ address: router, abi: zoneRouterAbi, functionName: 'pool' }),
+    }),
   // The Factory-registered Portal, Messenger and sequencers of the router's Zone, read from the L1.
   // A Spend router's factory is the one its spenders bind, which they keep across mode changes.
   async discover({ profile, rpcUrl }) {

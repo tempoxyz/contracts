@@ -19,6 +19,8 @@ contract UpshiftRedeemReceiver {
     }
 
     /// @notice Sends this receiver's whole `token` balance to `to`.
+    /// Only the engine that deployed the implementation sweeps, and only to the address it names.
+    /// @custom:ensures msg.sender == engine
     function sweep(address token, address to) external returns (uint256 amount) {
         if (msg.sender != engine) revert NotEngine();
         amount = IERC20(token).balanceOf(address(this));
