@@ -16,7 +16,8 @@ contract MisbehavingParPool {
         PayShort,
         PayExtra,
         PayNothing,
-        PullShort
+        PullShort,
+        TakeOutput
     }
 
     address public immutable baseToken;
@@ -65,6 +66,11 @@ contract MisbehavingParPool {
         (address tokenIn, address tokenOut) = baseToQuote ? (baseToken, quoteToken) : (quoteToken, baseToken);
         uint256 pulled = mode == Mode.PullShort ? amountIn - 1 : amountIn;
         MemoMockToken(tokenIn).transferFrom(msg.sender, address(this), pulled);
+        if (mode == Mode.TakeOutput) {
+            // Pays nothing and pulls one unit of the output token through the router's standing approval.
+            MemoMockToken(tokenOut).transferFrom(msg.sender, address(this), 1);
+            return amountIn;
+        }
         if (mode == Mode.PayShort) amountOut = amountIn - 1;
         else if (mode == Mode.PayExtra) amountOut = amountIn + 1;
         else if (mode == Mode.PayNothing) amountOut = 0;
@@ -99,6 +105,14 @@ contract SingleZoneEarnRouterCustodyTest is EarnRouterTestBase {
     function testDepositRejectsUnconsumedInput() public {
         pool.setMode(MisbehavingParPool.Mode.PullShort);
         _expectDepositRevert(ONE, ONE, abi.encodeWithSelector(SingleZoneEarnRouter.ResidualBalance.selector));
+    }
+
+    /// @dev A pool that leaves the router with less of the output token than it held reverts as short output,
+    ///      not as an arithmetic underflow.
+    function testDepositRejectsAPoolThatTakesOutput() public {
+        assetA.mint(address(router), 1);
+        pool.setMode(MisbehavingParPool.Mode.TakeOutput);
+        _expectDepositRevert(ONE, ONE, abi.encodeWithSelector(SingleZoneEarnRouter.InsufficientOutput.selector));
     }
 
     function testRedemptionRejectsShortOutput() public {
