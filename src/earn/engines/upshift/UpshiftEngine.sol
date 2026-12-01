@@ -163,6 +163,11 @@ contract UpshiftEngine is
         _shareScale = 10 ** uint256(shareDecimals);
         _name = name_;
         _symbol = symbol_;
+        // One-unit standing allowances keep both allowance slots nonzero between calls. Each deposit and
+        // request approves its exact pull plus that unit, so the vault can never pull more than one unit
+        // beyond what the engine asked it to.
+        IERC20(baseAsset_).forceApprove(address(vault_), 1);
+        IERC20(shareToken_).forceApprove(address(vault_), 1);
     }
 
     /// @notice One-time binding of the sole client EarnVault. Owner-gated, set-once.
@@ -253,13 +258,14 @@ contract UpshiftEngine is
         engineShares = _depositToVenue(assets);
     }
 
-    /// @dev The exact allowance bounds the vault's pull to `assets`; the allowance check proves it took all of it.
+    /// @dev The allowance bounds the vault's pull to `assets` over the standing unit; the allowance check
+    ///      proves it took all of it.
     function _depositToVenue(uint256 assets) private returns (uint256 engineShares) {
-        IERC20(baseAsset).forceApprove(address(vault), assets);
+        IERC20(baseAsset).forceApprove(address(vault), assets + 1);
         uint256 sharesBefore = totalShares();
         vault.deposit(baseAsset, assets, address(this));
         engineShares = totalShares() - sharesBefore;
-        _requireNoAllowance(baseAsset);
+        _requireStandingAllowance(baseAsset);
         if (engineShares == 0) revert NoVenueSharesReceived();
         emit Deposited(msg.sender, assets, engineShares);
     }
@@ -319,10 +325,11 @@ contract UpshiftEngine is
         requestId = bytes32(uint256(uint160(receiver)));
 
         uint256 sharesBefore = totalShares();
-        IERC20(shareToken).forceApprove(address(vault), engineShares);
+        // Bounded above by uint128, so the extra standing unit cannot overflow.
+        IERC20(shareToken).forceApprove(address(vault), engineShares + 1);
         (uint256 claimableEpoch, uint256 year, uint256 month, uint256 day) = vault.requestRedeem(engineShares, receiver);
         _requireSharesLeft(sharesBefore, engineShares);
-        _requireNoAllowance(shareToken);
+        _requireStandingAllowance(shareToken);
         if (year > type(uint16).max || month > type(uint8).max || day > type(uint8).max) {
             revert UnexpectedClaimDate(year, month, day);
         }
@@ -429,8 +436,10 @@ contract UpshiftEngine is
         }
     }
 
-    function _requireNoAllowance(address token) private view {
+    /// @dev A pull approved one unit above its amount leaves exactly the standing unit, proving the vault took
+    ///      the whole amount and keeps no more than one unit at rest.
+    function _requireStandingAllowance(address token) private view {
         uint256 remaining = IERC20(token).allowance(address(this), address(vault));
-        if (remaining != 0) revert UnexpectedAllowance(address(vault), remaining);
+        if (remaining != 1) revert UnexpectedAllowance(address(vault), remaining);
     }
 }
