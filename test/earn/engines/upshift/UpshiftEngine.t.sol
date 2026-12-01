@@ -465,6 +465,26 @@ contract UpshiftEngineTest is Test {
         assertEq(engine.totalShares(), 60e6);
     }
 
+    /// A vault that refuses contract receivers refuses every request, which rolls back the whole EarnVault
+    /// request while immediate redemption keeps working.
+    function testVaultRefusingContractReceiversRollsBackTheRequest() public {
+        _deposit(alice, 100e6);
+        vm.mockCallRevert(
+            address(upshift),
+            abi.encodeWithSelector(IUpshiftVault.requestRedeem.selector),
+            abi.encodeWithSelector(MockUpshiftVault.InvalidReceiver.selector)
+        );
+        vm.prank(alice);
+        vm.expectRevert(MockUpshiftVault.InvalidReceiver.selector);
+        vault.requestRedeem(40e6, bytes(""));
+        assertEq(share.balanceOf(alice), 100e6);
+        assertEq(engine.totalShares(), 100e6);
+        assertEq(vault.openRedeemRequestCount(), 0);
+
+        vm.prank(alice);
+        assertEq(vault.redeem(40e6, alice, 40e6), 40e6);
+    }
+
     function testRequestRevertsAtomicallyWhenVaultUnderpullsShares() public {
         _deposit(alice, 100e6);
         upshift.setShortfalls(0, 1);

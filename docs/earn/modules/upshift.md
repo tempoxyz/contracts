@@ -127,6 +127,24 @@ When the vault enforces a sender whitelist, the engine must be on it: the vault'
 redemption, redemption request, and claim all check their caller. Receivers are not callers and
 need no entry.
 
+## Venue assumptions
+
+The vault's source is private and unconfirmed by its team, so the engine and its fixtures rest on
+the assumptions below, taken from the vault's public interface and #133's description. The engine is
+built so that none of them failing can move a holder's backing to anyone else; the column on the
+right says what happens instead.
+
+| Assumption                                                                                                                  | If it is wrong                                                                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The vault's operator may pay a queued claim by pushing the base asset to its receiver, as well as letting anyone `claim` it | Neither path is required: `settleRedeem` claims when the vault still shows the shares queued and only forwards when it does not ([settlement](#settlement)).                                                                                         |
+| Any contract can be a queued receiver                                                                                       | The vault refuses the request, `requestRedeem` reverts, and the EarnVault's request rolls back with no EarnShare burned; immediate redemption is unaffected.                                                                                         |
+| A queued total is per claim date and receiver, and a claim pays the receiver's whole total for that date                    | The engine requires the vault's queued total to cover the request at request time and nothing to remain after its claim (`UnexpectedQueuedShares`), so a partial or merged claim reverts rather than settling short.                                 |
+| A queued redemption is priced when claimed, net of the withdrawal fee                                                       | Settlement pays whatever reaches the receiver, measured, so a different price changes only the amount, never its destination.                                                                                                                        |
+| `instantRedeem` either pays in full or reverts                                                                              | The engine checks the exact receipt-token burn and the receiver's measured increase against the caller's minimum, so a partial fill reverts.                                                                                                         |
+| `deposit` pulls exactly the approved amount and mints receipt tokens to the engine                                          | The engine requires the allowance to return to its standing residue and credits only the measured receipt-token increase, so any other pull reverts.                                                                                                 |
+| `assetsUpdatedOn` is the time of the vault's last NAV report                                                                | Deposits and fee valuation trust it for freshness only; exits never read it.                                                                                                                                                                         |
+| The vault is upgradeable by its owner                                                                                       | Nothing in the engine prevents a change; the measured-delta checks above make a changed vault revert rather than misreport, but a malicious upgrade can still devalue or strand backing, as any venue owner can. Treat the vault's owner as trusted. |
+
 ## Failure modes
 
 | Condition                                                                       | Effect                                                                                                                                                                  |
