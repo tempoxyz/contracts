@@ -1,0 +1,556 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.36;
+
+import { Test } from "forge-std/Test.sol";
+import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
+import { EarnFees } from "../../../src/earn/core/EarnFees.sol";
+import { EarnVault } from "../../../src/earn/core/EarnVault.sol";
+import { ExcessReturnFee, FeeConfig, FixedFeeRecipient } from "../../../src/interfaces/earn/EarnFeeTypes.sol";
+import { IEarnEngine } from "../../../src/interfaces/earn/engines/IEarnEngine.sol";
+
+interface IAccountingToken {
+    function approve(address spender, uint256 value) external returns (bool);
+    function balanceOf(address account) external view returns (uint256);
+    function mint(address to, uint256 value) external;
+}
+
+/// @dev The fee terms every accounting handler runs under: two fixed recipients and an excess-return recipient, so
+///      fee EarnShare is split across three allocations.
+function accountingFeeConfig(address fixedA, address fixedB, address excess) pure returns (FeeConfig memory config) {
+    config.fixedFeeCount = 2;
+    config.fixedFees[0] = FixedFeeRecipient({ account: fixedA, rateBps: 1_000 });
+    config.fixedFees[1] = FixedFeeRecipient({ account: fixedB, rateBps: 500 });
+    config.excess =
+        ExcessReturnFee({ enabled: true, account: excess, annualTargetRateBps: 500, excessFeeRateBps: 2_000 });
+}
+
+/// @dev A stateful handler with several depositors over a real EarnVault and EarnFees. Every action that reaches the
+///      vault first runs an explicit fee checkpoint that it checks against a reference model of the fee math written
+///      here, until it charges nothing, so the vault's own checkpoints inside the action find nothing more to charge
+///      (a contribution's checkpoint after it is modeled too). Violations are recorded
+///      rather than reverted, since the invariant runner discards handler reverts.
+abstract contract EarnAccountingHandler is Test {
+    uint256 internal constant BPS = 10_000;
+    uint256 internal constant YEAR = 365 days;
+    uint256 internal constant VALUE_PRECISION = 1e18;
+    uint16 internal constant FIXED_A_BPS = 1_000;
+    uint16 internal constant FIXED_B_BPS = 500;
+    uint16 internal constant TARGET_BPS = 500;
+    uint16 internal constant EXCESS_BPS = 2_000;
+
+    EarnVault public immutable core;
+    EarnFees public immutable fees;
+    IAccountingToken public immutable asset;
+    IAccountingToken public immutable earnShare;
+    address public immutable engine;
+    uint256 public immutable valueScale;
+
+    address[3] internal actors;
+    /// @dev Fee recipients in allocation order: fixed slot 0, fixed slot 1, then the excess slot.
+    address[3] public recipients;
+
+    /// @dev Exact fee owed per remainder slot (0 and 1 fixed, 4 excess), in asset units times BPS, and the whole fee
+    ///      assets charged to it, summed over every checkpoint of the one configuration this handler runs.
+    uint256[5] public owedBps;
+    uint256[5] public chargedAssets;
+
+    /// @dev The first recorded violation; empty while none.
+    string public violation;
+    uint256 public roundTrips;
+    uint256 public chargingCheckpoints;
+
+    struct Model {
+        bool charges;
+        uint256 accrual;
+        uint256[3] feeAssets;
+        uint256[3] slotOwedBps;
+        bool capped;
+        uint256 totalFeeAssets;
+        uint256 feeEarnShares;
+        uint256[3] earnShares;
+    }
+
+    struct FeeState {
+        uint256 supply;
+        uint256 assets;
+        uint256 mark;
+        uint256 base;
+        uint256 startedAt;
+        uint256[3] remainders;
+        uint256[3] claimable;
+        uint256 totalClaimable;
+    }
+
+    constructor(EarnVault core_, IAccountingToken asset_, address fixedA, address fixedB, address excess) {
+        core = core_;
+        fees = EarnFees(core_.earnFees());
+        asset = asset_;
+        earnShare = IAccountingToken(core_.earnShare());
+        engine = core_.engine();
+        valueScale = fees.earnShareScale() * VALUE_PRECISION;
+        recipients = [fixedA, fixedB, excess];
+        for (uint256 i = 0; i < 3; i++) {
+            actors[i] = makeAddr(string.concat("actor", vm.toString(i)));
+            vm.startPrank(actors[i]);
+            asset_.approve(address(core_), type(uint256).max);
+            earnShare.approve(address(core_), type(uint256).max);
+            vm.stopPrank();
+        }
+    }
+
+    // Engine hooks.
+
+    function _maxDeposit() internal view virtual returns (uint256);
+    function _gain(uint256 seed) internal virtual returns (bool);
+    function _lose(uint256 seed) internal virtual returns (bool);
+    function _afterWarp() internal virtual { }
+    /// @dev Engine errors an action may revert with: rejected or unpriceable amounts and the like.
+    function _engineAllows(bytes memory reason) internal view virtual returns (bool);
+
+    /// @dev Assets an atomic deposit and exit may return above the deposit, read before it: value the engine holds
+    ///      for no one or a venue's carried rounding credit. Zero unless an engine says otherwise.
+    function _roundTripSlack() internal view virtual returns (uint256) {
+        return 0;
+    }
+
+    // Actions.
+
+    function deposit(uint256 actorSeed, uint256 assets) external {
+        address actor = _actor(actorSeed);
+        assets = bound(assets, 1, _maxDeposit());
+        _modeledCheckpoint();
+        (uint256 a0, uint256 s0, uint256 c0) = _snapshot();
+        asset.mint(actor, assets);
+        vm.prank(actor);
+        try core.deposit(assets, actor, 1) { }
+        catch (bytes memory reason) {
+            _expect(reason);
+            return;
+        }
+        _afterPrincipalAction(a0, s0, c0, "deposit");
+    }
+
+    function redeem(uint256 actorSeed, uint256 shares) external {
+        address actor = _actor(actorSeed);
+        uint256 balance = earnShare.balanceOf(actor);
+        if (balance == 0) return;
+        shares = bound(shares, 1, balance);
+        _modeledCheckpoint();
+        (uint256 a0, uint256 s0, uint256 c0) = _snapshot();
+        vm.prank(actor);
+        try core.redeem(shares, actor, 1) { }
+        catch (bytes memory reason) {
+            _expect(reason);
+            return;
+        }
+        _afterPrincipalAction(a0, s0, c0, "redeem");
+    }
+
+    function withdrawExact(uint256 actorSeed, uint256 assets) external {
+        address actor = _actor(actorSeed);
+        uint256 balance = earnShare.balanceOf(actor);
+        if (balance == 0) return;
+        _modeledCheckpoint();
+        uint256 maxAssets = _previewRedeem(balance);
+        if (maxAssets == 0) return;
+        assets = bound(assets, 1, maxAssets);
+        (uint256 a0, uint256 s0, uint256 c0) = _snapshot();
+        vm.prank(actor);
+        try core.withdrawExact(assets, actor, balance) { }
+        catch (bytes memory reason) {
+            _expect(reason);
+            return;
+        }
+        _afterPrincipalAction(a0, s0, c0, "withdrawExact");
+    }
+
+    /// @dev Deposits and redeems exactly the EarnShare minted, in one transaction with no yield between.
+    function roundTripRedeem(uint256 actorSeed, uint256 assets) external {
+        address actor = _actor(actorSeed);
+        assets = bound(assets, 1, _maxDeposit());
+        _modeledCheckpoint();
+        uint256 slack = _roundTripSlack();
+        asset.mint(actor, assets);
+        uint256 cashBefore = asset.balanceOf(actor);
+        uint256 minted = _tryDeposit(actor, assets);
+        if (minted == 0) return;
+        _modeledCheckpoint();
+        vm.prank(actor);
+        try core.redeem(minted, actor, 1) { }
+        catch (bytes memory reason) {
+            _expect(reason);
+            return;
+        }
+        _checkRoundTrip(cashBefore, slack, actor, "redeem round trip");
+    }
+
+    /// @dev Deposits, withdraws as much of the deposit as the minted EarnShare covers, and redeems the rest.
+    function roundTripWithdraw(uint256 actorSeed, uint256 assets, uint256 fraction) external {
+        address actor = _actor(actorSeed);
+        assets = bound(assets, 1, _maxDeposit());
+        _modeledCheckpoint();
+        uint256 slack = _roundTripSlack();
+        asset.mint(actor, assets);
+        uint256 cashBefore = asset.balanceOf(actor);
+        uint256 sharesBefore = earnShare.balanceOf(actor);
+        uint256 minted = _tryDeposit(actor, assets);
+        if (minted == 0) return;
+        _modeledCheckpoint();
+        uint256 quoted = _previewRedeem(minted);
+        if (quoted != 0) {
+            uint256 target = bound(fraction, 1, quoted);
+            vm.prank(actor);
+            try core.withdrawExact(target, actor, minted) { }
+            catch (bytes memory reason) {
+                _expect(reason);
+                return;
+            }
+        }
+        uint256 left = earnShare.balanceOf(actor) - sharesBefore;
+        if (left != 0) {
+            _modeledCheckpoint();
+            vm.prank(actor);
+            try core.redeem(left, actor, 1) { }
+            catch (bytes memory reason) {
+                // The leftover may be worth nothing, which the vault refuses to redeem.
+                _expect(reason);
+            }
+        }
+        _checkRoundTrip(cashBefore, slack, actor, "withdraw round trip");
+    }
+
+    function contribute(uint256 actorSeed, uint256 assets) external {
+        if (core.totalEarnShares() == 0) return;
+        address actor = _actor(actorSeed);
+        assets = bound(assets, 1, _maxDeposit() / 100 + 1);
+        _modeledCheckpoint();
+        FeeState memory before = _feeState();
+        (uint256 a0, uint256 s0,) = _snapshot();
+        asset.mint(actor, assets);
+        vm.prank(actor);
+        try core.contribute(assets) { }
+        catch (bytes memory reason) {
+            _expect(reason);
+            return;
+        }
+        _checkPrice(a0, s0, _checkRewardCheckpoint(before), "contribute");
+    }
+
+    /// @dev Recognizes engine shares already sent to the vault's engine as a reward, with the checkpoint after it
+    ///      modeled as for a contribution.
+    function _absorb(uint256 engineShares_) internal {
+        if (core.totalEarnShares() == 0) return;
+        _modeledCheckpoint();
+        FeeState memory before = _feeState();
+        (uint256 a0, uint256 s0,) = _snapshot();
+        try core.absorbEngineShareSurplus(engineShares_) { }
+        catch (bytes memory reason) {
+            _expect(reason);
+            return;
+        }
+        _checkPrice(a0, s0, _checkRewardCheckpoint(before), "absorb");
+    }
+
+    function gain(uint256 seed) external {
+        _gain(seed);
+    }
+
+    /// @dev A loss is reconciled by the next checkpoint, which runs here so the anchor never trails custody.
+    function lose(uint256 seed) external {
+        if (_lose(seed)) _modeledCheckpoint();
+    }
+
+    function warp(uint256 elapsed) external {
+        vm.warp(block.timestamp + bound(elapsed, 1, 120 days));
+        _afterWarp();
+    }
+
+    function checkpoint() external {
+        _modeledCheckpoint();
+    }
+
+    function claim(uint256 recipientSeed, uint256 amount) external {
+        address recipient = recipients[recipientSeed % 3];
+        uint256 claimable = fees.claimableEarnShares(recipient);
+        if (claimable == 0) return;
+        amount = bound(amount, 1, claimable);
+        uint256 totalBefore = fees.totalClaimableEarnShares();
+        vm.prank(recipient);
+        fees.claim(recipient, amount);
+        if (fees.totalClaimableEarnShares() != totalBefore - amount) _fail("claim moved the total by another amount");
+    }
+
+    // Checks.
+
+    /// @dev Runs one explicit checkpoint and checks it against the model: the accrual, each slot's fee with its
+    ///      carried remainder, the fee EarnShare minted and each recipient's credit, the moved high-water mark, and
+    ///      that the post-fee value per EarnShare stays at or above the old mark.
+    ///      A charging checkpoint can leave a little chargeable accrual behind (fee EarnShare rounds down, so the
+    ///      holders keep a fraction of the fee's value), so it repeats until a checkpoint charges nothing.
+    function _modeledCheckpoint() internal {
+        for (uint256 i = 0; i < 4; i++) {
+            if (!_modeledCheckpointOnce()) return;
+        }
+    }
+
+    function _modeledCheckpointOnce() internal returns (bool charged) {
+        FeeState memory s = _feeState();
+        uint256 previewShares = fees.previewAccruedFees().totalFeeEarnShares;
+        bool modeled = s.supply != 0 && !fees.feeBaselinesPending() && fees.feesActive();
+        try core.accrueFees() returns (uint256, uint256 feeEarnShares) {
+            if (feeEarnShares != previewShares) _fail("checkpoint minted other fee EarnShare than previewed");
+            if (modeled) return _compare(_model(s), s, feeEarnShares);
+            if (fees.totalClaimableEarnShares() != s.totalClaimable) _fail("unmodeled checkpoint charged fees");
+        } catch (bytes memory reason) {
+            if (bytes4(reason) != EarnVault.ExceedsMaxEarnShares.selector) _record(reason);
+        }
+    }
+
+    function _compare(Model memory m, FeeState memory s, uint256 feeEarnShares) internal returns (bool) {
+        if (!m.charges) {
+            if (feeEarnShares != 0 || fees.totalClaimableEarnShares() != s.totalClaimable) {
+                _fail("checkpoint charged accrual the model leaves waiting");
+            }
+            if (fees.highWaterMark() != s.mark) _fail("non-charging checkpoint moved the high-water mark");
+            return false;
+        }
+        if (m.capped) _capped(m, s);
+        if (feeEarnShares != m.feeEarnShares) _fail("fee EarnShare differs from the model");
+        for (uint256 i = 0; i < 3; i++) {
+            uint256 credited = fees.claimableEarnShares(recipients[i]) - s.claimable[i];
+            if (credited != m.earnShares[i]) _fail("a recipient's fee EarnShare differs from the model");
+        }
+        if (fees.totalClaimableEarnShares() != s.totalClaimable + feeEarnShares) {
+            _fail("total claimable moved by other than the fee EarnShare minted");
+        }
+        _ledger(m, s);
+        _checkMark(m, s, feeEarnShares);
+        chargingCheckpoints += 1;
+        return true;
+    }
+
+    /// @dev Each slot's whole fee assets plus its carried remainder equal the exact fee owed to it, so the rounding
+    ///      never charges ahead of the exact fee: the carry is only ever a debt to the recipient below one unit.
+    function _ledger(Model memory m, FeeState memory s) internal {
+        uint64 configId = fees.currentFeeConfigId();
+        uint8[3] memory slots = [0, 1, 4];
+        for (uint256 i = 0; i < 3; i++) {
+            owedBps[slots[i]] += m.slotOwedBps[i];
+            chargedAssets[slots[i]] += m.feeAssets[i];
+            uint256 remainder = fees.feeRemainder(configId, slots[i]);
+            if (chargedAssets[slots[i]] * BPS > owedBps[slots[i]]) _fail("a slot was charged more than its exact fee");
+            if (remainder != s.remainders[i] + m.slotOwedBps[i] - m.feeAssets[i] * BPS) {
+                _fail("a slot's carried remainder differs from the model");
+            }
+            if (!m.capped && remainder >= BPS) _fail("an uncapped slot carries a whole unit");
+        }
+    }
+
+    function _checkMark(Model memory m, FeeState memory s, uint256 feeEarnShares) internal {
+        uint256 supplyAfter = s.supply + feeEarnShares;
+        uint256 mark = fees.highWaterMark();
+        uint256 postFee = Math.mulDiv(s.assets, valueScale, supplyAfter, Math.Rounding.Ceil);
+        // Fees never take the value per EarnShare below the high-water mark they were charged above.
+        if (postFee < s.mark) _fail("fee checkpoint took the value per EarnShare below the old high-water mark");
+        if (mark > postFee) _fail("high-water mark above the post-fee value");
+        // The new mark values the post-fee supply at no less than the old mark's value plus the charged accrual.
+        if (mark * supplyAfter < s.mark * s.supply + m.accrual * valueScale) {
+            _fail("high-water mark moved by less than the charged accrual");
+        }
+        uint256 target = _targetAt(s.base, s.startedAt);
+        uint256 expectedBase = mark > target ? mark : s.base;
+        if (fees.targetBase() != expectedBase) _fail("target base differs from the model");
+    }
+
+    /// @dev Models the second checkpoint of a contribution: the assets after it over the supply before it. Returns
+    ///      the fee EarnShare it minted.
+    function _checkRewardCheckpoint(FeeState memory s) internal returns (uint256 feeEarnShares) {
+        feeEarnShares = core.totalEarnShares() - s.supply;
+        if (s.supply == 0 || !fees.feesActive() || fees.feeBaselinesPending()) return feeEarnShares;
+        s.assets = core.totalAssets();
+        _compare(_model(s), s, feeEarnShares);
+    }
+
+    function _afterPrincipalAction(uint256 a0, uint256 s0, uint256 c0, string memory label) internal {
+        // The action's own checkpoint follows the explicit one in the same block, so it charges nothing.
+        if (fees.totalClaimableEarnShares() != c0) _fail(string.concat(label, " charged fees after a checkpoint"));
+        _checkPrice(a0, s0, 0, label);
+    }
+
+    /// @dev Value per EarnShare from the vault's own views, counting fee EarnShare a checkpoint would mint, may fall
+    ///      only by rounding worth less than one engine share and one asset unit across the supply after the action:
+    ///      the vault floors an entry's managed share count and the engine floors its valuation. Losses are exempt,
+    ///      and fee checkpoints are checked against the high-water mark instead, so fee EarnShare an action's own
+    ///      checkpoint minted (`feeEarnShares`, which can charge accrual that was still waiting) is left out.
+    function _checkPrice(uint256 a0, uint256 s0, uint256 feeEarnShares, string memory label) internal {
+        if (s0 == 0) return;
+        (uint256 a1, uint256 s1,) = _snapshot();
+        s1 -= feeEarnShares;
+        if (s1 == 0) return;
+        uint256 tolerance = IEarnEngine(engine).valueOf(2) + 2;
+        if (Math.mulDiv(a1 + tolerance, s0, s1) < a0) _fail(string.concat(label, " lowered the value per EarnShare"));
+    }
+
+    /// @dev `cashBefore` is the actor's balance holding the deposit, so the trip returned more than it put in
+    ///      exactly when the balance ends above it.
+    function _checkRoundTrip(uint256 cashBefore, uint256 slack, address actor, string memory label) internal {
+        roundTrips += 1;
+        if (asset.balanceOf(actor) > cashBefore + slack) {
+            _fail(string.concat(label, " returned more than the deposit"));
+        }
+    }
+
+    // Model.
+
+    /// @dev The fee math from docs/earn/architecture/fees.md, computed independently: accrual above the mark at the
+    ///      floored value per EarnShare, waiting until it is one value step and one asset unit; fixed fees and the
+    ///      excess fee over the simple-interest target, each with its carried remainder; the fee EarnShare worth the
+    ///      fee assets after the mint, split pro rata rounded down with the last nonzero allocation taking the rest.
+    function _model(FeeState memory s) internal view returns (Model memory m) {
+        uint256 value = Math.mulDiv(s.assets, valueScale, s.supply);
+        if (value <= s.mark || value - s.mark < VALUE_PRECISION) return m;
+        m.accrual = Math.mulDiv(value - s.mark, s.supply, valueScale);
+        if (m.accrual == 0) return m;
+        m.charges = true;
+
+        m.slotOwedBps[0] = m.accrual * FIXED_A_BPS;
+        m.slotOwedBps[1] = m.accrual * FIXED_B_BPS;
+        m.feeAssets[0] = (m.slotOwedBps[0] + s.remainders[0]) / BPS;
+        m.feeAssets[1] = (m.slotOwedBps[1] + s.remainders[1]) / BPS;
+        uint256 fixedFees = m.feeAssets[0] + m.feeAssets[1];
+        if (fixedFees > m.accrual) {
+            // Carried units would charge the fixed fees past the accrual, so they are cut to it and leave nothing
+            // for the excess fee; which slot keeps a unit is read back in {_capped}.
+            m.capped = true;
+            return m;
+        }
+
+        uint256 target = _targetAt(s.base, s.startedAt);
+        uint256 excessBase;
+        if (target < value) {
+            uint256 targetAssets = Math.mulDiv(target, s.supply, valueScale);
+            uint256 afterFixed = s.assets > fixedFees ? s.assets - fixedFees : 0;
+            excessBase = afterFixed > targetAssets ? afterFixed - targetAssets : 0;
+        }
+        if (excessBase > m.accrual - fixedFees) excessBase = m.accrual - fixedFees;
+        m.slotOwedBps[2] = excessBase * EXCESS_BPS;
+        m.feeAssets[2] = (m.slotOwedBps[2] + s.remainders[2]) / BPS;
+
+        m.totalFeeAssets = fixedFees + m.feeAssets[2];
+        if (m.totalFeeAssets > m.accrual) m.totalFeeAssets = m.accrual;
+        _split(m, s.assets, s.supply);
+    }
+
+    /// @dev Fixed fees cut to the accrual: each fixed slot's fee is what its remainder no longer carries, and they sum
+    ///      to the accrual, each at most its uncut fee.
+    function _capped(Model memory m, FeeState memory s) internal {
+        uint64 configId = fees.currentFeeConfigId();
+        uint256 total;
+        for (uint256 i = 0; i < 2; i++) {
+            uint256 carried = s.remainders[i] + m.slotOwedBps[i];
+            uint256 remainder = fees.feeRemainder(configId, uint8(i));
+            if (remainder > carried || (carried - remainder) % BPS != 0) {
+                _fail("a capped slot's remainder moved by other than whole units");
+                return;
+            }
+            uint256 fee = (carried - remainder) / BPS;
+            if (fee > m.feeAssets[i]) _fail("a capped slot was charged more than its uncut fee");
+            m.feeAssets[i] = fee;
+            total += fee;
+        }
+        if (total != m.accrual) _fail("capped fixed fees do not sum to the accrual");
+        m.totalFeeAssets = total;
+        _split(m, s.assets, s.supply);
+    }
+
+    function _split(Model memory m, uint256 assets, uint256 supply) internal pure {
+        if (m.totalFeeAssets == 0 || m.totalFeeAssets >= assets) return;
+        m.feeEarnShares = Math.mulDiv(m.totalFeeAssets, supply, assets - m.totalFeeAssets);
+        uint256 last = 3;
+        for (uint256 i = 0; i < 3; i++) {
+            if (m.feeAssets[i] != 0) last = i;
+        }
+        uint256 assigned;
+        for (uint256 i = 0; i < 3; i++) {
+            if (i == last) {
+                m.earnShares[i] = m.feeEarnShares - assigned;
+            } else if (m.feeAssets[i] != 0) {
+                m.earnShares[i] = Math.mulDiv(m.feeEarnShares, m.feeAssets[i], m.totalFeeAssets);
+                assigned += m.earnShares[i];
+            }
+        }
+    }
+
+    function _targetAt(uint256 base, uint256 startedAt) internal view returns (uint256) {
+        if (base == 0 || block.timestamp <= startedAt) return base;
+        return base + base * TARGET_BPS / BPS * (block.timestamp - startedAt) / YEAR;
+    }
+
+    // Helpers.
+
+    function _feeState() internal view returns (FeeState memory s) {
+        s.supply = core.totalEarnShares();
+        s.assets = s.supply == 0 ? 0 : core.totalAssets();
+        s.mark = fees.highWaterMark();
+        s.base = fees.targetBase();
+        s.startedAt = fees.targetStartedAt();
+        uint64 configId = fees.currentFeeConfigId();
+        s.remainders = [fees.feeRemainder(configId, 0), fees.feeRemainder(configId, 1), fees.feeRemainder(configId, 4)];
+        for (uint256 i = 0; i < 3; i++) {
+            s.claimable[i] = fees.claimableEarnShares(recipients[i]);
+        }
+        s.totalClaimable = fees.totalClaimableEarnShares();
+    }
+
+    /// @dev The vault's assets, its supply with the fee EarnShare a checkpoint would mint, and the total claimable.
+    function _snapshot() internal view returns (uint256 assets, uint256 supply, uint256 claimable) {
+        supply = core.totalEarnShares() + fees.previewAccruedFees().totalFeeEarnShares;
+        assets = core.totalEarnShares() == 0 ? 0 : core.totalAssets();
+        claimable = fees.totalClaimableEarnShares();
+    }
+
+    function _previewRedeem(uint256 shares) internal view returns (uint256) {
+        try core.previewRedeem(shares) returns (uint256 assets) {
+            return assets;
+        } catch {
+            return 0;
+        }
+    }
+
+    function _tryDeposit(address actor, uint256 assets) internal returns (uint256 minted) {
+        vm.prank(actor);
+        try core.deposit(assets, actor, 1) returns (uint256 earnShares) {
+            minted = earnShares;
+        } catch (bytes memory reason) {
+            _expect(reason);
+        }
+    }
+
+    function _actor(uint256 seed) internal view returns (address) {
+        return actors[seed % 3];
+    }
+
+    function _expect(bytes memory reason) internal {
+        bytes4 selector = bytes4(reason);
+        if (
+            reason.length >= 4
+                && (selector == EarnVault.InsufficientOutput.selector
+                    || selector == EarnVault.ExcessiveConversionLoss.selector
+                    || selector == EarnVault.ExceedsMaxEarnShares.selector
+                    || selector == EarnVault.ActiveSupplyWithoutBacking.selector
+                    || selector == EarnVault.ResidualBacking.selector
+                    || selector == EarnVault.RewardRateLimitExceeded.selector
+                    || selector == EarnVault.InsufficientEngineShareSurplus.selector
+                    || _engineAllows(reason))
+        ) return;
+        _record(reason);
+    }
+
+    function _record(bytes memory reason) internal {
+        _fail(string.concat("unexpected revert ", vm.toString(reason)));
+    }
+
+    function _fail(string memory reason) internal {
+        if (bytes(violation).length == 0) violation = reason;
+    }
+}
