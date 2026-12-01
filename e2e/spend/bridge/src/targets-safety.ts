@@ -198,7 +198,42 @@ export function routerTransition(options: {
         : undefined
   if (!revoke) return undefined
   const grant = gatewayOpen ? 'setAllowedAccount' : 'setGateway'
-  return `Router role transition requires the Zone admin: call ${revoke}(${router}, false), then ${grant}(${router}, true) on portal ${portal}; no roles were changed by this run`
+  const held = gatewayOpen
+    ? 'is a callback gateway but the gateway is open'
+    : 'is admitted but the gateway is closed'
+  return `router ${router} ${held}: the Zone admin must call ${revoke}(${router}, false), then ${grant}(${router}, true) on portal ${portal} (--admit never revokes a role)`
+}
+
+/** A Portal role the run can grant the router or an account it acts with. */
+export type PortalGrant = {
+  account: Address
+  functionName: 'setAllowedAccount' | 'setGateway'
+  what: string
+}
+
+/**
+ * The grants `--admit` may send and the BLOCKED reason for each missing role. A router role transition
+ * blocks too, and the router's own grant waits for it: the run never revokes a role.
+ */
+export function portalBlockers<const grant extends PortalGrant>(options: {
+  grants: readonly grant[]
+  portal: Address
+  router: Address
+  transition: string | undefined
+  zoneId: number
+}) {
+  const { portal, router, transition, zoneId } = options
+  const grants = options.grants.filter(
+    (grant) => !transition || getAddress(grant.account) !== getAddress(router),
+  )
+  const blocked = [
+    ...(transition ? [transition] : []),
+    ...grants.map(
+      (grant) =>
+        `${grant.what}: the Zone ${zoneId} admin must call ${grant.functionName}(${grant.account}, true) on portal ${portal} (or rerun with --admit and ZONE_ADMIN_PRIVATE_KEY)`,
+    ),
+  ]
+  return { blocked, grants }
 }
 
 /** A successful read proving wrong ownership differs from an unavailable Safe RPC read. */

@@ -124,9 +124,12 @@ queue it shares with the deploy and release workflows. Its summary lists each ca
 it uploads `e2e/.results/` as an artifact. For `profiles/e2e-moderato/profile.json` with no
 `--group` or `--validate-only`, it also runs the testnet
 [Bridge card E2E](../spend/bridge/README.md) (`pnpm --filter e2e bridge:moderato`) in the same
-queue, with `END_USER_PRIVATE_KEY` as the cardholder and no SpenderFactory governance key. It never
-passes `--admit`: a Portal role the run lacks fails the job as blocked and lists the grant in the
-summary. Without `END_USER_PRIVATE_KEY` the job reports blocked and passes.
+queue, with `END_USER_PRIVATE_KEY` as the cardholder. It holds no SpenderFactory governance key, so
+when the profile's Earn vault is not yet allowed for the program (after a redeploy) the run skips the
+Earn steps with a warning; allow the vault with a local run that sets
+`BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY`. It never passes `--admit`: a Portal role the run lacks, or a router role left from the
+Portal's previous mode, fails the job as blocked and lists the calls in the summary. Without
+`END_USER_PRIVATE_KEY` the job reports blocked and passes.
 
 `--local` deploys the profile on the disposable stack through the shared lifecycle, replacing only
 external dependencies (chain, venue or engine, TIP-403 policy, Zone ID, router assets and pool) with
