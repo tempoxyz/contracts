@@ -607,6 +607,40 @@
         "SingleZoneEarnRouter.supportsFlow"
       ]
     },
+    "UpshiftEngine": {
+      "accepted": {},
+      "file": "src/earn/engines/upshift/UpshiftEngine.sol",
+      "verified": [
+        "UpshiftEngine._contextSuffixLength",
+        "UpshiftEngine._msgData",
+        "UpshiftEngine._requireSharesLeft",
+        "UpshiftEngine.acceptOwnership",
+        "UpshiftEngine.asset",
+        "UpshiftEngine.cancelRedeem",
+        "UpshiftEngine.constructor",
+        "UpshiftEngine.deposit",
+        "UpshiftEngine.depositHeld",
+        "UpshiftEngine.getClaim",
+        "UpshiftEngine.initializeEarnVault",
+        "UpshiftEngine.isFeeValuationFresh",
+        "UpshiftEngine.name",
+        "UpshiftEngine.owner",
+        "UpshiftEngine.pendingOwner",
+        "UpshiftEngine.previewRedeem",
+        "UpshiftEngine.redeem",
+        "UpshiftEngine.renounceOwnership",
+        "UpshiftEngine.requestRedeem",
+        "UpshiftEngine.setMaxNavAge",
+        "UpshiftEngine.settleRedeem",
+        "UpshiftEngine.shareScale",
+        "UpshiftEngine.supportsInterface",
+        "UpshiftEngine.symbol",
+        "UpshiftEngine.totalAssets",
+        "UpshiftEngine.totalShares",
+        "UpshiftEngine.transferOwnership",
+        "UpshiftEngine.valueOf"
+      ]
+    },
     "VedaEngine": {
       "accepted": {},
       "file": "src/earn/engines/veda/VedaEngine.sol",
