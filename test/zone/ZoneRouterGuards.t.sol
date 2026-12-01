@@ -8,7 +8,7 @@ import { ZoneRouter } from "../../src/zone/ZoneRouter.sol";
 import { ISpender } from "../../src/interfaces/zone/ISpender.sol";
 import { ZONE_MESSENGER_ADDRESS } from "../../src/interfaces/external/tempo/IZone.sol";
 import { SingleZoneEarnRouter } from "../../src/earn/router/SingleZoneEarnRouter.sol";
-import { EarnRouterTestBase } from "../earn/helpers/EarnRouterTestBase.sol";
+import { EarnRouterTestBase, IRouterPropAMMPool } from "../earn/helpers/EarnRouterTestBase.sol";
 import { MemoMockToken } from "../earn/helpers/PropAMMEngineMocks.sol";
 import { HostileEarnVault, MessengerRelay } from "../earn/router/RouterHostileMocks.sol";
 
@@ -273,6 +273,16 @@ contract ZoneRouterGuardsTest is EarnRouterTestBase {
         new ZoneRouter(mode);
 
         new ZoneRouter(_convertingMode(pool));
+    }
+
+    /// @dev A minimum above the input fails before the pool is asked: a paused pool's own error never surfaces.
+    function testConversionMinimumAboveTheInputFailsBeforeThePool() public {
+        IRouterPropAMMPool pool = _routerPool(address(alternate), address(assetA));
+        router = SingleZoneEarnRouter(address(new ZoneRouter(_convertingMode(address(pool)))));
+        pool.setTakerAllowed(address(router), true);
+        pool.setRecipientAllowed(address(router), true);
+        pool.pause();
+        _expectDepositRevert(ONE + 1, 0, abi.encodeWithSelector(ZoneRouter.InsufficientOutput.selector));
     }
 
     function testConstructorRequiresAVaultWithBothTokens() public {
