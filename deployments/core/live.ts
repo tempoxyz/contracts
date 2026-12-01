@@ -16,13 +16,16 @@ import {
   type PublicClient,
 } from 'viem'
 
+import { Addresses } from 'viem/tempo'
+
 import { earnFeesAbi, earnVaultAbi } from '../abis/index.js'
 import { redactRpcCredentials } from '../chain/rpc-credentials.js'
 import { configuredRpcTransport, rpcConfiguration, sanitizedDiagnostic } from '../chain/runtime.js'
 import { hostedEnvironment, hostedEnvironments, type HostedEnvironment } from '../chain/tempo.js'
 import { capabilityModules } from '../modules/index.js'
-import type { LiveStateCheck } from '../modules/module.js'
+import { liveStateCheck, type LiveStateCheck } from '../modules/module.js'
 import {
+  loadEarnProfile,
   loadEarnProfileBundle,
   loadReviewedDeploymentIdentity,
   profileDeploymentPath,
@@ -47,7 +50,7 @@ import type { EarnDeploymentProfile } from './profile.js'
 
 export type LiveStateClient = Pick<
   PublicClient,
-  'getBlock' | 'getChainId' | 'getCode' | 'getStorageAt' | 'readContract'
+  'getBlock' | 'getBlockNumber' | 'getChainId' | 'getCode' | 'getStorageAt' | 'readContract'
 >
 
 /** One committed profile with its record, and the addresses every earlier version of it held. */
@@ -60,25 +63,19 @@ export type LiveStateProfile = {
 const erc1967ImplementationSlot =
   '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc' as const
 
-/** Runs one check, turning a failed read into a failed check rather than an aborted run. */
-async function check(
-  subject: string,
-  property: string,
-  read: () => Promise<readonly string[]>,
-): Promise<LiveStateCheck> {
-  try {
-    const problems = await read()
-    return problems.length === 0
-      ? { subject, check: property, ok: true }
-      : { subject, check: property, ok: false, detail: problems.join('; ') }
-  } catch (error) {
-    return {
-      subject,
-      check: property,
-      ok: false,
-      detail: `read failed: ${redactRpcCredentials(sanitizedDiagnostic(error), '', process.env)}`,
-    }
-  }
+/** EIP-1167 minimal proxy runtime, capturing the implementation it delegates to. */
+const minimalProxy = /^0x363d3d373d3d3d363d73([0-9a-f]{40})5af43d82803e903d91602b57fd5bf3$/
+
+const check = liveStateCheck
+
+/** Reports a value without judging it; only a failed read fails. */
+async function report(subject: string, property: string, read: () => Promise<string>) {
+  let detail: string | undefined
+  const result = await check(subject, property, async () => {
+    detail = await read()
+    return []
+  })
+  return result.ok ? { ...result, detail } : result
 }
 
 /** The RPC serves the network, and its genesis is the one each record was deployed on. */
@@ -95,19 +92,28 @@ export function chainChecks(
     ...profiles.map(({ profile, record }) =>
       check(profile.id, 'the chain has the recorded genesis', async () => {
         const { hash } = await client.getBlock({ blockNumber: 0n })
-        return hash === record.target.genesisHash ? [] : [`genesis ${hash}`]
+        return hash?.toLowerCase() === record.target.genesisHash.toLowerCase()
+          ? []
+          : [`genesis ${hash}`]
       }),
     ),
   ]
 }
 
 /**
- * The EarnVault's accounting invariants: its EarnShare supply converts exactly to its engine
- * shares, it holds no asset, and it and its EarnFees each hold one of the EarnShare units the
- * vault locks out of its active supply, EarnFees on top of every recorded claim. An
- * implementation from before the locked units locks none, and then each holds none.
+ * The EarnVault's accounting invariants, all read at `blockNumber`: its EarnShare supply converts
+ * exactly to its engine shares, and it and its EarnFees each hold at least one of the EarnShare
+ * units the vault locks out of its active supply, EarnFees on top of every recorded claim. Anyone
+ * can send either more, which neither can move out, so only these lower bounds are checked, and
+ * the asset the vault holds (its gas residue, or a transfer) is reported. An implementation from
+ * before the locked units locks none.
  */
-export function vaultChecks(client: LiveStateClient, id: string, record: EarnDeploymentRecord) {
+export function vaultChecks(
+  client: LiveStateClient,
+  id: string,
+  record: EarnDeploymentRecord,
+  blockNumber: bigint,
+) {
   const { earnVault, earnFees, earnShare, asset } = record.addresses
   if (!earnVault || !earnFees || !earnShare || !asset) return []
   const subject = `${id} earnVault ${earnVault}`
@@ -117,25 +123,35 @@ export function vaultChecks(client: LiveStateClient, id: string, record: EarnDep
       abi: erc20Abi,
       functionName: 'balanceOf',
       args: [account],
+      blockNumber,
     })
   // Each of the vault and EarnFees holds half of what the vault locks: one unit each, or none.
   const residue = (async () => {
     const [supply, active] = await Promise.all([
-      client.readContract({ address: earnShare, abi: erc20Abi, functionName: 'totalSupply' }),
+      client.readContract({
+        address: earnShare,
+        abi: erc20Abi,
+        functionName: 'totalSupply',
+        blockNumber,
+      }),
       client.readContract({
         address: earnVault,
         abi: earnVaultAbi,
         functionName: 'totalEarnShares',
+        blockNumber,
       }),
     ])
     return supply - active
   })()
+  // Settled by each check that awaits it, so a failed read never goes unhandled.
+  residue.catch(() => undefined)
   return [
     check(subject, 'isAccountingAligned()', async () =>
       (await client.readContract({
         address: earnVault,
         abi: earnVaultAbi,
         functionName: 'isAccountingAligned',
+        blockNumber,
       }))
         ? []
         : ['not aligned'],
@@ -144,17 +160,14 @@ export function vaultChecks(client: LiveStateClient, id: string, record: EarnDep
       const locked = await residue
       return locked === 2n || locked === 0n ? [] : [`locks ${locked}`]
     }),
-    check(subject, 'holds no asset', async () => {
-      const held = await balance(asset, earnVault)
-      return held === 0n ? [] : [`holds ${held}`]
-    }),
-    check(subject, 'holds exactly its locked EarnShare unit', async () => {
+    report(subject, 'asset held (reported only)', async () => `${await balance(asset, earnVault)}`),
+    check(subject, 'holds at least its locked EarnShare unit', async () => {
       const [held, locked] = await Promise.all([balance(earnShare, earnVault), residue])
-      return held === locked / 2n ? [] : [`holds ${held}, locked supply ${locked}`]
+      return held >= locked / 2n ? [] : [`holds ${held}, locked supply ${locked}`]
     }),
     check(
       `${id} earnFees ${earnFees}`,
-      'holds totalClaimableEarnShares() + its locked EarnShare unit',
+      'holds at least totalClaimableEarnShares() + its locked EarnShare unit',
       async () => {
         const [held, claimable, locked] = await Promise.all([
           balance(earnShare, earnFees),
@@ -162,10 +175,11 @@ export function vaultChecks(client: LiveStateClient, id: string, record: EarnDep
             address: earnFees,
             abi: earnFeesAbi,
             functionName: 'totalClaimableEarnShares',
+            blockNumber,
           }),
           residue,
         ])
-        return held === claimable + locked / 2n
+        return held >= claimable + locked / 2n
           ? []
           : [`holds ${held}, claimable ${claimable}, locked supply ${locked}`]
       },
@@ -219,6 +233,18 @@ export function recordRuntimeChecks(
               }),
             ]
           : []),
+        ...(source.kind === 'minimal-proxy' && proxy
+          ? [
+              check(subject, `delegates to implementation ${source.implementation}`, async () => {
+                const code = (await client.getCode({ address: proxy }))?.toLowerCase() ?? '0x'
+                const implementation = minimalProxy.exec(code)?.[1]
+                return implementation &&
+                  getAddress(`0x${implementation}`) === getAddress(source.implementation)
+                  ? []
+                  : [`runtime ${code === '0x' ? 'missing' : 'is not an EIP-1167 clone of it'}`]
+              }),
+            ]
+          : []),
         check(subject, `implementation ${source.implementation} runs its recorded code`, async () =>
           matches(await codeHash(source.implementation), source.implementationCodeHash),
         ),
@@ -259,6 +285,18 @@ export async function releaseRuntimeChecks(
     // The core release's implementations are found through the EarnFactory bound to them.
     if (kind === 'core') {
       const implementations = await readEarnFactory(client, address).catch(() => undefined)
+      checks.push(
+        check(
+          `${network.id} release ${released.name} ${address}`,
+          `uses TIP-20 factory ${getAddress(Addresses.tip20Factory)}`,
+          async () => {
+            const { tip20Factory } = await readEarnFactory(client, address)
+            return tip20Factory === getAddress(Addresses.tip20Factory)
+              ? []
+              : [`uses ${tip20Factory}`]
+          },
+        ),
+      )
       const at: Readonly<Record<string, Address | undefined>> = {
         EarnVault: implementations?.earnVaultImplementation,
         EarnFees: implementations?.earnFeesImplementation,
@@ -286,6 +324,8 @@ export async function runLiveState(options: {
   compile: (contract: string) => CompiledRuntimeCode
 }) {
   const { client, network, profiles } = options
+  // Vault checks compare several reads, so all of them read one block.
+  const blockNumber = await client.getBlockNumber()
   const current = new Set(
     profiles.flatMap(({ record }) =>
       Object.values(record.addresses).flatMap((address) => (address ? [getAddress(address)] : [])),
@@ -296,7 +336,7 @@ export async function runLiveState(options: {
     ...(await releaseRuntimeChecks(client, network, options.compile)),
     ...profiles.flatMap(({ profile, record }) => [
       ...recordRuntimeChecks(client, profile.id, record),
-      ...vaultChecks(client, profile.id, record),
+      ...vaultChecks(client, profile.id, record, blockNumber),
     ]),
   ]
   const capabilities = profiles.flatMap(({ profile, record, earlier }) =>
@@ -318,11 +358,13 @@ export async function runLiveState(options: {
 }
 
 /**
- * The addresses each committed version of a record held, newest first, read from git history. A
- * shallow clone lacks the routers earlier deployments replaced, so it is refused.
+ * The addresses each committed version of a record held on the record's own chain and genesis,
+ * newest first, read from git history across renames. A shallow clone lacks the routers earlier
+ * deployments replaced, so it is refused, and a version git cannot read fails the run.
  */
 export function earlierRecordAddresses(
   recordPath: string,
+  target: Pick<EarnDeploymentRecord['target'], 'chainId' | 'genesisHash'>,
   git: (args: readonly string[], cwd: string) => string = runGit,
 ) {
   const cwd = dirname(recordPath)
@@ -331,17 +373,44 @@ export function earlierRecordAddresses(
       'The live-state check reads earlier deployment records from git history; fetch the full history (git fetch --unshallow)',
     )
   const top = git(['rev-parse', '--show-toplevel'], cwd).trim()
-  const path = relative(top, recordPath)
-  const commits = git(['log', '--format=%H', '--', path], top).split('\n').filter(Boolean)
-  return commits.flatMap((commit) => {
+  // Each commit that added or changed the record, with the path it had there.
+  const versions = git(
+    [
+      'log',
+      '--follow',
+      '--diff-filter=d',
+      '--format=%x00%H',
+      '--name-only',
+      '--',
+      relative(top, recordPath),
+    ],
+    top,
+  )
+    .split('\0')
+    .flatMap((entry) => {
+      const [commit, path] = entry.split('\n').filter(Boolean)
+      return commit && path ? [{ commit, path }] : []
+    })
+  return versions.flatMap(({ commit, path }) => {
+    const text = git(['show', `${commit}:${path}`], top)
     let document: unknown
     try {
-      document = JSON.parse(git(['show', `${commit}:${path}`], top))
+      document = JSON.parse(text)
     } catch {
-      // A commit that deleted the record holds no version of it.
+      // A committed version that is not JSON names no address.
       return []
     }
-    const addresses = (document as { addresses?: unknown } | null)?.addresses
+    const version = document as {
+      addresses?: unknown
+      target?: { chainId?: unknown; genesisHash?: unknown }
+    } | null
+    if (
+      version?.target?.chainId !== target.chainId ||
+      typeof version.target.genesisHash !== 'string' ||
+      version.target.genesisHash.toLowerCase() !== target.genesisHash.toLowerCase()
+    )
+      return []
+    const { addresses } = version
     if (typeof addresses !== 'object' || addresses === null) return []
     return [
       Object.fromEntries(
@@ -363,18 +432,21 @@ export function loadLiveStateProfiles(
   network: HostedEnvironment,
   trustedIdentities: readonly ReviewedDeploymentIdentity[] = [],
 ): LiveStateProfile[] {
-  return readdirSync(directory, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => resolve(directory, entry.name, 'profile.json'))
-    .filter((path) => existsSync(path) && existsSync(profileDeploymentPath(path)))
-    .sort()
-    .map((path) => loadBundle(path, trustedIdentities))
-    .filter(({ profile }) => hostedEnvironment(profile.chainId)?.id === network.id)
-    .map(({ profile, record, recordPath }) => ({
-      profile,
-      record,
-      earlier: earlierRecordAddresses(recordPath),
-    }))
+  return (
+    readdirSync(directory, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => resolve(directory, entry.name, 'profile.json'))
+      .filter((path) => existsSync(path) && existsSync(profileDeploymentPath(path)))
+      .sort()
+      // Another network's profile never stops this network's checks.
+      .filter((path) => hostedEnvironment(loadEarnProfile(path).chainId)?.id === network.id)
+      .map((path) => loadBundle(path, trustedIdentities))
+      .map(({ profile, record, recordPath }) => ({
+        profile,
+        record,
+        earlier: earlierRecordAddresses(recordPath, record.target),
+      }))
+  )
 }
 
 function loadBundle(path: string, trustedIdentities: readonly ReviewedDeploymentIdentity[]) {
@@ -411,6 +483,19 @@ export function liveStateSummary(network: string, checks: readonly LiveStateChec
   ].join('\n')
 }
 
+/**
+ * The RPC one network is read through: `TEMPO_RPC_URL` with its credentials when set, else the
+ * network's public RPC, which never receives those credentials.
+ */
+export function networkRpc(
+  environment: Readonly<Record<string, string | undefined>>,
+  network: Pick<HostedEnvironment, 'rpcUrl'>,
+) {
+  return environment.TEMPO_RPC_URL
+    ? rpcConfiguration('TEMPO', environment)
+    : rpcConfiguration('TEMPO', {}, network.rpcUrl)
+}
+
 const usage =
   'Usage: pnpm live-state [--network <id>]... [--profiles <directory>] [--trusted-identity <path>]... [--summary <file>]'
 
@@ -438,6 +523,9 @@ export async function main(
     console.log(usage)
     return
   }
+  for (const [flag, value] of Object.entries(values))
+    if (value === '' || (Array.isArray(value) && value.includes('')))
+      throw new Error(`--${flag} requires a value`)
   const ids = values.network ?? Object.keys(hostedEnvironments)
   const networks = ids.map((id) => {
     if (!Object.hasOwn(hostedEnvironments, id))
@@ -448,6 +536,7 @@ export async function main(
     throw new Error('TEMPO_RPC_URL serves one network; select it with --network')
   const cwd = process.env.INIT_CWD ?? process.cwd()
   const directory = values.profiles ? resolve(cwd, values.profiles) : resolve(root, 'profiles')
+  const summaryPath = values.summary && resolve(cwd, values.summary)
   const trusted = (values['trusted-identity'] ?? []).map((path) =>
     loadReviewedDeploymentIdentity(resolve(cwd, path)),
   )
@@ -459,8 +548,8 @@ export async function main(
   }
   let failed = 0
   for (const network of networks) {
-    const rpc = rpcConfiguration('TEMPO', process.env, network.rpcUrl)
-    const client = createPublicClient({ transport: configuredRpcTransport(rpc) })
+    const rpc = networkRpc(process.env, network)
+    const client = createPublicClient({ transport: configuredRpcTransport(rpc), ccipRead: false })
     const checks = await runLiveState({
       client,
       network,
@@ -469,7 +558,7 @@ export async function main(
     })
     const summary = liveStateSummary(network.id, checks)
     console.log(summary)
-    if (values.summary) appendFileSync(values.summary, `${summary}\n`)
+    if (summaryPath) appendFileSync(summaryPath, `${summary}\n`)
     failed += checks.filter(({ ok }) => !ok).length
   }
   if (failed > 0) {

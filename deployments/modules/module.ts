@@ -12,6 +12,8 @@ import type {
 import type { profileStack } from '../core/profile-stack.js'
 import type { AuthorityDependencies, AuthorityOptions } from '../../deployments/modules/signer.js'
 import type { LatestBlockClient } from '../chain/inspect.js'
+import { redactRpcCredentials } from '../chain/rpc-credentials.js'
+import { sanitizedDiagnostic } from '../chain/runtime.js'
 
 /** The core profile fields plus one slice's own fields: everything a slice reads. */
 export type SliceProfile<Fields extends object> = CoreProfile & Fields
@@ -171,6 +173,26 @@ export type LiveStateCheck = {
   ok: boolean
   /** What was read instead, when the property does not hold. */
   detail?: string | undefined
+}
+
+/**
+ * Runs one live-state check: `read` returns what breaks the property, and a failed read becomes a
+ * failed check with a redacted message rather than an aborted run.
+ */
+export async function liveStateCheck(
+  subject: string,
+  check: string,
+  read: () => Promise<readonly string[]>,
+): Promise<LiveStateCheck> {
+  try {
+    const problems = await read()
+    return problems.length === 0
+      ? { subject, check, ok: true }
+      : { subject, check, ok: false, detail: problems.join('; ') }
+  } catch (error) {
+    const message = redactRpcCredentials(sanitizedDiagnostic(error), '', process.env)
+    return { subject, check, ok: false, detail: `read failed: ${message}` }
+  }
 }
 
 /**

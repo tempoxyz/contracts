@@ -1,4 +1,4 @@
-import { getAddress, type Address } from 'viem'
+import { getAddress, zeroAddress, type Address } from 'viem'
 import { describe, expect, test } from 'vitest'
 
 import { zonePortalRole } from '../../../chain/zone.js'
@@ -61,10 +61,7 @@ const checks = (values: Record<string, unknown>, bound?: Address) =>
     portal,
     replaced: [old],
     portals: [portal],
-    boundPool: async () => {
-      if (!bound) throw new Error('no pool getter')
-      return bound
-    },
+    boundPool: async () => bound ?? zeroAddress,
   })
 
 const failures = async (values: Record<string, unknown>, bound?: Address) =>
@@ -93,6 +90,10 @@ describe('routerGrantChecks', () => {
           "holds no admission on pool 0x000000000000000000000000000000000000000A",
           true,
         ],
+        [
+          "holds no admission on its own pool",
+          true,
+        ],
       ]
     `)
   })
@@ -106,7 +107,7 @@ describe('routerGrantChecks', () => {
     expect(await failures(kept)).toMatchInlineSnapshot(`
       [
         "p earnRouter 0x0000000000000000000000000000000000000002 (replaced) holds no role on Portal 0x000000000000000000000000000000000000000b: holds the callback-gateway role",
-        "p earnRouter 0x0000000000000000000000000000000000000002 (replaced) holds no admission on pool 0x000000000000000000000000000000000000000A: allowed as taker; allowed as recipient",
+        "p earnRouter 0x0000000000000000000000000000000000000002 (replaced) holds no admission on pool 0x000000000000000000000000000000000000000A: allowed as taker on 0x000000000000000000000000000000000000000A; allowed as recipient on 0x000000000000000000000000000000000000000A",
       ]
     `)
   })
@@ -118,7 +119,7 @@ describe('routerGrantChecks', () => {
     })
     expect(await failures(values, otherPool)).toMatchInlineSnapshot(`
       [
-        "p earnRouter 0x0000000000000000000000000000000000000002 (replaced) holds no admission on pool 0x000000000000000000000000000000000000000C: allowed as recipient",
+        "p earnRouter 0x0000000000000000000000000000000000000002 (replaced) holds no admission on its own pool: allowed as recipient on 0x000000000000000000000000000000000000000C",
       ]
     `)
   })
@@ -154,8 +155,52 @@ describe('routerGrantChecks', () => {
           true,
         ],
         [
+          "holds no admission on its own pool",
+          true,
+        ],
+      ]
+    `)
+  })
+})
+
+describe('routerGrantChecks reads', () => {
+  test('fails only the check whose read fails, with every other check still reported', async () => {
+    const { [`${pool}.takerAllowed(${router})`]: _, ...values } = admitted()
+    const results = await routerGrantChecks(client(values), {
+      label: 'p earnRouter',
+      router,
+      pool,
+      portal,
+      replaced: [old],
+      portals: [portal],
+      boundPool: () => Promise.reject(new Error('request timed out')),
+    })
+    expect(results.map(({ check, ok, detail }) => [check, ok, detail])).toMatchInlineSnapshot(`
+      [
+        [
+          "pool 0x000000000000000000000000000000000000000A admits it as taker and its own recipient",
+          false,
+          "read failed: execution reverted: 0x000000000000000000000000000000000000000A.takerAllowed(0x0000000000000000000000000000000000000001)",
+        ],
+        [
+          "Portal 0x000000000000000000000000000000000000000b accepts its callbacks and return deposits",
+          true,
+          undefined,
+        ],
+        [
+          "holds no role on Portal 0x000000000000000000000000000000000000000b",
+          true,
+          undefined,
+        ],
+        [
           "holds no admission on pool 0x000000000000000000000000000000000000000A",
           true,
+          undefined,
+        ],
+        [
+          "holds no admission on its own pool",
+          false,
+          "read failed: request timed out",
         ],
       ]
     `)

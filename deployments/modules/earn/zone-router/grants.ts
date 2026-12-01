@@ -6,7 +6,7 @@ import {
   zoneGatewayDepositsAdmitted,
   zonePortalRole,
 } from '../../../chain/zone.js'
-import type { LiveStateCheck, LiveStateOptions } from '../../module.js'
+import { liveStateCheck, type LiveStateCheck, type LiveStateOptions } from '../../module.js'
 import { poolAdmission } from './steps.js'
 
 type Client = Pick<PublicClient, 'readContract'>
@@ -34,8 +34,9 @@ export function recordedOutputs(
  * Checks who a router's pool and Portal trust: the recorded router holds the pool admission and
  * Portal role its route needs, and each replaced router holds no admission on its own pool or the
  * configured one and no role on any recorded Portal, since replacing a router revokes nothing.
+ * A failed read fails its own check.
  */
-export async function routerGrantChecks(
+export function routerGrantChecks(
   client: Client,
   options: {
     /** Names the output in each check, such as `<profile> earnRouter`. */
@@ -49,8 +50,8 @@ export async function routerGrantChecks(
     replaced: readonly Address[]
     /** Every Portal a current or earlier record names for the router. */
     portals: readonly Address[]
-    /** The pool a router is bound to; a router without one, or without the getter, has none. */
-    boundPool(router: Address): Promise<Address | undefined>
+    /** The pool a router is bound to, zero for none. */
+    boundPool(router: Address): Promise<Address>
   },
 ): Promise<LiveStateCheck[]> {
   const { label, replaced, portals } = options
@@ -62,71 +63,84 @@ export async function routerGrantChecks(
     const subject = `${label} ${router}`
     if (pool)
       checks.push(
-        poolAdmission(client, pool, router).then(({ taker, recipient, resolved }) =>
-          result(subject, `pool ${pool} admits it as taker and its own recipient`, [
-            ...(taker ? [] : ['not a taker']),
-            ...(recipient ? [] : ['not a recipient']),
-            ...(getAddress(resolved) === router ? [] : [`recipient resolves to ${resolved}`]),
-          ]),
+        liveStateCheck(
+          subject,
+          `pool ${pool} admits it as taker and its own recipient`,
+          async () => {
+            const { taker, recipient, resolved } = await poolAdmission(client, pool, router)
+            return [
+              ...(taker ? [] : ['not a taker']),
+              ...(recipient ? [] : ['not a recipient']),
+              ...(getAddress(resolved) === router ? [] : [`recipient resolves to ${resolved}`]),
+            ]
+          },
         ),
       )
     if (portal)
       checks.push(
-        Promise.all([
-          zoneCallbackGatewayRegistered(client, portal, router),
-          zoneGatewayDepositsAdmitted(client, portal, router),
-        ]).then(([gateway, deposits]) =>
-          result(subject, `Portal ${portal} accepts its callbacks and return deposits`, [
-            ...(gateway ? [] : ['not a callback gateway']),
-            ...(deposits ? [] : ['not admitted for return deposits']),
-          ]),
+        liveStateCheck(
+          subject,
+          `Portal ${portal} accepts its callbacks and return deposits`,
+          async () => {
+            const [gateway, deposits] = await Promise.all([
+              zoneCallbackGatewayRegistered(client, portal, router),
+              zoneGatewayDepositsAdmitted(client, portal, router),
+            ])
+            return [
+              ...(gateway ? [] : ['not a callback gateway']),
+              ...(deposits ? [] : ['not admitted for return deposits']),
+            ]
+          },
         ),
       )
+  }
+  // The problems of a pool that still admits `old`.
+  const admission = async (venue: Address, old: Address) => {
+    const [taker, recipient] = await Promise.all(
+      (['takerAllowed', 'recipientAllowed'] as const).map((functionName) =>
+        client.readContract({ address: venue, abi: propAMMPoolAbi, functionName, args: [old] }),
+      ),
+    )
+    return [
+      ...(taker ? [`allowed as taker on ${venue}`] : []),
+      ...(recipient ? [`allowed as recipient on ${venue}`] : []),
+    ]
   }
   for (const old of replaced) {
     const subject = `${label} ${old} (replaced)`
     for (const recorded of portals)
       checks.push(
-        Promise.all(
-          [zonePortalRole.account, zonePortalRole.callbackGateway].map((role) =>
-            client.readContract({
-              address: recorded,
-              abi: zonePortalAbi,
-              functionName: 'hasRole',
-              args: [old, role],
-            }),
-          ),
-        ).then(([account, gateway]) =>
-          result(subject, `holds no role on Portal ${recorded}`, [
+        liveStateCheck(subject, `holds no role on Portal ${recorded}`, async () => {
+          const [account, gateway] = await Promise.all(
+            [zonePortalRole.account, zonePortalRole.callbackGateway].map((role) =>
+              client.readContract({
+                address: recorded,
+                abi: zonePortalAbi,
+                functionName: 'hasRole',
+                args: [old, role],
+              }),
+            ),
+          )
+          return [
             ...(account ? ['holds the account role'] : []),
             ...(gateway ? ['holds the callback-gateway role'] : []),
-          ]),
-        ),
+          ]
+        }),
       )
-    const bound = nonzero(await options.boundPool(old).catch(() => undefined))
-    for (const venue of new Set([pool, bound].flatMap((address) => address ?? [])))
+    if (pool)
       checks.push(
-        Promise.all(
-          (['takerAllowed', 'recipientAllowed'] as const).map((functionName) =>
-            client.readContract({ address: venue, abi: propAMMPoolAbi, functionName, args: [old] }),
-          ),
-        ).then(([taker, recipient]) =>
-          result(subject, `holds no admission on pool ${venue}`, [
-            ...(taker ? ['allowed as taker'] : []),
-            ...(recipient ? ['allowed as recipient'] : []),
-          ]),
-        ),
+        liveStateCheck(subject, `holds no admission on pool ${pool}`, () => admission(pool, old)),
       )
+    checks.push(
+      liveStateCheck(subject, 'holds no admission on its own pool', async () => {
+        const bound = nonzero(await options.boundPool(old))
+        return bound && bound !== pool ? admission(bound, old) : []
+      }),
+    )
   }
   return Promise.all(checks)
 }
 
 function nonzero(address: Address | undefined) {
   return address && getAddress(address) !== zeroAddress ? getAddress(address) : undefined
-}
-
-function result(subject: string, check: string, problems: readonly string[]): LiveStateCheck {
-  return problems.length === 0
-    ? { subject, check, ok: true }
-    : { subject, check, ok: false, detail: problems.join('; ') }
 }

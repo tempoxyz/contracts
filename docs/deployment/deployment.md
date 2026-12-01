@@ -482,23 +482,29 @@ hosted network, with no key or secret. For each network it checks:
 - every shared contract in the [release registry](#releases), compared with this checkout's build
   of it as release deploys compare them: immutable slots zeroed once each immutable's copies agree,
   and compiler metadata removed. The core release also checks the EarnVault and EarnFees
-  implementations its EarnFactory names. A source change merged without a fresh release fails here;
-- every recorded contract's runtime against the record's `runtimeCodeHashes`, and each recorded
-  proxy's implementation and that implementation's code hash;
-- each EarnVault: `isAccountingAligned()`, no asset held, and the vault and its EarnFees each
-  holding one of the two EarnShare units the vault locks out of its active supply, EarnFees on top
-  of `totalClaimableEarnShares()` (an implementation from before the locked units locks none, and
-  then each holds none);
+  implementations its EarnFactory names and its TIP-20 factory. A source change merged without a
+  fresh release fails here;
+- every recorded contract's runtime against the record's `runtimeCodeHashes`, each recorded
+  proxy's implementation (the EarnVault's ERC-1967 slot, the EarnFees EIP-1167 clone's target), and
+  that implementation's code hash;
+- each EarnVault, all at one block: `isAccountingAligned()`, and the vault and its EarnFees each
+  holding at least one of the two EarnShare units the vault locks out of its active supply, EarnFees
+  on top of `totalClaimableEarnShares()` (an implementation from before the locked units locks
+  none). Anyone can send either more, which neither can move out, so these are lower bounds, and
+  the asset the vault holds (its [gas residue](#gas-residue-after-deployment) or a transfer) is
+  reported, not checked;
 - each router a capability records (the `SingleZoneEarnRouter` and the `ZoneRouter`): the recorded
   router holds its pool admission and Portal role, and every router an earlier committed version of
   the record held, unless a current record still holds it, holds no pool admission (on the
   configured pool or its own) and no role on any recorded Portal ([replaced Zone
   routers](#replaced-zone-routers)).
 
-It reads earlier records from git history, so it refuses a shallow clone. Each network is read
-through its public RPC, or through `TEMPO_RPC_URL` (with the optional `TEMPO_RPC_USERNAME` and
-`TEMPO_RPC_PASSWORD`) when one `--network` is selected; errors print without RPC URLs or
-credentials. `--summary <file>` appends a Markdown report, and `--profiles <dir>` with
+It reads earlier records from git history, following renames and keeping only versions on the
+record's chain and genesis, so it refuses a shallow clone and fails when git cannot read a version.
+A read that fails fails its own check. Each network is read through its public RPC, or through
+`TEMPO_RPC_URL` (with the optional `TEMPO_RPC_USERNAME` and `TEMPO_RPC_PASSWORD`, which never
+reach a public RPC) when one `--network` is selected; errors print without RPC URLs or
+credentials, and the client follows no CCIP Read redirects. `--summary <file>` appends a Markdown report, and `--profiles <dir>` with
 `--trusted-identity <path>` checks another repository's profiles
 ([profiles in another repository](../../profiles/README.md#profiles-in-another-repository)).
 
