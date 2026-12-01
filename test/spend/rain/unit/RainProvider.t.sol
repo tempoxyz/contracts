@@ -215,11 +215,24 @@ contract RainProviderTest is RainEnv {
         uint256[] memory pooledIndexes = new uint256[](1);
         pooledIndexes[0] = aliceIndex;
         vm.expectRevert(abi.encodeWithSelector(RainProvider.NotRainCollateral.selector, programCollateral, aliceIndex));
-        new RainProvider(address(rain.factory), new address[](0), new address[](0), pooled, pooledIndexes, true);
+        this.deployRainProvider(address(rain.factory), new address[](0), new address[](0), pooled, pooledIndexes, true);
         pooled[0] = makeAddr("lookalike");
         pooledIndexes[0] = 999;
         vm.expectRevert(abi.encodeWithSelector(RainProvider.NotRainCollateral.selector, pooled[0], 999));
-        new RainProvider(address(rain.factory), new address[](0), new address[](0), pooled, pooledIndexes, true);
+        this.deployRainProvider(address(rain.factory), new address[](0), new address[](0), pooled, pooledIndexes, true);
+    }
+
+    /// @dev Deploys through an external call: a refused deployment reverts only this call, so the test
+    /// goes on to its next check.
+    function deployRainProvider(
+        address factory_,
+        address[] memory tokens,
+        address[] memory vaults,
+        address[] memory pooled,
+        uint256[] memory pooledIndexes,
+        bool pooledAcceptsPublic
+    ) external returns (RainProvider) {
+        return new RainProvider(factory_, tokens, vaults, pooled, pooledIndexes, pooledAcceptsPublic);
     }
 
     /// @notice Pooled collateral without one factory index each is refused at deployment.

@@ -3,6 +3,7 @@ pragma solidity ^0.8.36;
 
 import { ISpenderHandler, SpenderStatus } from "bridge-spender/src/ISpenderHandler.sol";
 import { IFactory } from "bridge-spender/src/lib/IFactory.sol";
+import { SpenderFactoryErrorsAndEvents } from "bridge-spender/src/SpenderFactoryErrorsAndEvents.sol";
 import { SafeTransferLib } from "solady/utils/SafeTransferLib.sol";
 import {
     IZoneFactory as IRouterZoneFactory,
@@ -73,10 +74,17 @@ contract BridgeProgramTest is AccessKeys {
 
     function test_requiresAFactoryAndAClone() public {
         vm.expectRevert(BridgeProvider.ZeroAddress.selector);
-        new BridgeProvider(IBridgeSpenderFactory(address(0)), SPENDER_ID);
-        // Bridge's factory predicts a clone for every ID; one it never created has no code.
-        vm.expectRevert(BridgeProvider.NoClone.selector);
-        new BridgeProvider(IBridgeSpenderFactory(address(bridgeFactory)), keccak256("no such program"));
+        this.deployBridgeProvider(IBridgeSpenderFactory(address(0)), SPENDER_ID);
+        // Bridge's factory refuses an ID it never registered, so no provider binds to a missing clone. The
+        // codeless-clone refusal (`NoClone`) is covered against a mock factory in `BridgeProviderMock.t.sol`.
+        vm.expectRevert(SpenderFactoryErrorsAndEvents.UnknownSpender.selector);
+        this.deployBridgeProvider(IBridgeSpenderFactory(address(bridgeFactory)), keccak256("no such program"));
+    }
+
+    /// @dev Deploys through an external call: a refused deployment reverts only this call, so the test
+    /// goes on to its next check.
+    function deployBridgeProvider(IBridgeSpenderFactory factory_, bytes32 spenderId) external returns (BridgeProvider) {
+        return new BridgeProvider(factory_, spenderId);
     }
 
     /// @notice The program is bound to its clone, and its provider contract reads Bridge's own state as it
