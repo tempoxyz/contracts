@@ -619,6 +619,8 @@ contract EarnFees is IEarnFees {
     /// @notice A recipient claims its own recorded fee EarnShare to any receiver but zero, this contract or the vault.
     /// @custom:ensures to != address(0) && to != address(this) && to != old(earnVault) && earnShares != 0
     /// @custom:ensures !old(_entered) && !_entered
+    /// Not proved: the assert that `totalClaimableEarnShares` drops by exactly `earnShares`. It needs the claim to be
+    /// at most the total, which rests on the per-recipient bound the contract notes leave unproved.
     function claim(address to, uint256 earnShares) external nonReentrant {
         if (to == address(0) || to == address(this) || to == earnVault) revert InvalidFeeClaimReceiver();
         if (earnShares == 0) revert ZeroAmount();
@@ -1256,28 +1258,48 @@ contract EarnFees is IEarnFees {
         /// @custom:invariant remainders[3] == (3 < i ? _specRemainder(configId, 3) : 0)
         /// @custom:invariant remainders[MAX_FIXED_FEE_RECIPIENTS] == 0
         for (uint256 i = 0; i < excess.fixedFeeCount; i++) {
+            /// @custom:reveal _specSlot(packed, i)
             remainders[i] = _remainderAt(packed, i);
         }
+        /// @custom:reveal _specSlot(packed, 4)
         if (excess.enabled) remainders[4] = _remainderAt(packed, 4);
     }
 
     /// @notice Stores the configured remainders; one too wide for its packed field reverts rather than truncating.
     /// @custom:requires config.excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS
-    /// @custom:ensures forall uint8 k :: k < config.excess.fixedFeeCount ==> _specRemainder(configId, k) == remainders[k]
+    /// Fixed slot `k` below the count stores `remainders[k]`, and one at or above it keeps its value (slots past
+    /// the excess slot read zero).
+    /// @custom:ensures 0 < config.excess.fixedFeeCount ? _specRemainder(configId, 0) == remainders[0] : _specRemainder(configId, 0) == old(_specRemainder(configId, 0))
+    /// @custom:ensures 1 < config.excess.fixedFeeCount ? _specRemainder(configId, 1) == remainders[1] : _specRemainder(configId, 1) == old(_specRemainder(configId, 1))
+    /// @custom:ensures 2 < config.excess.fixedFeeCount ? _specRemainder(configId, 2) == remainders[2] : _specRemainder(configId, 2) == old(_specRemainder(configId, 2))
+    /// @custom:ensures 3 < config.excess.fixedFeeCount ? _specRemainder(configId, 3) == remainders[3] : _specRemainder(configId, 3) == old(_specRemainder(configId, 3))
     /// @custom:ensures config.excess.enabled ==> _specRemainder(configId, 4) == remainders[4]
     /// @custom:ensures !config.excess.enabled ==> _specRemainder(configId, 4) == old(_specRemainder(configId, 4))
-    /// @custom:ensures forall uint64 c, uint8 k :: (c != configId || (k >= config.excess.fixedFeeCount && k != 4)) ==> _specRemainder(c, k) == old(_specRemainder(c, k))
+    /// @custom:ensures forall uint64 c :: c != configId ==> _feeRemainders[c] == old(_feeRemainders[c])
     function _storeRemainders(uint64 configId, StoredFeeConfig storage config, uint256[5] memory remainders) internal {
         StoredExcessFee memory excess = config.excess;
         uint256 stored = _feeRemainders[configId];
         uint256 packed = stored;
-        /// @custom:invariant i <= excess.fixedFeeCount
+        /// @custom:invariant i <= excess.fixedFeeCount && excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS
+        /// @custom:invariant excess.fixedFeeCount == config.excess.fixedFeeCount && excess.enabled == config.excess.enabled
+        /// @custom:invariant stored == _feeRemainders[configId]
+        /// @custom:invariant _specSlot(packed, 0) == (0 < i ? remainders[0] : _specSlot(stored, 0))
+        /// @custom:invariant _specSlot(packed, 1) == (1 < i ? remainders[1] : _specSlot(stored, 1))
+        /// @custom:invariant _specSlot(packed, 2) == (2 < i ? remainders[2] : _specSlot(stored, 2))
+        /// @custom:invariant _specSlot(packed, 3) == (3 < i ? remainders[3] : _specSlot(stored, 3))
+        /// @custom:invariant _specSlot(packed, 4) == _specSlot(stored, 4)
         for (uint256 i = 0; i < excess.fixedFeeCount; i++) {
             packed = _withPackedRemainder(packed, i, remainders[i]);
         }
         if (excess.enabled) packed = _withPackedRemainder(packed, 4, remainders[4]);
+        /// @custom:use _specLemmaMarkerKeepsRemainders(packed)
         // Mark the slot only once a remainder is carried, so all-zero remainders never write it.
         if (packed != 0) packed |= REMAINDERS_MARKER;
+        /// @custom:assert _specSlot(packed, 0) == (0 < excess.fixedFeeCount ? remainders[0] : _specSlot(stored, 0))
+        /// @custom:assert _specSlot(packed, 1) == (1 < excess.fixedFeeCount ? remainders[1] : _specSlot(stored, 1))
+        /// @custom:assert _specSlot(packed, 2) == (2 < excess.fixedFeeCount ? remainders[2] : _specSlot(stored, 2))
+        /// @custom:assert _specSlot(packed, 3) == (3 < excess.fixedFeeCount ? remainders[3] : _specSlot(stored, 3))
+        /// @custom:assert _specSlot(packed, 4) == (excess.enabled ? remainders[4] : _specSlot(stored, 4))
         if (packed != stored) _feeRemainders[configId] = packed;
     }
 
@@ -1294,10 +1316,30 @@ contract EarnFees is IEarnFees {
 
     /// @custom:requires slot <= MAX_FIXED_FEE_RECIPIENTS
     /// @custom:ensures _remainderAt(result, slot) == remainder
+    /// @custom:ensures slot == 0 ==> _specSlot(result, 0) == remainder
+    /// @custom:ensures slot == 1 ==> _specSlot(result, 1) == remainder
+    /// @custom:ensures slot == 2 ==> _specSlot(result, 2) == remainder
+    /// @custom:ensures slot == 3 ==> _specSlot(result, 3) == remainder
+    /// @custom:ensures slot == 4 ==> _specSlot(result, 4) == remainder
+    /// @custom:ensures slot != 0 ==> _specSlot(result, 0) == _specSlot(packed, 0)
+    /// @custom:ensures slot != 1 ==> _specSlot(result, 1) == _specSlot(packed, 1)
+    /// @custom:ensures slot != 2 ==> _specSlot(result, 2) == _specSlot(packed, 2)
+    /// @custom:ensures slot != 3 ==> _specSlot(result, 3) == _specSlot(packed, 3)
+    /// @custom:ensures slot != 4 ==> _specSlot(result, 4) == _specSlot(packed, 4)
     /// @custom:succeeds-if remainder <= REMAINDER_MASK
     function _withPackedRemainder(uint256 packed, uint256 slot, uint256 remainder) internal pure returns (uint256) {
         if (remainder > REMAINDER_MASK) revert InvalidFeeConfiguration();
         uint256 shift = slot * REMAINDER_BITS;
+        /// @custom:reveal _specSlot(packed, 0)
+        /// @custom:reveal _specSlot(packed, 1)
+        /// @custom:reveal _specSlot(packed, 2)
+        /// @custom:reveal _specSlot(packed, 3)
+        /// @custom:reveal _specSlot(packed, 4)
+        /// @custom:reveal _specSlot((packed & ~(REMAINDER_MASK << shift)) | (remainder << shift), 0)
+        /// @custom:reveal _specSlot((packed & ~(REMAINDER_MASK << shift)) | (remainder << shift), 1)
+        /// @custom:reveal _specSlot((packed & ~(REMAINDER_MASK << shift)) | (remainder << shift), 2)
+        /// @custom:reveal _specSlot((packed & ~(REMAINDER_MASK << shift)) | (remainder << shift), 3)
+        /// @custom:reveal _specSlot((packed & ~(REMAINDER_MASK << shift)) | (remainder << shift), 4)
         return (packed & ~(REMAINDER_MASK << shift)) | (remainder << shift);
     }
 
@@ -1550,7 +1592,14 @@ contract EarnFees is IEarnFees {
 
     /// @custom:spec Remainder slot `k` of configuration `configId`; zero past the excess slot.
     function _specRemainder(uint64 configId, uint256 k) internal view returns (uint256) {
-        return k > MAX_FIXED_FEE_RECIPIENTS ? 0 : _remainderAt(_feeRemainders[configId], k);
+        return k > MAX_FIXED_FEE_RECIPIENTS ? 0 : _specSlot(_feeRemainders[configId], k);
+    }
+
+    /// @custom:spec Remainder slot `k` of the packed word `packed`, opaque so proofs over slots skip the bit
+    ///     arithmetic until they reveal it.
+    /// @custom:opaque
+    function _specSlot(uint256 packed, uint256 k) internal pure returns (uint256) {
+        return _remainderAt(packed, k);
     }
 
     /// @custom:spec Fee EarnShare credited by settling `fees` with `feeEarnShares`.
@@ -1682,6 +1731,26 @@ contract EarnFees is IEarnFees {
     function _specLemmaCeilCovers(uint256 x, uint256 d) internal pure {
         x;
         d;
+    }
+
+    /// @notice Setting {REMAINDERS_MARKER} leaves every remainder slot as it was.
+    /// @custom:ensures _specSlot(packed | REMAINDERS_MARKER, 0) == _specSlot(packed, 0)
+    /// @custom:ensures _specSlot(packed | REMAINDERS_MARKER, 1) == _specSlot(packed, 1)
+    /// @custom:ensures _specSlot(packed | REMAINDERS_MARKER, 2) == _specSlot(packed, 2)
+    /// @custom:ensures _specSlot(packed | REMAINDERS_MARKER, 3) == _specSlot(packed, 3)
+    /// @custom:ensures _specSlot(packed | REMAINDERS_MARKER, 4) == _specSlot(packed, 4)
+    function _specLemmaMarkerKeepsRemainders(uint256 packed) internal pure {
+        /// @custom:reveal _specSlot(packed | REMAINDERS_MARKER, 0)
+        /// @custom:reveal _specSlot(packed, 0)
+        /// @custom:reveal _specSlot(packed | REMAINDERS_MARKER, 1)
+        /// @custom:reveal _specSlot(packed, 1)
+        /// @custom:reveal _specSlot(packed | REMAINDERS_MARKER, 2)
+        /// @custom:reveal _specSlot(packed, 2)
+        /// @custom:reveal _specSlot(packed | REMAINDERS_MARKER, 3)
+        /// @custom:reveal _specSlot(packed, 3)
+        /// @custom:reveal _specSlot(packed | REMAINDERS_MARKER, 4)
+        /// @custom:reveal _specSlot(packed, 4)
+        packed;
     }
 
     /// @notice A floor is within one divisor: `floor(x / d) * d <= x < (floor(x / d) + 1) * d`.
