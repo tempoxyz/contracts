@@ -241,7 +241,8 @@ treasury return.
 
 Foundry tests in [`test/earn/rewards/`](../../../test/earn/rewards/) cover both contracts and the factory;
 [`EarnMerkleRewardDistributorInvariant.t.sol`](../../../test/earn/rewards/EarnMerkleRewardDistributorInvariant.t.sol)
-checks the second invariant statefully across root updates, claims, and batches that repeat an index. In E2E,
+checks, across root updates, claims, and batches that repeat an index, that each payout is exactly its
+index's unpaid entitlement and that the balance covers the unpaid total. In E2E,
 [`rewards-controller`](../../../e2e/modules/rewards/module.ts) (group `rewards`) runs on any stack
 with a contribution controller, `fees-waterfall` shows contributed growth following the configured
 fee waterfall, and `access-ineligible-contributor-does-not-earn` shows an ineligible contributor
