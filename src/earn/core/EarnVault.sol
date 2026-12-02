@@ -1346,12 +1346,11 @@ contract EarnVault is IEarnVault {
                 rateEngineShares, rateEarnShares, heldAfter, activeSupply + totalReentryEarnShares, _managedEngineShares
             );
             // The re-entry is principal, charged or not, so after a checkpoint that valued the active pool the
-            // mark may only rise to the pooled value. Otherwise a small active pool, such as a seed unit whose
+            // baselines restart at the pooled value. Otherwise a small active pool, such as a seed unit whose
             // value rounds down, leaves the mark low and the next checkpoint charges the returned value as yield.
-            if (c.valued) {
-                _ratchetFeeBaselines(
-                    pooledSupply, IEarnEngine(engine).valueOf(pooledBacking), c.baselineFloor, c.floorScale
-                );
+            // EarnFees only raises the mark, so the restart is unconditional; the pool is valued only when fees count.
+            if (c.valued && feesActiveCached) {
+                IEarnFees(earnFees).initializeBaselines(pooledSupply, IEarnEngine(engine).valueOf(pooledBacking));
             }
         }
 

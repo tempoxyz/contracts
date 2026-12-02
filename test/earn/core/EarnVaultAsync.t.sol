@@ -1104,6 +1104,50 @@ contract EarnVaultAsyncTest is Test {
         assertTrue(feeCore.isAccountingAligned());
     }
 
+    function testCancellationAfterPendingBaselineRestartRatchetsFeeBaselines() public {
+        address feeRecipient = address(0xFEE);
+        FeeConfig memory config;
+        config.fixedFeeCount = 1;
+        config.fixedFees[0] = FixedFeeRecipient(feeRecipient, 1_000);
+        CoreMockToken feeAsset = new CoreMockToken("Fee Asset", "FAST", 18);
+        CoreMockToken feeShare = new CoreMockToken("Fee Share", "FSH", 18);
+        StaleAsyncEngine staleEngine = new StaleAsyncEngine(feeAsset);
+        EarnVault feeCore = EarnVaultTestDeployer.deploy(address(staleEngine), address(feeShare), operator, config);
+        staleEngine.setCore(feeCore);
+        feeAsset.mint(user, 100 ether);
+        IEarnFees feeModule = IEarnFees(feeCore.earnFees());
+
+        _depositInto(feeCore, 10 ether);
+        vm.startPrank(user);
+        feeShare.approve(address(feeCore), type(uint256).max);
+        bytes32 requestId = feeCore.requestRedeem(10 ether, "", receiver);
+        vm.stopPrank();
+
+        // A stale cancellation into the empty pool defers the baselines, and a stale request leaves only one unit.
+        staleEngine.setFresh(false);
+        vm.prank(user);
+        feeCore.cancelRedeem(requestId, 10 ether);
+        assertTrue(feeModule.feeBaselinesPending());
+        vm.startPrank(receiver);
+        feeShare.approve(address(feeCore), type(uint256).max);
+        requestId = feeCore.requestRedeem(10 ether - 1, "", receiver);
+        vm.stopPrank();
+        assertEq(feeCore.totalEarnShares(), 1);
+
+        // The fresh cancellation's checkpoint restarts the baselines at the one unit, whose value rounds down.
+        staleEngine.setRate(1.2 ether);
+        staleEngine.setFresh(true);
+        vm.prank(receiver);
+        feeCore.cancelRedeem(requestId, 9.9 ether);
+        assertFalse(feeModule.feeBaselinesPending());
+
+        (uint256 feeAssets, uint256 feeEarnShares) = feeCore.accrueFees();
+        assertEq(feeAssets, 0);
+        assertEq(feeEarnShares, 0);
+        assertEq(feeModule.claimableEarnShares(feeRecipient), 0);
+        assertTrue(feeCore.isAccountingAligned());
+    }
+
     function testRequestWorthMoreThanTheSnapshotBoundReverts() public {
         address feeRecipient = address(0xFEE);
         (CoreMockToken feeAsset,, CoreMockAsyncEngine feeEngine, EarnVault feeCore) = _newFeeAsync(feeRecipient);
