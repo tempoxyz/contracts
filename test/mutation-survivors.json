@@ -1,14 +1,45 @@
 {
   "contracts": [
+    "BridgeProvider",
+    "CardFactory",
     "CardSpender",
+    "ERC4626Engine",
+    "ERC4626EngineFactory",
     "EarnContributionController",
+    "EarnFactory",
+    "EarnFeeMath",
+    "EarnFees",
+    "EarnMerkleRewardDistributor",
+    "EarnRewardsFactory",
+    "EarnVault",
+    "HoldEngine",
+    "PropAMMEngine",
+    "RainProvider",
     "SendSpender",
     "SingleZoneEarnRouter",
+    "SpenderAuth",
+    "SpenderTempoSpend",
     "UpshiftEngine",
     "UpshiftRedeemReceiver",
-    "ZoneRouter"
+    "VedaEngine",
+    "VedaForwardingSolver",
+    "VedaPeripheryRegistry",
+    "ZoneRouter",
+    "ZoneRouterFactory"
   ],
   "survivors": [
+    {
+      "contract": "BridgeProvider",
+      "function": "BridgeProvider.isAllowedVault",
+      "mutation": "ROR < -> <=: if (!ok || ret.length < 64) return false;",
+      "reason": "untested: no test returns a malformed 64-byte reply, where the original reverts in abi.decode and the mutant returns false"
+    },
+    {
+      "contract": "BridgeProvider",
+      "function": "BridgeProvider.paused",
+      "mutation": "LCR || -> &&: return !ok || ret.length < 32 || abi.decode(ret, (address)) == address(0); (#2)",
+      "reason": "untested: no test has the factory route \"TS\" to a zero handler; this mutant then reports unpaused"
+    },
     {
       "contract": "CardSpender",
       "function": "CardSpender._payDirectWithCallback",
@@ -70,10 +101,1294 @@
       "reason": "untested: no test hits the boundary value"
     },
     {
+      "contract": "ERC4626Engine",
+      "function": "ERC4626Engine._balanceDecrease",
+      "mutation": "ROR > -> >=: if (balanceBefore > balanceAfter) decrease = balanceBefore - balanceAfter;",
+      "reason": "equivalent: equal balances give a zero decrease on both branches"
+    },
+    {
+      "contract": "ERC4626Engine",
+      "function": "ERC4626Engine._balanceIncrease",
+      "mutation": "ROR > -> >=: if (balanceAfter > balanceBefore) increase = balanceAfter - balanceBefore;",
+      "reason": "equivalent: equal balances give a zero increase on both branches"
+    },
+    {
+      "contract": "ERC4626Engine",
+      "function": "ERC4626Engine.constructor",
+      "mutation": "ROR > -> >=: if (shareDecimals > 77) revert InvalidVenueShareDecimals();",
+      "reason": "untested: no test uses a venue with exactly 77 share decimals"
+    },
+    {
+      "contract": "ERC4626Engine",
+      "function": "ERC4626Engine.onlyEarnVault",
+      "mutation": "GDL: if (earnVault == address(0)) revert EarnVaultNotSet();",
+      "reason": "untested: no test calls before the EarnVault is set (NotEarnVault still reverts)"
+    },
+    {
       "contract": "EarnContributionController",
       "function": "EarnContributionController._contribute",
       "mutation": "ROR < -> <=: if (IERC20Allowance(asset).allowance(address(this), address(earnVault)) < assets) {",
       "reason": "untested: no test leaves the allowance exactly at the amount; raising it to the maximum one call early changes no payment"
+    },
+    {
+      "contract": "EarnFeeMath",
+      "function": "EarnFeeMath.preview",
+      "mutation": "LCR || -> &&: if (input.earnShareSupply == 0 || input.earnShareScale == 0) {",
+      "reason": "untested: no test previews fees at zero supply (mutant divides by zero) or zero share scale (mutant returns allocations)"
+    },
+    {
+      "contract": "EarnFeeMath",
+      "function": "EarnFeeMath.preview",
+      "mutation": "ROR < -> <=: for (uint256 i = 0; i < fixedCount && i < MAX_FIXED_FEE_RECIPIENTS; i++) { (#2)",
+      "reason": "untested: no test previews a config with more than four fixed fees; EarnFees validation rejects one when stored"
+    },
+    {
+      "contract": "EarnFeeMath",
+      "function": "EarnFeeMath.preview",
+      "mutation": "ROR > -> >=: excessBase = afterFixed > targetAssets ? afterFixed - targetAssets : 0;",
+      "reason": "equivalent: at equality both branches give the same value"
+    },
+    {
+      "contract": "EarnFeeMath",
+      "function": "EarnFeeMath.preview",
+      "mutation": "ROR > -> >=: if (excessBase > remainingAccrual) excessBase = remainingAccrual;",
+      "reason": "equivalent: at equality both branches give the same value"
+    },
+    {
+      "contract": "EarnFeeMath",
+      "function": "EarnFeeMath.preview",
+      "mutation": "ROR > -> >=: if (result.preFeeValuePerEarnShare > input.highWaterMark) {",
+      "reason": "equivalent: at equality both branches give the same value"
+    },
+    {
+      "contract": "EarnFeeMath",
+      "function": "EarnFeeMath.preview",
+      "mutation": "ROR > -> >=: if (result.totalFeeAssets > result.positiveAccrualAssets) {",
+      "reason": "equivalent: at equality both branches give the same value"
+    },
+    {
+      "contract": "EarnFeeMath",
+      "function": "EarnFeeMath.preview",
+      "mutation": "ROR > -> >=: input.activeAssets > result.fixedFeeAssets ? input.activeAssets - result.fixedFeeAssets : 0;",
+      "reason": "equivalent: at equality both branches give the same value"
+    },
+    {
+      "contract": "EarnFeeMath",
+      "function": "EarnFeeMath.preview",
+      "mutation": "ROR > -> >=: uint256 remainingAccrual = result.positiveAccrualAssets > result.fixedFeeAssets",
+      "reason": "equivalent: at equality both branches give the same value"
+    },
+    {
+      "contract": "EarnFeeMath",
+      "function": "EarnFeeMath.targetAt",
+      "mutation": "LCR || -> &&: if (base == 0 || annualRateBps == 0 || timestamp <= startedAt) return target;",
+      "reason": "equivalent: with only base or only the rate zero, the growth term is still zero; the timestamp guard stays"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._accrueFees",
+      "mutation": "ROR > -> >=: if (excess.enabled && mark > result.targetValuePerEarnShare) {",
+      "reason": "untested: at new mark == grown target the mutant restarts the target clock, compounding its growth; no test hits equality"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._accrueFees",
+      "mutation": "ROR > -> >=: if (result.postFeeValuePerEarnShare > targetNow) {",
+      "reason": "untested: at value == grown target the mutant restarts the target above the value; no equality test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._accrueFees",
+      "mutation": "ROR > -> >=: if (settled > targetNow) {",
+      "reason": "untested: at settled == grown target the mutant restarts the target clock, compounding its growth; no test hits equality"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._accrueFees",
+      "mutation": "ROUND valuePerEarnShare -> valuePerEarnShareUp: result.preFeeValuePerEarnShare = EarnFeeMath.valuePerEarnShare(activeAssets, scale, earnShareSupply);",
+      "reason": "untested: rounded-up value crosses the one-step threshold a unit early, charging waiting accrual a checkpoint early; no boundary test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._accrueFees",
+      "mutation": "ROUND valuePerEarnShareUp -> valuePerEarnShare: result.postFeeValuePerEarnShare = EarnFeeMath.valuePerEarnShareUp(activeAssets, scale, earnShareSupply);",
+      "reason": "untested: floored value may skip or lower a target restart within one unit of it; no test checks"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._baselineHalf",
+      "mutation": "ROR >= -> >: if (value >= WIDE_BASELINE) return uint128(WIDE_BASELINE);",
+      "reason": "equivalent: at 2**128-1 the narrow half equals the marker anyway, so the wide slot is written and read alike"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._chargeableAccrual",
+      "mutation": "ROR <= -> <: if (value <= mark || value - mark < VALUE_PRECISION) return 0;",
+      "reason": "equivalent: at value == mark the second check (0 < VALUE_PRECISION) still returns 0"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._chargedMark",
+      "mutation": "ROR > -> >=: if (result > postFeeValue) result = postFeeValue;",
+      "reason": "equivalent: at result == postFeeValue the cap assigns the same value"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._coverChargedReentry",
+      "mutation": "ROR > -> >=: if (covered > mark) _setHighWaterMark(covered);",
+      "reason": "equivalent: at covered == mark it rewrites the mark with its own value"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._creditCalculatedAllocations",
+      "mutation": "ROR < -> <=: for (uint256 i = 0; i < fees.allocationCount; i++) {",
+      "reason": "untested: with four fixed fees plus excess the extra iteration indexes past the array and reverts; no such test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._entryFloor",
+      "mutation": "ROR > -> >=: return mark > type(uint256).max - (VALUE_PRECISION - 1) ? type(uint256).max : mark + (VALUE_PRECISION - 1);",
+      "reason": "equivalent: at equality mark + (VALUE_PRECISION - 1) is exactly type(uint256).max"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._initializeReopenedBaselines",
+      "mutation": "ROUND valuePerEarnShareUp -> valuePerEarnShare: uint256 currentValue = EarnFeeMath.valuePerEarnShareUp(_activeAssets(), _valueScale(), normalization);",
+      "reason": "untested: a reopened pool's mark and target may start one value unit lower; no exact baseline test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._previewPendingFees",
+      "mutation": "ROR == -> !=: burnedEarnShares == 0 ? 0 : Math.mulDiv(pending.targetValue, scale, burnedEarnShares, Math.Rounding.Ceil);",
+      "reason": "untested: snapshot target becomes zero, so a cancellation's excess fee ignores the target; no test checks a cancelled excess fee"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._previewPendingFees",
+      "mutation": "ROUND ceil -> floor: : Math.mulDiv(pending.highWaterValue, scale, burnedEarnShares, Math.Rounding.Ceil);",
+      "reason": "untested: floored snapshot mark charges a cancellation up to one value unit per share more; no exact cancellation-fee test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._previewPendingFees",
+      "mutation": "ROUND ceil -> floor: burnedEarnShares == 0 ? 0 : Math.mulDiv(pending.targetValue, scale, burnedEarnShares, Math.Rounding.Ceil);",
+      "reason": "untested: floored snapshot target raises a cancellation's excess fee by under one unit; no exact cancellation excess-fee test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._restoreReopenedBaselines",
+      "mutation": "ROR > -> >=: _setHighWaterMark(currentValue > pendingHighWater ? currentValue : pendingHighWater);",
+      "reason": "equivalent: at equality both choices are the same value"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._restoreReopenedBaselines",
+      "mutation": "ROR > -> >=: _setTargetBase(currentValue > grownTarget ? currentValue : grownTarget);",
+      "reason": "equivalent: at equality both choices are the same value"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._restoreReopenedBaselines",
+      "mutation": "ROUND ceil -> floor: uint256 pendingHighWater = Math.mulDiv(pending.highWaterValue, scale, burnedEarnShares, Math.Rounding.Ceil);",
+      "reason": "untested: the restored snapshot mark may sit one value unit lower; no test checks the exact restored mark"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._restoreReopenedBaselines",
+      "mutation": "ROUND ceil -> floor: uint256 pendingTarget = Math.mulDiv(pending.targetValue, scale, burnedEarnShares, Math.Rounding.Ceil);",
+      "reason": "untested: the restored target may sit one value unit lower; no test checks the exact restored target"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._restoreReopenedBaselines",
+      "mutation": "ROUND valuePerEarnShareUp -> valuePerEarnShare: uint256 currentValue = EarnFeeMath.valuePerEarnShareUp(_activeAssets(), scale, normalization);",
+      "reason": "untested: a reopened pool's mark and target may sit one value unit lower; no exact restored-baseline test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._settledValue",
+      "mutation": "ROR <= -> <: return mark - stepped <= VALUE_PRECISION ? mark : stepped + VALUE_PRECISION;",
+      "reason": "equivalent: at mark - stepped == VALUE_PRECISION both branches give mark"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._settledValue",
+      "mutation": "ROR >= -> >: if (value >= mark) return mark;",
+      "reason": "equivalent: at value == mark the later branches also return value (== mark) or mark"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._storeFeeConfig",
+      "mutation": "ROR < -> <=: for (uint256 i = 0; i < config.fixedFeeCount; i++) {",
+      "reason": "untested: with four fixed fees the extra iteration indexes past the array and reverts; no test installs four"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._storeRemainders",
+      "mutation": "ROR != -> ==: if (packed != 0) packed |= REMAINDERS_MARKER;",
+      "reason": "equivalent: the marker bit lies outside every remainder field and nothing reads it; only gas changes"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._updateBaselinesAfterPrincipalEntry",
+      "mutation": "ROR > -> >=: if (valuePerShare > mark && valuePerShare - mark >= VALUE_PRECISION) mark = valuePerShare;",
+      "reason": "equivalent: at valuePerShare == mark the step check (0 >= VALUE_PRECISION) fails, and the assignment would be a no-op"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._updateBaselinesAfterPrincipalEntry",
+      "mutation": "ROR >= -> >: if (valuePerShare > mark && valuePerShare - mark >= VALUE_PRECISION) mark = valuePerShare;",
+      "reason": "untested: an entry lifting value exactly one step is left as waiting accrual, later charged; no boundary test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._waiveRemainders",
+      "mutation": "ROR <= -> <: for (uint256 i = 0; i <= MAX_FIXED_FEE_RECIPIENTS; i++) {",
+      "reason": "untested: skips only the excess slot's FeeDustWaived event (the slot is still cleared); no test expects that event"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._wholeUnitAccrual",
+      "mutation": "ROR <= -> <: if (value <= mark) return 0;",
+      "reason": "equivalent: at value == mark the mutant returns mulDiv(0, supply, scale) = 0, the same result"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._withPackedRemainder",
+      "mutation": "GDL: if (remainder > REMAINDER_MASK) revert InvalidFeeConfiguration();",
+      "reason": "unreachable: remainders stay within a few BPS_DENOMINATOR units (a sub-unit carry plus unpaid whole units), far below 2**48"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._withPackedRemainder",
+      "mutation": "ROR > -> >=: if (remainder > REMAINDER_MASK) revert InvalidFeeConfiguration();",
+      "reason": "unreachable: remainders stay within a few BPS_DENOMINATOR units, far below 2**48 - 1"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.claim",
+      "mutation": "GDL: if (earnShares == 0) revert ZeroAmount();",
+      "reason": "untested: no test claims zero EarnShare; a credited caller's call then succeeds as a no-op"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.claim",
+      "mutation": "GDL: if (to == address(0) || to == address(this) || to == earnVault) revert InvalidFeeClaimReceiver();",
+      "reason": "untested: no test claims to the zero address, EarnFees itself or the vault"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.claim",
+      "mutation": "LCR || -> &&: if (to == address(0) || to == address(this) || to == earnVault) revert InvalidFeeClaimReceiver();",
+      "reason": "untested: drops the zero-address and EarnFees checks; no test claims to either"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.claim",
+      "mutation": "LCR || -> &&: if (to == address(0) || to == address(this) || to == earnVault) revert InvalidFeeClaimReceiver(); (#2)",
+      "reason": "untested: condition never holds (the vault is neither zero nor EarnFees), dropping all three checks; no test claims to them"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.initialize",
+      "mutation": "GDL: if (earnVault_ == address(0) || earnShare_ == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test initializes with a zero vault or EarnShare; EarnFactory never passes one"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.initialize",
+      "mutation": "LCR || -> &&: if (earnVault_ == address(0) || earnShare_ == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test initializes with only one of vault or EarnShare zero; EarnFactory never passes one"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.nonReentrant",
+      "mutation": "GDL: if (_entered) revert ReentrantCall();",
+      "reason": "unreachable: claim's only external call is a TIP-20 EarnShare transfer, which cannot call back; balances update before it"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.previewAccruedFees",
+      "mutation": "ROR > -> >=: if (_chargeableAccrual(value, mark, earnShareSupply, scale) == 0 && value > mark) mark = value;",
+      "reason": "equivalent: at value == mark, setting mark = value is a no-op"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.previewAccruedFees",
+      "mutation": "ROUND valuePerEarnShare -> valuePerEarnShareUp: uint256 value = EarnFeeMath.valuePerEarnShare(activeAssets, scale, earnShareSupply);",
+      "reason": "untested: rounded-up value can cross the one-step threshold a unit early, previewing a fee accrueFees won't charge; no boundary test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "GDL: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max) { revert InvalidFeeConfiguration(); }",
+      "reason": "untested: no test records a snapshot value above uint96 (about 7.9e28 asset units); it would truncate instead of reverting"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "GDL: if (pending.feeConfigId != 0) revert InvalidFeeConfiguration();",
+      "reason": "unreachable: EarnVault rejects open duplicate ids (DuplicateRequest) and closes the snapshot whenever it deletes a request"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "LCR || -> &&: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max)",
+      "reason": "untested: drops the high-water value check (the uint88 cap keeps the first false); no oversized-snapshot test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "LCR || -> &&: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max) (#2)",
+      "reason": "untested: reverts only when both high-water and target values overflow; either alone truncates; no oversized-snapshot test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "ROR > -> >=: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max)",
+      "reason": "unreachable: EarnVault caps a request's EarnShare at uint88, far below uint128"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "ROR > -> >=: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max) (#2)",
+      "reason": "untested: only also rejects a high-water value of exactly 2**96-1; no test at that boundary"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "ROR > -> >=: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max) (#3)",
+      "reason": "untested: only also rejects a target value of exactly 2**96-1; no test at that boundary"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "ROUND ceil -> floor: targetValue = Math.mulDiv(currentTarget, burnedEarnShares, scale, Math.Rounding.Ceil);",
+      "reason": "untested: no test checks a snapshot's target value rounds up; floor lowers a cancellation's target by under one unit"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.setFeeConfig",
+      "mutation": "GDL: if (configId > type(uint24).max) revert InvalidFeeConfiguration();",
+      "reason": "unreachable: passing the uint24 id limit needs 16.7 million configuration changes; no test gets near it"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.setFeeConfig",
+      "mutation": "LCR || -> &&: if (!wasActive || reactivated) {",
+      "reason": "untested: no test installs a fee config after a zero-fee config with supply; the stale mark then charges past growth"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.setFeeConfig",
+      "mutation": "ROR > -> >=: if (configId > type(uint24).max) revert InvalidFeeConfiguration();",
+      "reason": "unreachable: only rejects id 2**24-1, which needs 16.7 million configuration changes"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.setFeeConfig",
+      "mutation": "ROUND valuePerEarnShareUp -> valuePerEarnShare: : EarnFeeMath.valuePerEarnShareUp(_activeAssets(), _valueScale(), earnShareSupply)",
+      "reason": "untested: no test checks the target base is rounded up when adding an excess fee to an active fixed-fee config"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.settleCancelledRedeem",
+      "mutation": "GDL: if (activeSupply != 0 && activeAssets == 0) { revert InvalidFeeConfiguration(); }",
+      "reason": "unreachable: EarnVault reverts InsufficientOutput on zero active assets before calling whenever the snapshot charges"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.settleCancelledRedeem",
+      "mutation": "LCR && -> ||: if (activeSupply != 0 && feesActive_) {",
+      "reason": "untested: under a zero-fee config a charged cancellation still raises the mark, reset when fees return; no test reads it"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.settleCancelledRedeem",
+      "mutation": "ROR > -> >=: if (feeEarnShares > totalReentryEarnShares) feeEarnShares = totalReentryEarnShares;",
+      "reason": "equivalent: at feeEarnShares == totalReentryEarnShares the cap assigns the same value"
+    },
+    {
+      "contract": "EarnMerkleRewardDistributor",
+      "function": "EarnMerkleRewardDistributor._fundWithAssets",
+      "mutation": "GDL: if (assetBalanceAfter != assetBalanceBefore) { revert UnexpectedRetainedAssets(assetBalanceBefore, assetBalanceAfter); }",
+      "reason": "untested: no test uses a vault that leaves pulled base asset in the distributor"
+    },
+    {
+      "contract": "EarnMerkleRewardDistributor",
+      "function": "EarnMerkleRewardDistributor._fundWithAssets",
+      "mutation": "GDL: if (assets == 0) revert ZeroAmount();",
+      "reason": "untested: no test funds zero assets; the EarnVault's deposit also refuses them with ZeroAmount"
+    },
+    {
+      "contract": "EarnMerkleRewardDistributor",
+      "function": "EarnMerkleRewardDistributor._fundWithAssets",
+      "mutation": "GDL: if (earnShares != reportedEarnShares) revert UnexpectedEarnShares(reportedEarnShares, earnShares);",
+      "reason": "untested: no test uses a vault reporting a nonzero mint different from the measured one"
+    },
+    {
+      "contract": "EarnMerkleRewardDistributor",
+      "function": "EarnMerkleRewardDistributor._fundWithAssets",
+      "mutation": "GDL: if (funder == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test funds from a zero funder; the pull would then fail with TokenCallFailed"
+    },
+    {
+      "contract": "EarnMerkleRewardDistributor",
+      "function": "EarnMerkleRewardDistributor._fundWithAssets",
+      "mutation": "GDL: if (minEarnShares == 0) revert ZeroMinimumEarnShares();",
+      "reason": "untested: no test funds with a zero minimum; the EarnVault's deposit also refuses it"
+    },
+    {
+      "contract": "EarnMerkleRewardDistributor",
+      "function": "EarnMerkleRewardDistributor._publishRoot",
+      "mutation": "ROR > -> >=: if (block.timestamp > claimDeadline) revert ClaimsExpired();",
+      "reason": "untested: no test publishes a root at exactly claimDeadline, which this mutant refuses"
+    },
+    {
+      "contract": "EarnMerkleRewardDistributor",
+      "function": "EarnMerkleRewardDistributor._requireClaimsActive",
+      "mutation": "ROR > -> >=: if (block.timestamp > claimDeadline) revert ClaimsExpired();",
+      "reason": "untested: no test claims, pushes or funds at exactly claimDeadline, which this mutant refuses"
+    },
+    {
+      "contract": "EarnMerkleRewardDistributor",
+      "function": "EarnMerkleRewardDistributor._safeApprove",
+      "mutation": "GDL: if (!_successfulReturn(result)) revert TokenCallFalse();",
+      "reason": "untested: no test constructs with an asset whose approve returns false (forceApproveFalse)"
+    },
+    {
+      "contract": "EarnMerkleRewardDistributor",
+      "function": "EarnMerkleRewardDistributor._safeTransferFrom",
+      "mutation": "GDL: if (!_successfulReturn(result)) revert TokenCallFalse();",
+      "reason": "untested: no test funds through an asset whose transferFrom returns false"
+    },
+    {
+      "contract": "EarnMerkleRewardDistributor",
+      "function": "EarnMerkleRewardDistributor._safeTransferFrom",
+      "mutation": "GDL: if (!ok) revert TokenCallFailed();",
+      "reason": "untested: no test funds through a transferFrom that reverts, such as a missing allowance"
+    },
+    {
+      "contract": "EarnMerkleRewardDistributor",
+      "function": "EarnMerkleRewardDistributor._successfulReturn",
+      "mutation": "ROR == -> !=: if (result.length == 0) return true;",
+      "reason": "untested: no test uses a token returning false or nothing; mutant accepts false, refuses empty returns"
+    },
+    {
+      "contract": "EarnMerkleRewardDistributor",
+      "function": "EarnMerkleRewardDistributor.claim",
+      "mutation": "GDL: if (recipient == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test claims a leaf with a zero recipient; pushBatch skips such leaves"
+    },
+    {
+      "contract": "EarnMerkleRewardDistributor",
+      "function": "EarnMerkleRewardDistributor.constructor",
+      "mutation": "GDL: if (asset_.code.length == 0 || earnShare_.code.length == 0) revert InvalidEarnVault();",
+      "reason": "untested: no test constructs against a vault reporting a codeless asset or EarnShare"
+    },
+    {
+      "contract": "EarnMerkleRewardDistributor",
+      "function": "EarnMerkleRewardDistributor.constructor",
+      "mutation": "LCR || -> &&: if (asset_.code.length == 0 || earnShare_.code.length == 0) revert InvalidEarnVault();",
+      "reason": "untested: no test constructs with only one of asset or EarnShare codeless, which this mutant accepts"
+    },
+    {
+      "contract": "EarnMerkleRewardDistributor",
+      "function": "EarnMerkleRewardDistributor.returnUnspent",
+      "mutation": "ROR <= -> <: if (block.timestamp <= claimDeadline) revert ClaimsNotExpired();",
+      "reason": "untested: no test calls returnUnspent at exactly claimDeadline, which this mutant allows while claims are open"
+    },
+    {
+      "contract": "EarnRewardsFactory",
+      "function": "EarnRewardsFactory._installController",
+      "mutation": "LCR || -> &&: address(existing.earnVault()) != address(earnVault) || existing.owner() != owner",
+      "reason": "untested: no test reinstalls after the controller's owner rotated; the vault is fixed, so the owner check drops"
+    },
+    {
+      "contract": "EarnRewardsFactory",
+      "function": "EarnRewardsFactory._installDistributor",
+      "mutation": "GDL: if ( address(existing.earnVault()) != address(earnVault) || existing.owner() != owner || existing.treasury() != treasury || existing.campaignId() != id || existing.claimDeadline() != claimDeadline ) revert InvalidExistingDeployment(distributorAddress);",
+      "reason": "untested: no test reinstalls after the distributor's owner rotated, the only mismatch its CREATE2 address allows"
+    },
+    {
+      "contract": "EarnRewardsFactory",
+      "function": "EarnRewardsFactory._installDistributor",
+      "mutation": "LCR || -> &&: address(existing.earnVault()) != address(earnVault) || existing.owner() != owner",
+      "reason": "untested: no test reinstalls after the distributor's owner rotated; the vault is fixed, so the owner check drops"
+    },
+    {
+      "contract": "EarnRewardsFactory",
+      "function": "EarnRewardsFactory._installDistributor",
+      "mutation": "LCR || -> &&: || existing.claimDeadline() != claimDeadline",
+      "reason": "equivalent: campaign ID and deadline are immutable constructor arguments fixed by the CREATE2 address"
+    },
+    {
+      "contract": "EarnRewardsFactory",
+      "function": "EarnRewardsFactory._installDistributor",
+      "mutation": "LCR || -> &&: || existing.treasury() != treasury || existing.campaignId() != id",
+      "reason": "untested: no test reinstalls after the distributor's owner rotated; treasury is fixed, so the owner check drops"
+    },
+    {
+      "contract": "EarnRewardsFactory",
+      "function": "EarnRewardsFactory._installDistributor",
+      "mutation": "LCR || -> &&: || existing.treasury() != treasury || existing.campaignId() != id (#2)",
+      "reason": "equivalent: treasury and campaign ID are immutable constructor arguments fixed by the CREATE2 address"
+    },
+    {
+      "contract": "EarnRewardsFactory",
+      "function": "EarnRewardsFactory.install",
+      "mutation": "ROR <= -> <: if (boostRewards && (treasury == address(0) || claimDeadline <= block.timestamp)) {",
+      "reason": "untested: the fuzz test rarely draws claimDeadline == block.timestamp; the distributor then reverts ZeroDeadline instead"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._accrueFeesAt",
+      "mutation": "ROR < -> <=: c.value = known ? knownValue : IEarnEngine(engine).valueOf(raw < managed ? raw : managed);",
+      "reason": "equivalent: the minimum of two equal values is the same either way"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._aligned",
+      "mutation": "LCR && -> ||: if (supply == 0 || held == 0) return supply == 0 && held == 0;",
+      "reason": "untested: no test checks alignment is false with supply but no backing"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._aligned",
+      "mutation": "LCR || -> &&: if (supply == 0 || held == 0) return supply == 0 && held == 0;",
+      "reason": "untested: no test reads alignment for a dust supply without backing, which the mutant reports aligned"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._approveEngine",
+      "mutation": "ROR < -> <=: if (IERC20Allowance(asset).allowance(address(this), engine_) < assets) {",
+      "reason": "untested: at allowance == assets the mutant only re-approves the maximum early; no test checks it"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._deposit",
+      "mutation": "GDL: if (assets == 0) revert ZeroAmount();",
+      "reason": "untested: no test deposits zero assets (a later check still reverts, with InsufficientOutput)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._deposit",
+      "mutation": "GDL: if (minEarnShares == 0) revert ZeroMinimumEarnShares();",
+      "reason": "untested: no test deposits with a zero minimum, which this mutant accepts"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._deposit",
+      "mutation": "GDL: if (receiver == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test deposits to the zero address; only the EarnShare mint could then refuse it"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._deposit",
+      "mutation": "LCR && -> ||: bool ratchet = c.floorScale != 0 && c.value != 0;",
+      "reason": "untested: no test deposits with an engine whose valueOf reverts on the extra read this mutant adds"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._depositToEngine",
+      "mutation": "GDL: if (reportedEngineShares != receivedEngineShares) revert InsufficientOutput();",
+      "reason": "untested: no test deposits through an engine that misreports its minted shares; the measured count is used"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._depositVenueShares",
+      "mutation": "GDL: if (earnShares == 0) revert InsufficientOutput();",
+      "reason": "untested: no in-kind entry test mints zero (a later check still reverts, with MinimumEarnSharesNotMet)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._depositVenueShares",
+      "mutation": "GDL: if (minEarnShares == 0) revert ZeroMinimumEarnShares();",
+      "reason": "untested: no test deposits venue shares with a zero minimum, which this mutant accepts"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._depositVenueShares",
+      "mutation": "GDL: if (receiver == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test deposits venue shares to the zero address; only the EarnShare mint could refuse it"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._depositVenueShares",
+      "mutation": "GDL: if (venueShares == 0) revert ZeroAmount();",
+      "reason": "untested: no test deposits zero venue shares (a later check still reverts, with InsufficientOutput)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._depositVenueShares",
+      "mutation": "LCR && -> ||: bool ratchet = c.floorScale != 0 && c.value != 0;",
+      "reason": "untested: no test deposits with an engine whose valueOf reverts on the extra read this mutant adds"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._depositVenueShares",
+      "mutation": "ROR != -> ==: bool ratchet = c.floorScale != 0 && c.value != 0;",
+      "reason": "untested: no in-kind deposit test needs the fee baseline ratchet, which this mutant skips"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._depositVenueShares",
+      "mutation": "ROR != -> ==: bool ratchet = c.floorScale != 0 && c.value != 0; (#2)",
+      "reason": "untested: no in-kind deposit test needs the fee baseline ratchet, which this mutant skips"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._entryValue",
+      "mutation": "LCR && -> ||: if (_maxManagedAssets == 0 && !(baselines && feesActiveCached)) return 0; (#2)",
+      "reason": "untested: no test deposits with an engine whose valueOf reverts on the extra read this mutant adds"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._loweredManagedEngineShares",
+      "mutation": "GDL: if (engineShares_ > managed) revert InsufficientOutput();",
+      "reason": "untested: no test exits more engine shares than managed (the subtraction still reverts, with a panic)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._raisedManagedEngineShares",
+      "mutation": "ROR > -> >=: if (managed > type(uint128).max) revert ExceedsMaxEarnShares();",
+      "reason": "untested: no test raises managed engine shares to exactly type(uint128).max"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._ratchetFeeBaselines",
+      "mutation": "ROR <= -> <: if (supply != 0 && EarnFeeMath.valuePerEarnShareUp(value, floorScale, supply) <= baselineFloor) return;",
+      "reason": "untested: at the floor exactly the extra EarnFees call changes nothing but emits an event; no test hits it"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._ratchetFeeBaselines",
+      "mutation": "ROUND valuePerEarnShareUp -> valuePerEarnShare: if (supply != 0 && EarnFeeMath.valuePerEarnShareUp(value, floorScale, supply) <= baselineFloor) return;",
+      "reason": "untested: no entry lands its rounded-up value exactly one step above the floor, where this skips the ratchet"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._reanchorAfterEntryRaw",
+      "mutation": "ROR > -> >=: if (managed > represented) managed = represented;",
+      "reason": "equivalent: at managed == represented the assignment changes nothing"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._reanchorManaged",
+      "mutation": "ROR != -> ==: if (storedEarn == supply && storedManaged == held && storedEarn != EMPTY_ANCHOR) return (supply, held);",
+      "reason": "equivalent: skipping the early return rewrites the same anchor; its new case needs a 2^128-1 supply"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._reanchorManaged",
+      "mutation": "ROR > -> >=: if (managed > raw) {",
+      "reason": "untested: at managed == raw only an extra zero-shortfall event differs; no test checks it is absent"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._redeem",
+      "mutation": "GDL: if (assets == 0) revert InsufficientOutput();",
+      "reason": "untested: no test has the engine redeem for zero assets (a later check still reverts, with MinimumAssetsNotMet)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._redeem",
+      "mutation": "GDL: if (earnShares == 0) revert ZeroAmount();",
+      "reason": "untested: no test redeems zero EarnShare (a later check still reverts, with InsufficientOutput)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._redeem",
+      "mutation": "GDL: if (receiver == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test redeems to the zero address; only the engine's asset transfer could refuse it"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._replaceDistributorFee",
+      "mutation": "GDL: if (config.fixedFeeCount > 3) { revert InvalidDistributorFeeConfiguration(); }",
+      "reason": "unreachable: with no distributor fee, operator configurations are already capped at three fixed fees"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._replaceDistributorFee",
+      "mutation": "ROR < -> <=: for (uint8 i = 0; i < operatorCount; i++) {",
+      "reason": "untested: no test replaces the distributor fee with four fixed fees in use (the extra copy overruns)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._replaceDistributorFee",
+      "mutation": "ROR > -> >=: } else if (config.fixedFeeCount > 3) {",
+      "reason": "untested: no test schedules a distributor fee beside three operator fees, which this mutant rejects"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._requestRedeem",
+      "mutation": "GDL: if (!ERC165Checker.supportsERC165InterfaceUnchecked(engine_, type(IEarnEngineAsyncRedeem).interfaceId)) { revert EngineCapabilityUnsupported(type(IEarnEngineAsyncRedeem).interfaceId); }",
+      "reason": "untested: no test requests from an engine without the async interface that still accepts requestRedeem"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._requestRedeem",
+      "mutation": "GDL: if (earnShares == 0) revert ZeroAmount();",
+      "reason": "untested: no test requests a zero redemption (a later check still reverts, with InsufficientOutput)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._requestRedeem",
+      "mutation": "GDL: if (engineSharesToRedeem == 0) revert InsufficientOutput();",
+      "reason": "untested: no test requests a redemption worth zero engine shares (a later check reverts, with ExcessiveConversionLoss)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._requireAcceptableLoss",
+      "mutation": "GDL: if (representedAmount > inputAmount) revert ExcessiveConversionLoss(inputAmount, representedAmount);",
+      "reason": "unreachable: callers pass a floor round trip, never above the input; the subtraction would revert anyway"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._requireAcceptableMigrationClassification",
+      "mutation": "ROR > -> >=: uint256 difference = actualManagedAssets > expectedManagedAssets",
+      "reason": "equivalent: at equal values both branches give a zero difference"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._requireNegligibleRestart",
+      "mutation": "GDL: if (IEarnEngine(engine).valueOf(receivedEngineShares) == 0) { revert ActiveSupplyWithoutBacking(); }",
+      "reason": "untested: no test restarts an unbacked pool with an entry the engine values at zero"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._requireNegligibleRestart",
+      "mutation": "ROR > -> >=: if (receivedEngineShares - claim > receivedEngineShares / CONVERSION_BPS) revert ActiveSupplyWithoutBacking();",
+      "reason": "untested: no test restarts with the entrant's dilution exactly one basis point"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._requireNegligibleRestart",
+      "mutation": "ROR > -> >=: if (strandedEngineShares > receivedEngineShares / CONVERSION_BPS) {",
+      "reason": "untested: no test restarts with stranded shares exactly one basis point of the entry"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._requireWithinManagedAssetsLimitAt",
+      "mutation": "ROR < -> <=: value = IEarnEngine(engine).valueOf(raw < managed ? raw : managed);",
+      "reason": "equivalent: the minimum of two equal values is the same either way"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._setAnchor",
+      "mutation": "ROR > -> >=: if (engineShares_ > type(uint128).max || earnShares_ >= EMPTY_ANCHOR) revert ExceedsMaxEarnShares();",
+      "reason": "untested: no test anchors exactly type(uint128).max engine shares"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._withdrawExactFrom",
+      "mutation": "GDL: if (earnSharesBurned == 0) revert InsufficientOutput();",
+      "reason": "unreachable: rounding up a nonzero burned engine-share amount at a nonzero anchor never gives zero"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._withdrawExactFrom",
+      "mutation": "GDL: if (engineSharesBurned == 0) revert InsufficientOutput();",
+      "reason": "equivalent: zero burned engine shares convert to zero EarnShare, which the next check rejects identically"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._withdrawExactFrom",
+      "mutation": "GDL: if (receiver == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test withdraws to the zero address; only the engine's asset transfer could refuse it"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._withdrawExactFrom",
+      "mutation": "GDL: if (requiredEarnShares == 0) revert InsufficientOutput();",
+      "reason": "unreachable: rounding up a nonzero engine-share amount at a nonzero anchor never gives zero"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._withdrawExactFrom",
+      "mutation": "GDL: if (requiredEngineShares == 0) revert InsufficientOutput();",
+      "reason": "equivalent: a zero preview converts to zero required EarnShare, which the next check rejects identically"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault._withdrawExactFrom",
+      "mutation": "ROR < -> <=: if ((rawAfter < managedAfter ? rawAfter : managedAfter) != 0) revert ResidualBacking();",
+      "reason": "equivalent: the minimum of two equal values is the same either way"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.absorbEngineShareSurplus",
+      "mutation": "GDL: if (supply == 0) revert NoEarnShares();",
+      "reason": "untested: no test absorbs surplus into an empty pool; the mutant then emits EngineShareSurplusAbsorbed without changing storage"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.absorbEngineShareSurplus",
+      "mutation": "ROR > -> >=: uint256 available = raw > managed ? raw - managed : 0;",
+      "reason": "equivalent: at raw == managed both branches give zero"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.acceptDistributor",
+      "mutation": "GDL: if (pending == address(0)) revert DistributorTransferNotPending();",
+      "reason": "untested: no test accepts with no transfer pending (a later check still reverts, with NotPendingDistributor)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.acceptOperator",
+      "mutation": "GDL: if (pending == address(0)) revert OperatorTransferNotPending();",
+      "reason": "untested: no test accepts with no transfer pending (a later check still reverts, with NotPendingOperator)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.cancelRedeem",
+      "mutation": "GDL: if (activeAssets == 0) revert InsufficientOutput();",
+      "reason": "untested: no test cancels into a live pool valued at zero (the division still reverts, with a panic)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.cancelRedeem",
+      "mutation": "GDL: if (heldAfter <= heldBefore) revert InsufficientOutput();",
+      "reason": "untested: no test cancels with an engine returning no shares into an empty pool, which the mutant accepts"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.cancelRedeem",
+      "mutation": "GDL: if (receiverEarnShares == 0) revert InsufficientOutput();",
+      "reason": "untested: no test has fees take the whole re-entry (a later check still reverts, with MinimumEarnSharesNotMet)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.cancelRedeem",
+      "mutation": "GDL: if (returnedValue == 0) revert InsufficientOutput();",
+      "reason": "untested: no test cancels a snapshotted request whose returned shares value at zero"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.cancelRedeem",
+      "mutation": "GDL: if (totalReentryEarnShares == 0) revert InsufficientOutput();",
+      "reason": "untested: no test makes a cancellation re-enter zero EarnShare (later checks still revert)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.cancelRedeem",
+      "mutation": "LCR && -> ||: if (chargePending && feesActiveCached) {",
+      "reason": "untested: no test checks an uncharged cancellation leaves the fee baselines alone"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.cancelRedeem",
+      "mutation": "LCR && -> ||: if (feeSnapshot || (activeSupply == 0 && feesActiveCached)) {",
+      "reason": "untested: no test cancels a snapshot-free request into an empty pool with an engine whose freshness probe reverts"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.cancelRedeem",
+      "mutation": "ROR < -> <=: totalReentryEarnShares = valueBasedReentry < shareBasedReentry ? valueBasedReentry : shareBasedReentry;",
+      "reason": "equivalent: the minimum of two equal values is the same either way"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.cancelRedeem",
+      "mutation": "ROR <= -> <: if (heldAfter <= heldBefore) revert InsufficientOutput();",
+      "reason": "untested: no test cancels with an engine returning no shares into an empty pool, which the mutant accepts"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.cancelRedeem",
+      "mutation": "ROUND _toEarnShares -> _toEarnSharesUp: uint256 shareBasedReentry = _toEarnShares(returnedEngineShares, rateEngineShares, rateEarnShares);",
+      "reason": "untested: no test checks exact share-based re-entry shares on a charged cancellation when they round"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.cancelRedeem",
+      "mutation": "ROUND floor -> ceil: uint256 valueBasedReentry = Math.mulDiv(returnedValue, activeSupply, activeAssets);",
+      "reason": "untested: no test checks exact value-based re-entry shares when they round"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.engineShares",
+      "mutation": "ROR < -> <=: return raw < managed ? raw : managed;",
+      "reason": "equivalent: the minimum of two equal values is the same either way"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.executeDistributorFeeUpdate",
+      "mutation": "GDL: if (!pending.pending) revert DistributorFeeUpdateNotPending();",
+      "reason": "untested: no test executes with nothing scheduled; the mutant lets anyone remove the distributor fee"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.initialize",
+      "mutation": "GDL: if (IEarnFees(earnFees_).earnVault() != address(this) || IEarnFees(earnFees_).earnShare() != earnShare_) { revert ZeroAddress(); }",
+      "reason": "untested: no test initializes with an EarnFees bound to another vault or EarnShare"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.initialize",
+      "mutation": "GDL: if (asset_ == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test initializes with an engine reporting a zero asset; EarnFactory checks it first"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.initialize",
+      "mutation": "GDL: if (distributorUpdateDelay != 0) revert InvalidDistributorConfiguration();",
+      "reason": "untested: no test initializes without a distributor but with an update delay; EarnFactory rejects it first"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.initialize",
+      "mutation": "GDL: if (distributorUpdateDelay == 0) { revert InvalidDistributorConfiguration(); }",
+      "reason": "untested: no test initializes a distributor with a zero update delay; EarnFactory rejects it first"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.initialize",
+      "mutation": "GDL: if (earnDecimals > 77) revert InvalidEarnDecimals();",
+      "reason": "untested: no test initializes with an EarnShare of more than 77 decimals"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.initialize",
+      "mutation": "GDL: if (engine_ == address(0) || earnShare_ == address(0) || earnFees_ == address(0) || operator_ == address(0)) { revert ZeroAddress(); }",
+      "reason": "untested: no test initializes with a zero address; a zero operator would then be accepted"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.initialize",
+      "mutation": "LCR || -> &&: if (IEarnFees(earnFees_).earnVault() != address(this) || IEarnFees(earnFees_).earnShare() != earnShare_) {",
+      "reason": "untested: no test initializes with an EarnFees mismatched on only its vault or only its EarnShare"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.initialize",
+      "mutation": "LCR || -> &&: if (engine_ == address(0) || earnShare_ == address(0) || earnFees_ == address(0) || operator_ == address(0)) {",
+      "reason": "untested: no test initializes with only a zero engine (it still reverts later, with EngineCapabilityUnsupported)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.initialize",
+      "mutation": "LCR || -> &&: if (engine_ == address(0) || earnShare_ == address(0) || earnFees_ == address(0) || operator_ == address(0)) { (#2)",
+      "reason": "untested: no test initializes with only a zero EarnShare or EarnFees (later calls to it still revert)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.initialize",
+      "mutation": "LCR || -> &&: if (engine_ == address(0) || earnShare_ == address(0) || earnFees_ == address(0) || operator_ == address(0)) { (#3)",
+      "reason": "untested: no test initializes with only a zero operator, which this mutant accepts"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.initialize",
+      "mutation": "ROR > -> >=: if (earnDecimals > 77) revert InvalidEarnDecimals();",
+      "reason": "untested: no test initializes with a 77-decimal EarnShare, which this mutant rejects"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.migrateEngine",
+      "mutation": "GDL: if (!dustBacking && assetsRetained < minAssetsRetained) { revert MinimumAssetsNotMet(minAssetsRetained, assetsRetained); }",
+      "reason": "untested: no test migrates custody with surplus whose managed value alone misses the asset floor"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.migrateEngine",
+      "mutation": "GDL: if (!dustBacking && newEngineShares < minNewEngineShares) { revert MinimumEngineSharesNotMet(minNewEngineShares, newEngineShares); }",
+      "reason": "untested: no test migrates custody with surplus whose managed share count alone misses the floor"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.migrateEngine",
+      "mutation": "GDL: if (IEarnEngine(newEngine).shareScale() == 0) revert InvalidEngineShareScale();",
+      "reason": "untested: no test migrates to an engine with a zero share scale; a live pool would accept it"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.migrateEngine",
+      "mutation": "GDL: if (assetBalanceAfter <= assetBalanceBefore) revert InsufficientOutput();",
+      "reason": "untested: no test has the old engine redeem for no assets (a later check still reverts)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.migrateEngine",
+      "mutation": "GDL: if (newEngine == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test migrates to the zero address (a later check still reverts, with EngineCapabilityUnsupported)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.migrateEngine",
+      "mutation": "GDL: if (newEngine == oldEngine) revert SameEngine();",
+      "reason": "untested: no test migrates to the current engine, which the mutant runs as a redeem and redeposit"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.migrateEngine",
+      "mutation": "GDL: if (rawSharesAfter <= rawSharesBefore) revert InsufficientOutput();",
+      "reason": "untested: no test has the new engine credit no shares (a later check reverts, with MinimumEngineSharesNotMet)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.migrateEngine",
+      "mutation": "GDL: if (receivedNewEngineShares != reportedEngineShares) revert InsufficientOutput();",
+      "reason": "untested: no test migrates to an engine that misreports its minted shares"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.migrateEngine",
+      "mutation": "GDL: if (receivedNewEngineShares < minNewEngineShares) { revert MinimumEngineSharesNotMet(minNewEngineShares, receivedNewEngineShares); }",
+      "reason": "untested: no test misses the share floor with dust or no active backing; otherwise the managed check reverts"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.migrateEngine",
+      "mutation": "LCR || -> &&: if (supply == 0 || heldNow == 0) {",
+      "reason": "untested: no test migrates a live supply with no managed backing; the mutant stores a zero anchor and baseline"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.migrateEngine",
+      "mutation": "ROR <= -> <: bool dustBacking = oldEngineShares <= oldRawEngineShares / CONVERSION_BPS;",
+      "reason": "untested: no test migrates with active backing exactly one basis point of custody"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.migrateEngine",
+      "mutation": "ROR <= -> <: if (assetBalanceAfter <= assetBalanceBefore) revert InsufficientOutput();",
+      "reason": "untested: no test has the old engine redeem for no assets (a later check still reverts)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.migrateEngine",
+      "mutation": "ROR <= -> <: if (rawSharesAfter <= rawSharesBefore) revert InsufficientOutput();",
+      "reason": "untested: no test has the new engine credit no shares (a later check reverts, with MinimumEngineSharesNotMet)"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.migrateEngine",
+      "mutation": "ROUND floor -> ceil: uint256 expectedManagedAssets = Math.mulDiv(replacementAssets, oldEngineShares, oldRawEngineShares);",
+      "reason": "untested: no test puts the classification error within one unit of its bound"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.remainingDepositCapacity",
+      "mutation": "ROR >= -> >: return managed >= maximum ? 0 : maximum - managed;",
+      "reason": "equivalent: at managed == maximum both branches give zero"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.scheduleDistributorFeeUpdate",
+      "mutation": "GDL: if ((rateBps == 0) != (recipient == address(0))) revert InvalidDistributorFeeConfiguration();",
+      "reason": "untested: no test schedules a zero rate with a nonzero recipient, which this mutant accepts"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.scheduleDistributorFeeUpdate",
+      "mutation": "GDL: if (executableAt > type(uint40).max) revert InvalidDistributorFeeConfiguration();",
+      "reason": "untested: no test uses an update delay that pushes executableAt past uint40"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.scheduleDistributorFeeUpdate",
+      "mutation": "ROR > -> >=: if (executableAt > type(uint40).max) revert InvalidDistributorFeeConfiguration();",
+      "reason": "untested: no test makes executableAt exactly type(uint40).max"
+    },
+    {
+      "contract": "EarnVault",
+      "function": "EarnVault.surplusEngineShares",
+      "mutation": "ROR > -> >=: return raw > managed ? raw - managed : 0;",
+      "reason": "equivalent: at raw == managed both branches give zero"
+    },
+    {
+      "contract": "HoldEngine",
+      "function": "HoldEngine._pay",
+      "mutation": "GDL: if (totalShares() != engineBefore - amount) revert InexactTransfer();",
+      "reason": "untested: no test uses a token that takes more than the amount from the engine"
+    },
+    {
+      "contract": "HoldEngine",
+      "function": "HoldEngine.constructor",
+      "mutation": "GDL: if (decimals > 77) revert InvalidConfiguration();",
+      "reason": "untested: no test deploys with more than 77 decimals (10 ** decimals still overflows and reverts)"
+    },
+    {
+      "contract": "HoldEngine",
+      "function": "HoldEngine.constructor",
+      "mutation": "ROR > -> >=: if (decimals > 77) revert InvalidConfiguration();",
+      "reason": "untested: no test deploys with exactly 77 decimals"
+    },
+    {
+      "contract": "HoldEngine",
+      "function": "HoldEngine.withdraw",
+      "mutation": "ROR > -> >=: if (assets == 0 || assets > held) revert InvalidAmount();",
+      "reason": "untested: no test withdraws exactly the whole held balance"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine._buy",
+      "mutation": "GDL: if (quotedPrice != price || quotedAt != observedAt || minimum == 0) revert QuoteMismatch();",
+      "reason": "untested: no test has the venue quote another price or time, or zero output (the shares check still reverts)"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine._buy",
+      "mutation": "LCR || -> &&: if (quotedPrice != price || quotedAt != observedAt || minimum == 0) revert QuoteMismatch();",
+      "reason": "untested: no test has the venue quote a deposit with only the price or only the time differing"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine._buy",
+      "mutation": "LCR || -> &&: if (quotedPrice != price || quotedAt != observedAt || minimum == 0) revert QuoteMismatch(); (#2)",
+      "reason": "untested: no test has the venue quote only a different time, or only zero output"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine._buy",
+      "mutation": "LCR || -> &&: received < minimum || IERC20(asset).balanceOf(address(this)) != cashBefore - assets",
+      "reason": "untested: no test has a venue pull other than the exact input, or deliver under its own minimum"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.constructor",
+      "mutation": "GDL: if (address(source).code.length == 0) revert InvalidConfiguration();",
+      "reason": "untested: no test uses a venue with a codeless oracle (the next decimals() call still reverts)"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.constructor",
+      "mutation": "GDL: if (baseDecimals > 77 || exponent < quoteDecimals || exponent - quoteDecimals > 77) { revert InvalidConfiguration(); }",
+      "reason": "untested: no test uses out-of-range decimals (the scale arithmetic still reverts, with a panic)"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.constructor",
+      "mutation": "LCR || -> &&: if (baseDecimals > 77 || exponent < quoteDecimals || exponent - quoteDecimals > 77) {",
+      "reason": "untested: no test uses over 77 base decimals or too few oracle decimals (later arithmetic still panics)"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.constructor",
+      "mutation": "LCR || -> &&: if (baseDecimals > 77 || exponent < quoteDecimals || exponent - quoteDecimals > 77) { (#2)",
+      "reason": "untested: no test uses out-of-range oracle or quote decimals (this mutant still reverts later, with a panic)"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.constructor",
+      "mutation": "ROR < -> <=: if (baseDecimals > 77 || exponent < quoteDecimals || exponent - quoteDecimals > 77) {",
+      "reason": "untested: no test has base plus oracle decimals equal to quote decimals, which this mutant rejects"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.constructor",
+      "mutation": "ROR > -> >=: if (baseDecimals > 77 || exponent < quoteDecimals || exponent - quoteDecimals > 77) {",
+      "reason": "untested: no test uses a 77-decimal base token, which this mutant rejects"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.constructor",
+      "mutation": "ROR > -> >=: if (baseDecimals > 77 || exponent < quoteDecimals || exponent - quoteDecimals > 77) { (#2)",
+      "reason": "untested: no test configures a price scale of exactly 10**77, which this mutant rejects"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.deposit",
+      "mutation": "GDL: if (IERC20(asset).balanceOf(address(this)) != cashBefore + assets) revert InexactTransfer();",
+      "reason": "untested: the fee test still fails in _buy's cash check; only a venue pulling less would pass"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.deposit",
+      "mutation": "GDL: if (shares == 0) revert InvalidAmount();",
+      "reason": "unreachable: _buy requires a nonzero minimum and received >= minimum, so shares are never zero"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.deposit",
+      "mutation": "ROR > -> >=: if (block.timestamp - observedAt > maxOracleAge) revert InvalidOracle();",
+      "reason": "untested: the boundary test deposits through depositHeld; no test calls deposit at exactly maxOracleAge"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.depositHeld",
+      "mutation": "GDL: if (shares == 0) revert InvalidAmount();",
+      "reason": "unreachable: _buy requires a nonzero minimum and received >= minimum, so shares are never zero"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.liquidityStatus",
+      "mutation": "LCR && -> ||: && pool.resolveRecipient(address(this)) == address(this);",
+      "reason": "untested: no test calls liquidityStatus; a revoked admission with an unredirected recipient would report admitted"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.liquidityStatus",
+      "mutation": "LCR && -> ||: admitted = pool.takerAllowed(address(this)) && pool.recipientAllowed(address(this))",
+      "reason": "untested: no test calls liquidityStatus; one revoked admission would still report admitted"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.liquidityStatus",
+      "mutation": "ROR == -> !=: && pool.resolveRecipient(address(this)) == address(this);",
+      "reason": "untested: no test calls liquidityStatus; this mutant reports an unredirected recipient as not admitted"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.withdraw",
+      "mutation": "GDL: if (quotedPrice != price || quotedAt != observedAt) revert QuoteMismatch();",
+      "reason": "untested: no test has the venue quote a withdrawal at a price or time other than the oracle's"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.withdraw",
+      "mutation": "LCR || -> &&: if (quotedPrice != price || quotedAt != observedAt) revert QuoteMismatch();",
+      "reason": "untested: no test has the venue quote a withdrawal with only the price or only the time differing"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.withdraw",
+      "mutation": "LCR || -> &&: if (shares == 0 || shares > maximum || IERC20(asset).balanceOf(address(this)) != cashBefore + assets) { (#2)",
+      "reason": "untested: no test has a venue pull above the quoted maximum; a cash mismatch alone still fails in _pay"
+    },
+    {
+      "contract": "PropAMMEngine",
+      "function": "PropAMMEngine.withdraw",
+      "mutation": "ROR != -> ==: if (shares != maximum) IERC20(baseToken).forceApprove(address(pool), 1);",
+      "reason": "untested: no test pulls less than the quoted maximum, where this mutant leaves the extra base allowance"
+    },
+    {
+      "contract": "RainProvider",
+      "function": "RainProvider._isSoleAdmin",
+      "mutation": "LCR || -> &&: if (!ok || ret.length < 32 || abi.decode(ret, (address)) != account) return false;",
+      "reason": "untested: no test uses collateral whose admins(0) call fails or returns a short reply, such as after a beacon upgrade"
+    },
+    {
+      "contract": "RainProvider",
+      "function": "RainProvider._owner",
+      "mutation": "LCR && -> ||: return ok && ret.length >= 32 ? abi.decode(ret, (address)) : address(0);",
+      "reason": "untested: no test uses collateral whose owner() call fails or returns a short reply, such as after a beacon upgrade"
+    },
+    {
+      "contract": "RainProvider",
+      "function": "RainProvider.constructor",
+      "mutation": "GDL: if (programCollaterals_[i] == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test passes a zero pooled collateral; isRainCollateral still rejects it, as NotRainCollateral"
+    },
+    {
+      "contract": "RainProvider",
+      "function": "RainProvider.constructor",
+      "mutation": "ROR > -> >=: _MORE_COLLATERALS = programCollaterals_.length > _INLINE;",
+      "reason": "equivalent: with exactly four entries the overflow mapping is empty, so the extra lookup returns false"
+    },
+    {
+      "contract": "RainProvider",
+      "function": "RainProvider.constructor",
+      "mutation": "ROR > -> >=: _MORE_TOKENS = tokens_.length > _INLINE;",
+      "reason": "equivalent: with exactly four entries the overflow mapping is empty, so the extra lookup returns false"
+    },
+    {
+      "contract": "RainProvider",
+      "function": "RainProvider.constructor",
+      "mutation": "ROR > -> >=: _MORE_VAULTS = vaults_.length > _INLINE;",
+      "reason": "equivalent: with exactly four entries the overflow mapping is empty, so the extra lookup returns false"
     },
     {
       "contract": "SendSpender",
@@ -190,6 +1505,84 @@
       "reason": "untested: no test sends callback data with an out-of-range offset or length"
     },
     {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._payee",
+      "mutation": "GDL: if (word >> 160 != 0) revert();",
+      "reason": "unreachable: the TIP-1022 registry precompile returns a clean address word or reverts"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._payee",
+      "mutation": "GDL: require(size == 32, UnresolvedRecipient());",
+      "reason": "unreachable: the TIP-1022 registry precompile returns exactly one word or reverts; without it, nothing"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._setStandingApproval",
+      "mutation": "LCR && -> ||: if (recorded != address(0) && recorded != share) _tryApprove(recorded, vault, 0);",
+      "reason": "equivalent: approve on the zero address is a no-op; the same share is zeroed then re-approved to max"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._setStandingApproval",
+      "mutation": "ROR != -> ==: if (recorded != address(0) && recorded != share) _tryApprove(recorded, vault, 0);",
+      "reason": "untested: no test re-allows a still-allowed vault whose share changed; the old share's approval would stay"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._setStandingApproval",
+      "mutation": "ROR != -> ==: if (recorded != address(0) && recorded != share) _tryApprove(recorded, vault, 0); (#2)",
+      "reason": "untested: no test re-allows a still-allowed vault whose share changed; the old share's approval would stay"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._spend",
+      "mutation": "GDL: require(factory.getSpenderAddress(s.spenderId) == address(this), WrongProgram(s.spenderId));",
+      "reason": "unreachable: _isCanonical proves createSpender(spenderId) deployed this clone, which the vendored factory records for that ID"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._spend",
+      "mutation": "GDL: require(payee != address(0) && payee != address(this), DestinationNotAuthorized(s.destination));",
+      "reason": "untested: no test spends to the clone itself as an allowed destination; funds would stay in the clone"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._spend",
+      "mutation": "LCR && -> ||: require(payee != address(0) && payee != address(this), DestinationNotAuthorized(s.destination));",
+      "reason": "untested: this mutant always passes; no test spends to the clone itself as an allowed destination"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._vaultValue",
+      "mutation": "LCR || -> &&: if (!ok || shares == 0) return 0;",
+      "reason": "untested: no test has a vault answering nonzero previewRedeem(0) for a holder without shares"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._vaultValue",
+      "mutation": "LCR || -> &&: if (!ok || word >> 160 != 0) return 0;",
+      "reason": "untested: the dirty earnShare word test truncates to an address without code, never to the real share"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._withdrawFromEarn",
+      "mutation": "GDL: require(IERC20(s.token).balanceOf(address(this)) == held + s.fromVault, DestinationNotCredited());",
+      "reason": "untested: no virtual-destination test has a vault crediting the clone less than fromVault"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._withdrawFromEarn",
+      "mutation": "ROR != -> ==: if (recorded != address(0)) SafeTransferLib.safeApprove(recorded, vault, 0);",
+      "reason": "untested: no spend from a vault with no recorded share, or whose share changed since it was allowed"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._withdrawFromEarn",
+      "mutation": "ROR < -> <=: if (IERC20(share).allowance(address(this), vault) < required) {",
+      "reason": "untested: no test spends with the share allowance exactly equal to the shares required"
+    },
+    {
       "contract": "UpshiftEngine",
       "function": "UpshiftEngine._requireSharesLeft",
       "mutation": "ROR > -> >=: if (sharesAfter > sharesBefore || actualShares != expectedShares) {",
@@ -206,6 +1599,360 @@
       "function": "UpshiftEngine.redeem",
       "mutation": "ROR > -> >=: if (receiverAfter > receiverBefore) assets = receiverAfter - receiverBefore;",
       "reason": "equivalent: an unchanged balance gives zero assets on both branches"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._accountantRateUpdatedAt",
+      "mutation": "GDL: if (!success || result.length != 12 * 32) revert UnsupportedAccountantFreshness(address(accountant_));",
+      "reason": "untested: no test uses an Accountant with neither timestamp ABI (decoding the empty result still reverts)"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._accountantRateUpdatedAt",
+      "mutation": "LCR && -> ||: if (success && result.length == 32) return abi.decode(result, (uint64));",
+      "reason": "untested: no test has the timestamp call succeed with other-length data or revert with 32 bytes"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._accountantRateUpdatedAt",
+      "mutation": "LCR || -> &&: if (!success || result.length != 12 * 32) revert UnsupportedAccountantFreshness(address(accountant_));",
+      "reason": "untested: no test has the step-accounting call succeed with the wrong length or revert with 384 bytes"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._accountantRateUpdatedAt",
+      "mutation": "ROR != -> ==: if (!success || result.length != 12 * 32) revert UnsupportedAccountantFreshness(address(accountant_));",
+      "reason": "untested: no test uses a step-accounting Accountant, which this mutant rejects"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._balanceIncrease",
+      "mutation": "ROR > -> >=: if (balanceAfter > balanceBefore) increase = balanceAfter - balanceBefore;",
+      "reason": "equivalent: at equal balances the increase stays zero either way"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._commitFinalize",
+      "mutation": "GDL: if (status != ClaimStatus.Open && status != ClaimStatus.Claimable) revert ClaimNotOpen(requestId);",
+      "reason": "equivalent: both callers already require an Open or Claimable claim, and finalizeOneExternal is self-only"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._creditAndFinalize",
+      "mutation": "ROR > -> >=: if (delta > keep) emit Unearmarked(asset_, delta - keep, retained);",
+      "reason": "untested: at delta == keep only an extra zero Unearmarked event differs; no test checks it is absent"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._depositToVenue",
+      "mutation": "GDL: if (engineShares == 0) revert NoVenueSharesReceived();",
+      "reason": "untested: no test has the Teller mint zero shares (the EarnVault still reverts, with InsufficientOutput)"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._requireFreshAccountantRate",
+      "mutation": "ROR > -> >=: if (currentTime - updatedAt > maxRateAge_) {",
+      "reason": "untested: no test deposits at exactly maxRateAge, which this mutant rejects"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._requireVenueSharesBurned",
+      "mutation": "ROR > -> >=: if (sharesAfter > sharesBefore || actualShares != expectedShares) {",
+      "reason": "untested: only zero expected shares tell these apart; the EarnVault never redeems or withdraws zero"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._requireVenueSharesBurned",
+      "mutation": "ROR >= -> >: uint256 actualShares = sharesBefore >= sharesAfter ? sharesBefore - sharesAfter : 0;",
+      "reason": "equivalent: at equal balances both branches give zero burned shares"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._requireVenueSharesQueued",
+      "mutation": "ROR > -> >=: if (sharesAfter > sharesBefore || actualShares != expectedShares) {",
+      "reason": "untested: only zero expected shares tell these apart; the EarnVault never requests zero"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._requireVenueSharesQueued",
+      "mutation": "ROR >= -> >: uint256 actualShares = sharesBefore >= sharesAfter ? sharesBefore - sharesAfter : 0;",
+      "reason": "equivalent: at equal balances both branches give zero queued shares"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._requireVenueSharesReturned",
+      "mutation": "ROR < -> <=: if (sharesAfter < sharesBefore || actualShares != expectedShares) {",
+      "reason": "untested: only a zero-share request tells these apart; the EarnVault never requests zero"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._requireVenueSharesReturned",
+      "mutation": "ROR >= -> >: uint256 actualShares = sharesAfter >= sharesBefore ? sharesAfter - sharesBefore : 0;",
+      "reason": "equivalent: at equal balances both branches give zero returned shares"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._requireWiring",
+      "mutation": "GDL: if (actual != expected) revert InvalidVedaPeripheryWiring(component, expected, actual);",
+      "reason": "untested: no test reaches the engine's wiring checks; VedaPeripheryRegistry rejects the same mismatches first"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._tryApprove",
+      "mutation": "LCR && -> ||: return result.length >= 32 && abi.decode(result, (bool));",
+      "reason": "untested: no test uses a token whose approve returns false, which this mutant treats as success"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._tryApprove",
+      "mutation": "ROR != -> ==: if (result.length == 0) return token.code.length != 0;",
+      "reason": "untested: no test uses a token whose approve returns no data, which this mutant treats as failed"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._tryApprove",
+      "mutation": "ROR == -> !=: if (result.length == 0) return token.code.length != 0;",
+      "reason": "untested: no test uses a token whose approve returns false or no data"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._validateContract",
+      "mutation": "GDL: if (account.code.length == 0) revert InvalidVedaPeriphery(account);",
+      "reason": "untested: no test passes a codeless periphery address; VedaPeripheryRegistry rejects it, and calls to it revert"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._validateVedaPeriphery",
+      "mutation": "GDL: if (minRate == 0 || minRate > maxRate) revert InvalidVedaRateBounds(minRate, maxRate);",
+      "reason": "untested: no test syncs with a zero minRate, which this mutant accepts down to a zero rate"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine._validateVedaPeriphery",
+      "mutation": "LCR || -> &&: if (minRate == 0 || minRate > maxRate) revert InvalidVedaRateBounds(minRate, maxRate);",
+      "reason": "untested: no test syncs with a zero minRate; this mutant never reverts here, accepting a zero rate"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.constructor",
+      "mutation": "GDL: if (bytes(name_).length == 0 || bytes(symbol_).length == 0) revert EmptyMetadata();",
+      "reason": "untested: no test constructs with an empty name or symbol, which this mutant accepts"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.constructor",
+      "mutation": "GDL: if (shareDecimals > 77) revert InvalidVenueShareDecimals();",
+      "reason": "untested: no test uses a vault above 77 decimals (the share scale still overflows, with a panic)"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.constructor",
+      "mutation": "LCR || -> &&: if (bytes(name_).length == 0 || bytes(symbol_).length == 0) revert EmptyMetadata();",
+      "reason": "untested: no test constructs with only one of name or symbol empty, which this mutant accepts"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.constructor",
+      "mutation": "ROR > -> >=: if (shareDecimals > 77) revert InvalidVenueShareDecimals();",
+      "reason": "untested: no test uses a 77-decimal vault, which this mutant rejects"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.finalizeOneExternal",
+      "mutation": "GDL: if (msg.sender != address(this)) revert NotSelf();",
+      "reason": "untested: no test calls finalizeOneExternal externally; the mutant lets anyone pay an open claim from another's earmark"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.forwardSolved",
+      "mutation": "GDL: if (want > aggregateBalance) revert CreditExceedsBalance(asset_, aggregateBalance, want);",
+      "reason": "untested: no test forwards a non-base delta above the balance; only the revert differs, nothing is stored"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.forwardSolved",
+      "mutation": "ROR != -> ==: if (delta != 0) {",
+      "reason": "untested: no test forwards a non-base asset; only events and the balance revert differ, nothing is stored"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.forwardSolved",
+      "mutation": "ROR > -> >=: if (want > aggregateBalance) revert CreditExceedsBalance(asset_, aggregateBalance, want);",
+      "reason": "untested: no test forwards a non-base delta exactly equal to the engine's balance, which this mutant rejects"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.isFeeValuationFresh",
+      "mutation": "ROR <= -> <: return updatedAt != 0 && updatedAt <= currentTime && currentTime - updatedAt <= maxRateAge; (#2)",
+      "reason": "untested: no test reads fee freshness at exactly maxRateAge, which this mutant reports stale"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.previewRedeem",
+      "mutation": "ROUND floor -> ceil: return Math.mulDiv(engineShares, accountant.getRateInQuoteSafe(baseAsset), _shareScale);",
+      "reason": "untested: no test previews a redemption whose value does not divide evenly"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.redeem",
+      "mutation": "GDL: if (receiver == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test redeems to the zero address; the EarnVault rejects it first"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.requestRedeem",
+      "mutation": "GDL: if ( requestQueue.getRequestId(trackedRequest) != requestId || trackedRequest.user != address(this) || trackedRequest.assetOut != request.assetOut || trackedRequest.amountOfShares != queueShares || trackedRequest.secondsToDeadline != request.secondsToDeadline ) { revert InvalidTrackedRequest(requestId); }",
+      "reason": "untested: no test has the Queue store a record that differs from the request filed"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.requestRedeem",
+      "mutation": "GDL: if (engineShares > type(uint128).max) revert EngineSharesTooLarge(engineShares);",
+      "reason": "untested: no test requests over type(uint128).max engine shares (the EarnVault's managed-share cap still reverts)"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.requestRedeem",
+      "mutation": "GDL: if (request.assetOut != baseAsset) revert InvalidAsset(baseAsset, request.assetOut);",
+      "reason": "untested: no test requests a non-base assetOut, which this mutant files and later pays in the base asset"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.requestRedeem",
+      "mutation": "LCR || -> &&: requestQueue.getRequestId(trackedRequest) != requestId || trackedRequest.user != address(this)",
+      "reason": "untested: no test has the Queue return a record with only its ID hash or only its user wrong"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.requestRedeem",
+      "mutation": "LCR || -> &&: || trackedRequest.assetOut != request.assetOut || trackedRequest.amountOfShares != queueShares",
+      "reason": "untested: no test has the Queue return a record with only its user or only its asset wrong"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.requestRedeem",
+      "mutation": "LCR || -> &&: || trackedRequest.assetOut != request.assetOut || trackedRequest.amountOfShares != queueShares (#2)",
+      "reason": "untested: no test has the Queue return a record with only its asset or only its shares wrong"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.requestRedeem",
+      "mutation": "LCR || -> &&: || trackedRequest.secondsToDeadline != request.secondsToDeadline",
+      "reason": "untested: no test has the Queue return a record with only its shares or only its deadline wrong"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.requestRedeem",
+      "mutation": "ROR > -> >=: if (engineShares > type(uint128).max) revert EngineSharesTooLarge(engineShares);",
+      "reason": "untested: no test requests exactly type(uint128).max engine shares, which this mutant rejects"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.sweepDust",
+      "mutation": "ROR > -> >=: uint256 available = have > reserved ? have - reserved : 0;",
+      "reason": "equivalent: at have == reserved both branches give zero"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.syncVedaPeriphery",
+      "mutation": "GDL: if (newVersion == 0) revert NoPublishedVedaPeriphery();",
+      "reason": "untested: no registry here returns version zero after construction; VedaPeripheryRegistry only increments it"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.syncVedaPeriphery",
+      "mutation": "ROR != -> ==: if (activeQueueOpenClaims != 0) delete _retiredQueueOpenClaims[address(newQueue)];",
+      "reason": "untested: no test rotates away from a reinstalled Queue, where its undeleted parked count reappears"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.totalAssets",
+      "mutation": "ROUND floor -> ceil: return Math.mulDiv(vault.balanceOf(address(this)), accountant.getRateInQuoteSafe(baseAsset), _shareScale);",
+      "reason": "untested: no test reads totalAssets when the value does not divide evenly"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.valueOf",
+      "mutation": "ROUND floor -> ceil: return Math.mulDiv(engineShares, accountant.getRateInQuoteSafe(baseAsset), _shareScale);",
+      "reason": "untested: no test values engine shares whose value does not divide evenly"
+    },
+    {
+      "contract": "VedaEngine",
+      "function": "VedaEngine.withdraw",
+      "mutation": "GDL: if (receivedAssets != assets) revert UnexpectedAssetsReceived(assets, receivedAssets);",
+      "reason": "untested: fee tests short the venue payout first; no test shorts only the transfer to the receiver"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.constructor",
+      "mutation": "GDL: if (!queue_.trackWithdrawsOnChain()) revert QueueTrackingDisabled(address(queue_));",
+      "reason": "untested: no test deploys with a queue whose on-chain withdraw tracking is off"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.nonReentrant",
+      "mutation": "GDL: if (_entered) revert ReentrantCall();",
+      "reason": "untested: no test re-enters solveAndForward from the solver, engine or token"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.rescue",
+      "mutation": "GDL: if (!IERC20Balance(token).transfer(to, amount)) revert RescueFailed();",
+      "reason": "untested: no test rescues a token whose transfer returns false"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.rescue",
+      "mutation": "GDL: if (to == address(0)) revert TreasuryNotSet();",
+      "reason": "unreachable: the constructor and setTreasury both reject a zero treasury"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.rescue",
+      "mutation": "ROR == -> !=: if (to == address(0)) revert TreasuryNotSet();",
+      "reason": "untested: no test calls rescue; this mutant makes every rescue revert"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.solveAndForward",
+      "mutation": "GDL: if (n == 0) revert NoRequests();",
+      "reason": "untested: no test solves an empty list; it still reverts, reading the zero asset's balance"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.solveAndForward",
+      "mutation": "ROR < -> <=: uint256 refunded = availableRefund < funding ? availableRefund : funding;",
+      "reason": "equivalent: when availableRefund equals funding both branches give the same value"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.solveAndForward",
+      "mutation": "ROR > -> >=: forwarderBalanceAfter > forwarderBalanceBefore ? forwarderBalanceAfter - forwarderBalanceBefore : 0;",
+      "reason": "equivalent: at equal balances both branches give zero"
+    },
+    {
+      "contract": "VedaPeripheryRegistry",
+      "function": "VedaPeripheryRegistry._validateContract",
+      "mutation": "GDL: if (account == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test passes a zero address; the code check still rejects it, as InvalidVedaPeriphery"
+    },
+    {
+      "contract": "VedaPeripheryRegistry",
+      "function": "VedaPeripheryRegistry._validateContract",
+      "mutation": "GDL: if (account.code.length == 0) revert InvalidVedaPeriphery(account);",
+      "reason": "untested: no test deploys with a codeless vault or base asset, which this mutant accepts"
+    },
+    {
+      "contract": "VedaPeripheryRegistry",
+      "function": "VedaPeripheryRegistry.bindEngine",
+      "mutation": "GDL: if (engine_ == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test binds a zero engine; the code check still rejects it, as InvalidVedaEngine"
+    },
+    {
+      "contract": "VedaPeripheryRegistry",
+      "function": "VedaPeripheryRegistry.bindEngine",
+      "mutation": "GDL: if (engine_.code.length == 0) revert InvalidVedaEngine(engine_);",
+      "reason": "untested: no test binds a codeless engine; the peripheryRegistry() read still reverts, without data"
     },
     {
       "contract": "ZoneRouter",
