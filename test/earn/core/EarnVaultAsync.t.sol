@@ -3,11 +3,14 @@ pragma solidity ^0.8.36;
 
 import { Test } from "forge-std/Test.sol";
 import { EarnVault } from "../../../src/earn/core/EarnVault.sol";
-import { FeeConfig, FixedFeeRecipient } from "../../../src/interfaces/earn/EarnFeeTypes.sol";
+import { EarnFees } from "../../../src/earn/core/EarnFees.sol";
+import { ExcessReturnFee, FeeConfig, FixedFeeRecipient } from "../../../src/interfaces/earn/EarnFeeTypes.sol";
 import { IEarnFees } from "../../../src/interfaces/earn/IEarnFees.sol";
 import { IEarnEngine } from "../../../src/interfaces/earn/engines/IEarnEngine.sol";
 import { IEarnEngineAsyncRedeem } from "../../../src/interfaces/earn/engines/IEarnEngineAsyncRedeem.sol";
+import { IEarnEngineFeeValuation } from "../../../src/interfaces/earn/engines/IEarnEngineFeeValuation.sol";
 import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
+import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import {
     CoreMockAsyncEngine,
     CoreMockToken,
@@ -81,6 +84,79 @@ contract CoarseAsyncEngine {
     function supportsInterface(bytes4 interfaceId) external pure returns (bool) {
         return interfaceId == type(IERC165).interfaceId || interfaceId == type(IEarnEngine).interfaceId
             || interfaceId == type(IEarnEngineAsyncRedeem).interfaceId;
+    }
+}
+
+/// @dev An async engine whose fee valuation can go stale, as an expiring NAV does.
+contract StaleAsyncEngine {
+    CoreMockToken public immutable assetToken;
+    EarnVault public core;
+    bool public isFeeValuationFresh = true;
+    uint256 public rateWad = 1 ether;
+    uint96 private _nonce;
+    mapping(address account => uint256 shares) public balanceOf;
+    mapping(bytes32 requestId => uint256 shares) public requestShares;
+
+    constructor(CoreMockToken asset_) {
+        assetToken = asset_;
+    }
+
+    function setCore(EarnVault core_) external {
+        core = core_;
+    }
+
+    function setRate(uint256 rate) external {
+        rateWad = rate;
+    }
+
+    function setFresh(bool fresh) external {
+        isFeeValuationFresh = fresh;
+    }
+
+    function asset() external view returns (address) {
+        return address(assetToken);
+    }
+
+    function shareScale() external view returns (uint256) {
+        return 10 ** uint256(assetToken.decimals());
+    }
+
+    function deposit(uint256 assets) external returns (uint256 shares) {
+        require(assetToken.transferFrom(msg.sender, address(this), assets), "TRANSFER");
+        shares = assets * 1 ether / rateWad;
+        balanceOf[msg.sender] += shares;
+    }
+
+    function totalShares() external view returns (uint256) {
+        return balanceOf[address(core)];
+    }
+
+    function totalAssets() external view returns (uint256) {
+        return balanceOf[address(core)] * rateWad / 1 ether;
+    }
+
+    function valueOf(uint256 shares) external view returns (uint256) {
+        return shares * rateWad / 1 ether;
+    }
+
+    function requestRedeem(uint256 shares, bytes calldata) external returns (bytes32 requestId) {
+        require(balanceOf[msg.sender] >= shares, "SHARES");
+        balanceOf[msg.sender] -= shares;
+        requestId = keccak256(abi.encode(address(this), _nonce++));
+        requestShares[requestId] = shares;
+    }
+
+    function cancelRedeem(bytes32 requestId) external returns (uint256 shares) {
+        shares = requestShares[requestId];
+        require(shares != 0, "NOT_OPEN");
+        delete requestShares[requestId];
+        balanceOf[msg.sender] += shares;
+    }
+
+    function supportsInterface(bytes4 interfaceId) external pure returns (bool) {
+        return interfaceId == type(IERC165).interfaceId || interfaceId == type(IEarnEngine).interfaceId
+            || interfaceId == type(IEarnEngineAsyncRedeem).interfaceId
+            || interfaceId == type(IEarnEngineFeeValuation).interfaceId;
     }
 }
 
@@ -899,6 +975,131 @@ contract EarnVaultAsyncTest is Test {
         assertTrue(feeCore.isAccountingAligned());
     }
 
+    /// @dev Four units over whole EarnShare make the returned value lose 0.8 of a unit to the engine's floor while the
+    ///      active value divides exactly, so the value-based re-entry is the smaller one, and it does not divide evenly.
+    function testChargedCancellationRoundsValueBasedReentryDown() public {
+        address feeRecipient = address(0xFEE);
+        (, CoreMockToken feeShare, CoreMockAsyncEngine feeEngine, EarnVault feeCore) = _newFeeAsync(feeRecipient);
+        IEarnFees feeModule = IEarnFees(feeCore.earnFees());
+        _depositInto(feeCore, 10 ether + 4);
+        vm.prank(user);
+        bytes32 requestId = feeCore.requestRedeem(4 ether + 4, "", receiver);
+
+        // The active pool's growth is charged first, so the cancellation re-enters a settled pool.
+        feeEngine.setRate(1.2 ether);
+        feeCore.accrueFees();
+        uint256 activeFeeShares = feeModule.claimableEarnShares(feeRecipient);
+        (uint256 byValue, uint256 byShares, bool valueRounds,) = _reentryQuotes(feeCore, feeEngine, requestId);
+        assertTrue(valueRounds);
+        assertLt(byValue, byShares);
+
+        vm.prank(user);
+        feeCore.cancelRedeem(requestId, 1);
+        uint256 feeShares = feeModule.claimableEarnShares(feeRecipient) - activeFeeShares;
+        assertEq(feeShare.balanceOf(receiver) + feeShares, byValue);
+        assertEq(feeShares, 67_796_610_169_491_524);
+        assertEq(feeShare.balanceOf(receiver), 4_000_000_000_000_000_004);
+        assertTrue(feeCore.isAccountingAligned());
+    }
+
+    /// @dev Four units over whole EarnShare make the active value lose 0.8 of a unit to the engine's floor while the
+    ///      returned value divides exactly, so the share-based re-entry is the smaller one, and it does not divide evenly.
+    function testChargedCancellationRoundsShareBasedReentryDown() public {
+        address feeRecipient = address(0xFEE);
+        (, CoreMockToken feeShare, CoreMockAsyncEngine feeEngine, EarnVault feeCore) = _newFeeAsync(feeRecipient);
+        IEarnFees feeModule = IEarnFees(feeCore.earnFees());
+        _depositInto(feeCore, 10 ether + 4);
+        vm.prank(user);
+        bytes32 requestId = feeCore.requestRedeem(9 ether, "", receiver);
+
+        feeEngine.setRate(1.2 ether);
+        feeCore.accrueFees();
+        uint256 activeFeeShares = feeModule.claimableEarnShares(feeRecipient);
+        (uint256 byValue, uint256 byShares,, bool sharesRound) = _reentryQuotes(feeCore, feeEngine, requestId);
+        assertTrue(sharesRound);
+        assertLt(byShares, byValue);
+
+        vm.prank(user);
+        feeCore.cancelRedeem(requestId, 1);
+        uint256 feeShares = feeModule.claimableEarnShares(feeRecipient) - activeFeeShares;
+        assertEq(feeShare.balanceOf(receiver) + feeShares, byShares);
+        assertEq(feeShares, 152_542_372_881_355_931);
+        assertEq(feeShare.balanceOf(receiver), 8_999_999_999_999_999_988);
+        assertTrue(feeCore.isAccountingAligned());
+    }
+
+    function testStaleCancellationLeavesFeeBaselinesForTheNextFreshCheckpoint() public {
+        address feeRecipient = address(0xFEE);
+        address excessRecipient = address(0xE1);
+        FeeConfig memory config;
+        config.fixedFeeCount = 1;
+        config.fixedFees[0] = FixedFeeRecipient(feeRecipient, 1_000);
+        config.excess = ExcessReturnFee(true, excessRecipient, 0, 5_000);
+        CoreMockToken feeAsset = new CoreMockToken("Fee Asset", "FAST", 18);
+        CoreMockToken feeShare = new CoreMockToken("Fee Share", "FSH", 18);
+        StaleAsyncEngine staleEngine = new StaleAsyncEngine(feeAsset);
+        EarnVault feeCore = EarnVaultTestDeployer.deploy(address(staleEngine), address(feeShare), operator, config);
+        staleEngine.setCore(feeCore);
+        feeAsset.mint(user, 100 ether);
+        IEarnFees feeModule = IEarnFees(feeCore.earnFees());
+
+        _depositInto(feeCore, 10 ether);
+        vm.prank(user);
+        bytes32 requestId = feeCore.requestRedeem(4 ether, "", receiver);
+        assertTrue(feeModule.shouldChargeRedeem(requestId));
+        uint256 mark = feeModule.highWaterMark();
+        uint256 target = feeModule.targetBase();
+        uint256 targetStartedAt = feeModule.targetStartedAt();
+        assertEq(mark, 1 ether * 1e18);
+
+        // The pool grows 20% while its valuation is stale, so the cancellation charges nothing and re-enters at the
+        // anchor, a step above the mark.
+        vm.warp(block.timestamp + 1 days);
+        staleEngine.setRate(1.2 ether);
+        staleEngine.setFresh(false);
+        assertFalse(feeModule.shouldChargeRedeem(requestId));
+        vm.prank(user);
+        feeCore.cancelRedeem(requestId, 4 ether);
+        assertEq(feeShare.balanceOf(receiver), 4 ether);
+        assertEq(feeModule.claimableEarnShares(feeRecipient), 0);
+
+        // An uncharged cancellation moves neither baseline, so the stale growth is charged once the valuation is fresh.
+        assertEq(feeModule.highWaterMark(), mark);
+        assertEq(feeModule.targetBase(), target);
+        assertEq(feeModule.targetStartedAt(), targetStartedAt);
+        staleEngine.setFresh(true);
+        (uint256 feeAssets,) = feeCore.accrueFees();
+        assertEq(feeAssets, 1.1 ether);
+        assertTrue(feeCore.isAccountingAligned());
+    }
+
+    function testRequestWorthMoreThanTheSnapshotBoundReverts() public {
+        address feeRecipient = address(0xFEE);
+        (CoreMockToken feeAsset,, CoreMockAsyncEngine feeEngine, EarnVault feeCore) = _newFeeAsync(feeRecipient);
+        IEarnFees feeModule = IEarnFees(feeCore.earnFees());
+
+        // At 1,000 asset units per EarnShare unit, a request within the 2 ** 88 EarnShare bound can be worth more
+        // than the 2 ** 96 asset units its snapshot records.
+        feeEngine.setRate(1_000 ether);
+        uint256 earnShares = 1 << 87;
+        feeAsset.mint(user, earnShares * 1_000);
+        _depositInto(feeCore, earnShares * 1_000);
+        assertEq(feeCore.totalEarnShares(), earnShares);
+        assertEq(feeModule.highWaterMark(), 1_000 ether * 1e18);
+
+        uint256 largest = uint256(type(uint96).max) / 1_000;
+        vm.startPrank(user);
+        vm.expectRevert(EarnFees.InvalidFeeConfiguration.selector);
+        feeCore.requestRedeem(largest + 1, "", receiver);
+        bytes32 requestId = feeCore.requestRedeem(largest, "", receiver);
+        vm.stopPrank();
+
+        IEarnFees.PendingFeeSnapshot memory pending = feeModule.pendingFeeSnapshot(requestId);
+        assertEq(pending.burnedEarnShares, largest);
+        assertEq(pending.highWaterValue, largest * 1_000);
+        assertTrue(feeCore.isAccountingAligned());
+    }
+
     function _deposit(uint256 assets) internal {
         vm.startPrank(user);
         asset.approve(address(core), type(uint256).max);
@@ -909,6 +1110,25 @@ contract EarnVaultAsyncTest is Test {
     /// @dev The active pool's value of `earnShares`; the async mock engine has no synchronous exit to preview.
     function _valueOf(EarnVault feeCore, uint256 earnShares) internal view returns (uint256) {
         return earnShares * feeCore.totalAssets() / feeCore.totalEarnShares();
+    }
+
+    /// @dev A cancellation's two re-entry quotes for `requestId` against the settled active pool, each rounded down,
+    ///      and whether each division leaves a remainder.
+    function _reentryQuotes(EarnVault feeCore, CoreMockAsyncEngine feeEngine, bytes32 requestId)
+        internal
+        view
+        returns (uint256 byValue, uint256 byShares, bool valueRounds, bool sharesRound)
+    {
+        uint256 supply = feeCore.totalEarnShares();
+        uint256 activeAssets = feeCore.totalAssets();
+        uint256 returnedShares = feeEngine.requestShares(requestId);
+        uint256 returnedValue = feeEngine.valueOf(returnedShares);
+        uint256 anchorEngineShares = feeCore.anchorEngineShares();
+        uint256 anchorEarnShares = feeCore.anchorEarnShares();
+        byValue = Math.mulDiv(returnedValue, supply, activeAssets);
+        byShares = Math.mulDiv(returnedShares, anchorEarnShares, anchorEngineShares);
+        valueRounds = mulmod(returnedValue, supply, activeAssets) != 0;
+        sharesRound = mulmod(returnedShares, anchorEarnShares, anchorEngineShares) != 0;
     }
 
     function _depositInto(EarnVault feeCore, uint256 assets) internal {
