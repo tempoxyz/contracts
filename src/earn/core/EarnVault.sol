@@ -1345,11 +1345,11 @@ contract EarnVault is IEarnVault {
             (uint256 pooledSupply, uint256 pooledBacking) = _reanchorAfterEntryRaw(
                 rateEngineShares, rateEarnShares, heldAfter, activeSupply + totalReentryEarnShares, _managedEngineShares
             );
-            // The active pool was just checkpointed and the queued growth was just charged, so the mark may
-            // only rise to the pooled value. Otherwise a small active pool, such as a seed unit whose value
-            // rounds down, leaves the mark low and the next checkpoint charges the queued growth again.
-            // EarnFees ignores the call while fees are off, so the pooled backing is valued only when it counts.
-            if (chargePending && feesActiveCached) {
+            // The re-entry is principal, charged or not, so after a checkpoint that valued the active pool the
+            // baselines restart at the pooled value. Otherwise a small active pool, such as a seed unit whose
+            // value rounds down, leaves the mark low and the next checkpoint charges the returned value as yield.
+            // EarnFees only raises the mark, so the restart is unconditional; the pool is valued only when fees count.
+            if (c.valued && feesActiveCached) {
                 IEarnFees(earnFees).initializeBaselines(pooledSupply, IEarnEngine(engine).valueOf(pooledBacking));
             }
         }
