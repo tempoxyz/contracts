@@ -1,21 +1,45 @@
 {
   "contracts": [
+    "BridgeProvider",
+    "CardFactory",
     "CardSpender",
     "ERC4626Engine",
+    "ERC4626EngineFactory",
     "EarnContributionController",
+    "EarnFactory",
     "EarnFeeMath",
+    "EarnFees",
     "EarnMerkleRewardDistributor",
+    "EarnRewardsFactory",
     "EarnVault",
     "HoldEngine",
     "PropAMMEngine",
+    "RainProvider",
     "SendSpender",
     "SingleZoneEarnRouter",
+    "SpenderAuth",
+    "SpenderTempoSpend",
     "UpshiftEngine",
     "UpshiftRedeemReceiver",
     "VedaEngine",
-    "ZoneRouter"
+    "VedaForwardingSolver",
+    "VedaPeripheryRegistry",
+    "ZoneRouter",
+    "ZoneRouterFactory"
   ],
   "survivors": [
+    {
+      "contract": "BridgeProvider",
+      "function": "BridgeProvider.isAllowedVault",
+      "mutation": "ROR < -> <=: if (!ok || ret.length < 64) return false;",
+      "reason": "equivalent: a well-formed 64-byte reply is empty bytes, which already reads as not allowed"
+    },
+    {
+      "contract": "BridgeProvider",
+      "function": "BridgeProvider.paused",
+      "mutation": "LCR || -> &&: return !ok || ret.length < 32 || abi.decode(ret, (address)) == address(0); (#2)",
+      "reason": "untested: no test has the factory route \"TS\" to a zero handler; this mutant then reports unpaused"
+    },
     {
       "contract": "CardSpender",
       "function": "CardSpender._payDirectWithCallback",
@@ -161,6 +185,330 @@
       "reason": "equivalent: each condition alone already adds zero growth, and timestamp never precedes startedAt"
     },
     {
+      "contract": "EarnFees",
+      "function": "EarnFees._accrueFees",
+      "mutation": "ROR > -> >=: if (excess.enabled && mark > result.targetValuePerEarnShare) {",
+      "reason": "untested: at new mark == grown target the mutant restarts the target clock, compounding its growth; no test hits equality"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._accrueFees",
+      "mutation": "ROR > -> >=: if (result.postFeeValuePerEarnShare > targetNow) {",
+      "reason": "untested: at value == grown target the mutant restarts the target above the value; no equality test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._accrueFees",
+      "mutation": "ROR > -> >=: if (settled > targetNow) {",
+      "reason": "untested: at settled == grown target the mutant restarts the target clock, compounding its growth; no test hits equality"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._accrueFees",
+      "mutation": "ROUND valuePerEarnShare -> valuePerEarnShareUp: result.preFeeValuePerEarnShare = EarnFeeMath.valuePerEarnShare(activeAssets, scale, earnShareSupply);",
+      "reason": "untested: rounded-up value crosses the one-step threshold a unit early, charging waiting accrual a checkpoint early; no boundary test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._accrueFees",
+      "mutation": "ROUND valuePerEarnShareUp -> valuePerEarnShare: result.postFeeValuePerEarnShare = EarnFeeMath.valuePerEarnShareUp(activeAssets, scale, earnShareSupply);",
+      "reason": "untested: floored value may skip or lower a target restart within one unit of it; no test checks"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._baselineHalf",
+      "mutation": "ROR >= -> >: if (value >= WIDE_BASELINE) return uint128(WIDE_BASELINE);",
+      "reason": "equivalent: at 2**128-1 the narrow half equals the marker anyway, so the wide slot is written and read alike"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._chargeableAccrual",
+      "mutation": "ROR <= -> <: if (value <= mark || value - mark < VALUE_PRECISION) return 0;",
+      "reason": "equivalent: at value == mark the second check (0 < VALUE_PRECISION) still returns 0"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._chargedMark",
+      "mutation": "ROR > -> >=: if (result > postFeeValue) result = postFeeValue;",
+      "reason": "equivalent: at result == postFeeValue the cap assigns the same value"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._coverChargedReentry",
+      "mutation": "ROR > -> >=: if (covered > mark) _setHighWaterMark(covered);",
+      "reason": "equivalent: at covered == mark it rewrites the mark with its own value"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._creditCalculatedAllocations",
+      "mutation": "ROR < -> <=: for (uint256 i = 0; i < fees.allocationCount; i++) {",
+      "reason": "untested: with four fixed fees plus excess the extra iteration indexes past the array and reverts; no such test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._entryFloor",
+      "mutation": "ROR > -> >=: return mark > type(uint256).max - (VALUE_PRECISION - 1) ? type(uint256).max : mark + (VALUE_PRECISION - 1);",
+      "reason": "equivalent: at equality mark + (VALUE_PRECISION - 1) is exactly type(uint256).max"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._initializeReopenedBaselines",
+      "mutation": "ROUND valuePerEarnShareUp -> valuePerEarnShare: uint256 currentValue = EarnFeeMath.valuePerEarnShareUp(_activeAssets(), _valueScale(), normalization);",
+      "reason": "untested: a reopened pool's mark and target may start one value unit lower; no exact baseline test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._previewPendingFees",
+      "mutation": "ROR == -> !=: burnedEarnShares == 0 ? 0 : Math.mulDiv(pending.targetValue, scale, burnedEarnShares, Math.Rounding.Ceil);",
+      "reason": "untested: snapshot target becomes zero, so a cancellation's excess fee ignores the target; no test checks a cancelled excess fee"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._previewPendingFees",
+      "mutation": "ROUND ceil -> floor: : Math.mulDiv(pending.highWaterValue, scale, burnedEarnShares, Math.Rounding.Ceil);",
+      "reason": "untested: floored snapshot mark charges a cancellation up to one value unit per share more; no exact cancellation-fee test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._previewPendingFees",
+      "mutation": "ROUND ceil -> floor: burnedEarnShares == 0 ? 0 : Math.mulDiv(pending.targetValue, scale, burnedEarnShares, Math.Rounding.Ceil);",
+      "reason": "untested: floored snapshot target raises a cancellation's excess fee by under one unit; no exact cancellation excess-fee test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._restoreReopenedBaselines",
+      "mutation": "ROR > -> >=: _setHighWaterMark(currentValue > pendingHighWater ? currentValue : pendingHighWater);",
+      "reason": "equivalent: at equality both choices are the same value"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._restoreReopenedBaselines",
+      "mutation": "ROR > -> >=: _setTargetBase(currentValue > grownTarget ? currentValue : grownTarget);",
+      "reason": "equivalent: at equality both choices are the same value"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._restoreReopenedBaselines",
+      "mutation": "ROUND ceil -> floor: uint256 pendingHighWater = Math.mulDiv(pending.highWaterValue, scale, burnedEarnShares, Math.Rounding.Ceil);",
+      "reason": "untested: the restored snapshot mark may sit one value unit lower; no test checks the exact restored mark"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._restoreReopenedBaselines",
+      "mutation": "ROUND ceil -> floor: uint256 pendingTarget = Math.mulDiv(pending.targetValue, scale, burnedEarnShares, Math.Rounding.Ceil);",
+      "reason": "untested: the restored target may sit one value unit lower; no test checks the exact restored target"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._restoreReopenedBaselines",
+      "mutation": "ROUND valuePerEarnShareUp -> valuePerEarnShare: uint256 currentValue = EarnFeeMath.valuePerEarnShareUp(_activeAssets(), scale, normalization);",
+      "reason": "untested: a reopened pool's mark and target may sit one value unit lower; no exact restored-baseline test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._settledValue",
+      "mutation": "ROR <= -> <: return mark - stepped <= VALUE_PRECISION ? mark : stepped + VALUE_PRECISION;",
+      "reason": "equivalent: at mark - stepped == VALUE_PRECISION both branches give mark"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._settledValue",
+      "mutation": "ROR >= -> >: if (value >= mark) return mark;",
+      "reason": "equivalent: at value == mark the later branches also return value (== mark) or mark"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._storeFeeConfig",
+      "mutation": "ROR < -> <=: for (uint256 i = 0; i < config.fixedFeeCount; i++) {",
+      "reason": "untested: with four fixed fees the extra iteration indexes past the array and reverts; no test installs four"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._storeRemainders",
+      "mutation": "ROR != -> ==: if (packed != 0) packed |= REMAINDERS_MARKER;",
+      "reason": "equivalent: the marker bit lies outside every remainder field and nothing reads it; only gas changes"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._updateBaselinesAfterPrincipalEntry",
+      "mutation": "ROR > -> >=: if (valuePerShare > mark && valuePerShare - mark >= VALUE_PRECISION) mark = valuePerShare;",
+      "reason": "equivalent: at valuePerShare == mark the step check (0 >= VALUE_PRECISION) fails, and the assignment would be a no-op"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._updateBaselinesAfterPrincipalEntry",
+      "mutation": "ROR >= -> >: if (valuePerShare > mark && valuePerShare - mark >= VALUE_PRECISION) mark = valuePerShare;",
+      "reason": "untested: an entry lifting value exactly one step is left as waiting accrual, later charged; no boundary test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._waiveRemainders",
+      "mutation": "ROR <= -> <: for (uint256 i = 0; i <= MAX_FIXED_FEE_RECIPIENTS; i++) {",
+      "reason": "untested: skips only the excess slot's FeeDustWaived event (the slot is still cleared); no test expects that event"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._wholeUnitAccrual",
+      "mutation": "ROR <= -> <: if (value <= mark) return 0;",
+      "reason": "equivalent: at value == mark the mutant returns mulDiv(0, supply, scale) = 0, the same result"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._withPackedRemainder",
+      "mutation": "GDL: if (remainder > REMAINDER_MASK) revert InvalidFeeConfiguration();",
+      "reason": "unreachable: remainders stay within a few BPS_DENOMINATOR units (a sub-unit carry plus unpaid whole units), far below 2**48"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees._withPackedRemainder",
+      "mutation": "ROR > -> >=: if (remainder > REMAINDER_MASK) revert InvalidFeeConfiguration();",
+      "reason": "unreachable: remainders stay within a few BPS_DENOMINATOR units, far below 2**48 - 1"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.claim",
+      "mutation": "GDL: if (earnShares == 0) revert ZeroAmount();",
+      "reason": "untested: no test claims zero EarnShare; a credited caller's call then succeeds as a no-op"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.claim",
+      "mutation": "GDL: if (to == address(0) || to == address(this) || to == earnVault) revert InvalidFeeClaimReceiver();",
+      "reason": "untested: no test claims to the zero address, EarnFees itself or the vault"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.claim",
+      "mutation": "LCR || -> &&: if (to == address(0) || to == address(this) || to == earnVault) revert InvalidFeeClaimReceiver();",
+      "reason": "untested: drops the zero-address and EarnFees checks; no test claims to either"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.claim",
+      "mutation": "LCR || -> &&: if (to == address(0) || to == address(this) || to == earnVault) revert InvalidFeeClaimReceiver(); (#2)",
+      "reason": "untested: condition never holds (the vault is neither zero nor EarnFees), dropping all three checks; no test claims to them"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.initialize",
+      "mutation": "GDL: if (earnVault_ == address(0) || earnShare_ == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test initializes with a zero vault or EarnShare; EarnFactory never passes one"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.initialize",
+      "mutation": "LCR || -> &&: if (earnVault_ == address(0) || earnShare_ == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test initializes with only one of vault or EarnShare zero; EarnFactory never passes one"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.nonReentrant",
+      "mutation": "GDL: if (_entered) revert ReentrantCall();",
+      "reason": "unreachable: claim's only external call is a TIP-20 EarnShare transfer, which cannot call back; balances update before it"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.previewAccruedFees",
+      "mutation": "ROR > -> >=: if (_chargeableAccrual(value, mark, earnShareSupply, scale) == 0 && value > mark) mark = value;",
+      "reason": "equivalent: at value == mark, setting mark = value is a no-op"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.previewAccruedFees",
+      "mutation": "ROUND valuePerEarnShare -> valuePerEarnShareUp: uint256 value = EarnFeeMath.valuePerEarnShare(activeAssets, scale, earnShareSupply);",
+      "reason": "untested: rounded-up value can cross the one-step threshold a unit early, previewing a fee accrueFees won't charge; no boundary test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "GDL: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max) { revert InvalidFeeConfiguration(); }",
+      "reason": "untested: no test records a snapshot value above uint96 (about 7.9e28 asset units); it would truncate instead of reverting"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "GDL: if (pending.feeConfigId != 0) revert InvalidFeeConfiguration();",
+      "reason": "unreachable: EarnVault rejects open duplicate ids (DuplicateRequest) and closes the snapshot whenever it deletes a request"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "LCR || -> &&: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max)",
+      "reason": "untested: drops the high-water value check (the uint88 cap keeps the first false); no oversized-snapshot test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "LCR || -> &&: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max) (#2)",
+      "reason": "untested: reverts only when both high-water and target values overflow; either alone truncates; no oversized-snapshot test"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "ROR > -> >=: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max)",
+      "reason": "unreachable: EarnVault caps a request's EarnShare at uint88, far below uint128"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "ROR > -> >=: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max) (#2)",
+      "reason": "untested: only also rejects a high-water value of exactly 2**96-1; no test at that boundary"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "ROR > -> >=: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max) (#3)",
+      "reason": "untested: only also rejects a target value of exactly 2**96-1; no test at that boundary"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.recordRedeemRequest",
+      "mutation": "ROUND ceil -> floor: targetValue = Math.mulDiv(currentTarget, burnedEarnShares, scale, Math.Rounding.Ceil);",
+      "reason": "untested: no test checks a snapshot's target value rounds up; floor lowers a cancellation's target by under one unit"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.setFeeConfig",
+      "mutation": "GDL: if (configId > type(uint24).max) revert InvalidFeeConfiguration();",
+      "reason": "unreachable: passing the uint24 id limit needs 16.7 million configuration changes; no test gets near it"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.setFeeConfig",
+      "mutation": "LCR || -> &&: if (!wasActive || reactivated) {",
+      "reason": "untested: no test installs a fee config after a zero-fee config with supply; the stale mark then charges past growth"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.setFeeConfig",
+      "mutation": "ROR > -> >=: if (configId > type(uint24).max) revert InvalidFeeConfiguration();",
+      "reason": "unreachable: only rejects id 2**24-1, which needs 16.7 million configuration changes"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.setFeeConfig",
+      "mutation": "ROUND valuePerEarnShareUp -> valuePerEarnShare: : EarnFeeMath.valuePerEarnShareUp(_activeAssets(), _valueScale(), earnShareSupply)",
+      "reason": "untested: no test checks the target base is rounded up when adding an excess fee to an active fixed-fee config"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.settleCancelledRedeem",
+      "mutation": "GDL: if (activeSupply != 0 && activeAssets == 0) { revert InvalidFeeConfiguration(); }",
+      "reason": "unreachable: EarnVault reverts InsufficientOutput on zero active assets before calling whenever the snapshot charges"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.settleCancelledRedeem",
+      "mutation": "LCR && -> ||: if (activeSupply != 0 && feesActive_) {",
+      "reason": "untested: under a zero-fee config a charged cancellation still raises the mark, reset when fees return; no test reads it"
+    },
+    {
+      "contract": "EarnFees",
+      "function": "EarnFees.settleCancelledRedeem",
+      "mutation": "ROR > -> >=: if (feeEarnShares > totalReentryEarnShares) feeEarnShares = totalReentryEarnShares;",
+      "reason": "equivalent: at feeEarnShares == totalReentryEarnShares the cap assigns the same value"
+    },
+    {
       "contract": "EarnMerkleRewardDistributor",
       "function": "EarnMerkleRewardDistributor._fundWithAssets",
       "mutation": "GDL: if (assetBalanceAfter != assetBalanceBefore) { revert UnexpectedRetainedAssets(assetBalanceBefore, assetBalanceAfter); }",
@@ -249,6 +597,48 @@
       "function": "EarnMerkleRewardDistributor.returnUnspent",
       "mutation": "ROR <= -> <: if (block.timestamp <= claimDeadline) revert ClaimsNotExpired();",
       "reason": "untested: no test calls returnUnspent at exactly claimDeadline, which this mutant allows while claims are open"
+    },
+    {
+      "contract": "EarnRewardsFactory",
+      "function": "EarnRewardsFactory._installController",
+      "mutation": "LCR || -> &&: address(existing.earnVault()) != address(earnVault) || existing.owner() != owner",
+      "reason": "untested: no test reinstalls after the controller's owner rotated; the vault is fixed, so the owner check drops"
+    },
+    {
+      "contract": "EarnRewardsFactory",
+      "function": "EarnRewardsFactory._installDistributor",
+      "mutation": "GDL: if ( address(existing.earnVault()) != address(earnVault) || existing.owner() != owner || existing.treasury() != treasury || existing.campaignId() != id || existing.claimDeadline() != claimDeadline ) revert InvalidExistingDeployment(distributorAddress);",
+      "reason": "untested: no test reinstalls after the distributor's owner rotated, the only mismatch its CREATE2 address allows"
+    },
+    {
+      "contract": "EarnRewardsFactory",
+      "function": "EarnRewardsFactory._installDistributor",
+      "mutation": "LCR || -> &&: address(existing.earnVault()) != address(earnVault) || existing.owner() != owner",
+      "reason": "untested: no test reinstalls after the distributor's owner rotated; the vault is fixed, so the owner check drops"
+    },
+    {
+      "contract": "EarnRewardsFactory",
+      "function": "EarnRewardsFactory._installDistributor",
+      "mutation": "LCR || -> &&: || existing.claimDeadline() != claimDeadline",
+      "reason": "equivalent: campaign ID and deadline are immutable constructor arguments fixed by the CREATE2 address"
+    },
+    {
+      "contract": "EarnRewardsFactory",
+      "function": "EarnRewardsFactory._installDistributor",
+      "mutation": "LCR || -> &&: || existing.treasury() != treasury || existing.campaignId() != id",
+      "reason": "untested: no test reinstalls after the distributor's owner rotated; treasury is fixed, so the owner check drops"
+    },
+    {
+      "contract": "EarnRewardsFactory",
+      "function": "EarnRewardsFactory._installDistributor",
+      "mutation": "LCR || -> &&: || existing.treasury() != treasury || existing.campaignId() != id (#2)",
+      "reason": "equivalent: treasury and campaign ID are immutable constructor arguments fixed by the CREATE2 address"
+    },
+    {
+      "contract": "EarnRewardsFactory",
+      "function": "EarnRewardsFactory.install",
+      "mutation": "ROR <= -> <: if (boostRewards && (treasury == address(0) || claimDeadline <= block.timestamp)) {",
+      "reason": "untested: the fuzz test rarely draws claimDeadline == block.timestamp; the distributor then reverts ZeroDeadline instead"
     },
     {
       "contract": "EarnVault",
@@ -965,6 +1355,42 @@
       "reason": "untested: no test pulls less than the quoted maximum, where this mutant leaves the extra base allowance"
     },
     {
+      "contract": "RainProvider",
+      "function": "RainProvider._isSoleAdmin",
+      "mutation": "LCR || -> &&: if (!ok || ret.length < 32 || abi.decode(ret, (address)) != account) return false;",
+      "reason": "equivalent: a factory RainCollateral always answers admins(0) with one address, as it keeps at least one admin"
+    },
+    {
+      "contract": "RainProvider",
+      "function": "RainProvider._owner",
+      "mutation": "LCR && -> ||: return ok && ret.length >= 32 ? abi.decode(ret, (address)) : address(0);",
+      "reason": "equivalent: only factory RainCollateral reaches here, and its owner() always answers with one word"
+    },
+    {
+      "contract": "RainProvider",
+      "function": "RainProvider.constructor",
+      "mutation": "GDL: if (programCollaterals_[i] == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test passes a zero pooled collateral; isRainCollateral still rejects it, as NotRainCollateral"
+    },
+    {
+      "contract": "RainProvider",
+      "function": "RainProvider.constructor",
+      "mutation": "ROR > -> >=: _MORE_COLLATERALS = programCollaterals_.length > _INLINE;",
+      "reason": "equivalent: with exactly four entries the overflow mapping is empty, so the extra lookup returns false"
+    },
+    {
+      "contract": "RainProvider",
+      "function": "RainProvider.constructor",
+      "mutation": "ROR > -> >=: _MORE_TOKENS = tokens_.length > _INLINE;",
+      "reason": "equivalent: with exactly four entries the overflow mapping is empty, so the extra lookup returns false"
+    },
+    {
+      "contract": "RainProvider",
+      "function": "RainProvider.constructor",
+      "mutation": "ROR > -> >=: _MORE_VAULTS = vaults_.length > _INLINE;",
+      "reason": "equivalent: with exactly four entries the overflow mapping is empty, so the extra lookup returns false"
+    },
+    {
       "contract": "SendSpender",
       "function": "SendSpender._payee",
       "mutation": "GDL: if (word >> 160 != 0) revert();",
@@ -1077,6 +1503,84 @@
       "function": "SingleZoneEarnRouter._tupleStart",
       "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < CALLBACK_DATA_HEAD) {",
       "reason": "untested: no test sends callback data with an out-of-range offset or length"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._payee",
+      "mutation": "GDL: if (word >> 160 != 0) revert();",
+      "reason": "unreachable: the TIP-1022 registry precompile returns a clean address word or reverts"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._payee",
+      "mutation": "GDL: require(size == 32, UnresolvedRecipient());",
+      "reason": "unreachable: the TIP-1022 registry precompile returns exactly one word or reverts; without it, nothing"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._setStandingApproval",
+      "mutation": "LCR && -> ||: if (recorded != address(0) && recorded != share) _tryApprove(recorded, vault, 0);",
+      "reason": "equivalent: approve on the zero address is a no-op; the same share is zeroed then re-approved to max"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._setStandingApproval",
+      "mutation": "ROR != -> ==: if (recorded != address(0) && recorded != share) _tryApprove(recorded, vault, 0);",
+      "reason": "untested: no test re-allows a still-allowed vault whose share changed; the old share's approval would stay"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._setStandingApproval",
+      "mutation": "ROR != -> ==: if (recorded != address(0) && recorded != share) _tryApprove(recorded, vault, 0); (#2)",
+      "reason": "untested: no test re-allows a still-allowed vault whose share changed; the old share's approval would stay"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._spend",
+      "mutation": "GDL: require(factory.getSpenderAddress(s.spenderId) == address(this), WrongProgram(s.spenderId));",
+      "reason": "unreachable: _isCanonical proves createSpender(spenderId) deployed this clone, which the vendored factory records for that ID"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._spend",
+      "mutation": "GDL: require(payee != address(0) && payee != address(this), DestinationNotAuthorized(s.destination));",
+      "reason": "untested: no test spends to the clone itself as an allowed destination; funds would stay in the clone"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._spend",
+      "mutation": "LCR && -> ||: require(payee != address(0) && payee != address(this), DestinationNotAuthorized(s.destination));",
+      "reason": "untested: this mutant always passes; no test spends to the clone itself as an allowed destination"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._vaultValue",
+      "mutation": "LCR || -> &&: if (!ok || shares == 0) return 0;",
+      "reason": "untested: no test has a vault answering nonzero previewRedeem(0) for a holder without shares"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._vaultValue",
+      "mutation": "LCR || -> &&: if (!ok || word >> 160 != 0) return 0;",
+      "reason": "untested: the dirty earnShare word test truncates to an address without code, never to the real share"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._withdrawFromEarn",
+      "mutation": "GDL: require(IERC20(s.token).balanceOf(address(this)) == held + s.fromVault, DestinationNotCredited());",
+      "reason": "untested: no virtual-destination test has a vault crediting the clone less than fromVault"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._withdrawFromEarn",
+      "mutation": "ROR != -> ==: if (recorded != address(0)) SafeTransferLib.safeApprove(recorded, vault, 0);",
+      "reason": "untested: no spend from a vault with no recorded share, or whose share changed since it was allowed"
+    },
+    {
+      "contract": "SpenderTempoSpend",
+      "function": "SpenderTempoSpend._withdrawFromEarn",
+      "mutation": "ROR < -> <=: if (IERC20(share).allowance(address(this), vault) < required) {",
+      "reason": "untested: no test spends with the share allowance exactly equal to the shares required"
     },
     {
       "contract": "UpshiftEngine",
@@ -1377,6 +1881,78 @@
       "function": "VedaEngine.withdraw",
       "mutation": "GDL: if (receivedAssets != assets) revert UnexpectedAssetsReceived(assets, receivedAssets);",
       "reason": "untested: fee tests short the venue payout first; no test shorts only the transfer to the receiver"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.constructor",
+      "mutation": "GDL: if (!queue_.trackWithdrawsOnChain()) revert QueueTrackingDisabled(address(queue_));",
+      "reason": "untested: no test deploys with a queue whose on-chain withdraw tracking is off"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.nonReentrant",
+      "mutation": "GDL: if (_entered) revert ReentrantCall();",
+      "reason": "untested: no test re-enters solveAndForward from the solver, engine or token"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.rescue",
+      "mutation": "GDL: if (!IERC20Balance(token).transfer(to, amount)) revert RescueFailed();",
+      "reason": "untested: no test rescues a token whose transfer returns false"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.rescue",
+      "mutation": "GDL: if (to == address(0)) revert TreasuryNotSet();",
+      "reason": "unreachable: the constructor and setTreasury both reject a zero treasury"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.rescue",
+      "mutation": "ROR == -> !=: if (to == address(0)) revert TreasuryNotSet();",
+      "reason": "untested: no test calls rescue; this mutant makes every rescue revert"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.solveAndForward",
+      "mutation": "GDL: if (n == 0) revert NoRequests();",
+      "reason": "untested: no test solves an empty list; it still reverts, reading the zero asset's balance"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.solveAndForward",
+      "mutation": "ROR < -> <=: uint256 refunded = availableRefund < funding ? availableRefund : funding;",
+      "reason": "equivalent: when availableRefund equals funding both branches give the same value"
+    },
+    {
+      "contract": "VedaForwardingSolver",
+      "function": "VedaForwardingSolver.solveAndForward",
+      "mutation": "ROR > -> >=: forwarderBalanceAfter > forwarderBalanceBefore ? forwarderBalanceAfter - forwarderBalanceBefore : 0;",
+      "reason": "equivalent: at equal balances both branches give zero"
+    },
+    {
+      "contract": "VedaPeripheryRegistry",
+      "function": "VedaPeripheryRegistry._validateContract",
+      "mutation": "GDL: if (account == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test passes a zero address; the code check still rejects it, as InvalidVedaPeriphery"
+    },
+    {
+      "contract": "VedaPeripheryRegistry",
+      "function": "VedaPeripheryRegistry._validateContract",
+      "mutation": "GDL: if (account.code.length == 0) revert InvalidVedaPeriphery(account);",
+      "reason": "untested: no test deploys with a codeless vault or base asset, which this mutant accepts"
+    },
+    {
+      "contract": "VedaPeripheryRegistry",
+      "function": "VedaPeripheryRegistry.bindEngine",
+      "mutation": "GDL: if (engine_ == address(0)) revert ZeroAddress();",
+      "reason": "untested: no test binds a zero engine; the code check still rejects it, as InvalidVedaEngine"
+    },
+    {
+      "contract": "VedaPeripheryRegistry",
+      "function": "VedaPeripheryRegistry.bindEngine",
+      "mutation": "GDL: if (engine_.code.length == 0) revert InvalidVedaEngine(engine_);",
+      "reason": "untested: no test binds a codeless engine; the peripheryRegistry() read still reverts, without data"
     },
     {
       "contract": "ZoneRouter",
