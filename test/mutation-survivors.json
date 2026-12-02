@@ -32,7 +32,7 @@
       "contract": "BridgeProvider",
       "function": "BridgeProvider.isAllowedVault",
       "mutation": "ROR < -> <=: if (!ok || ret.length < 64) return false;",
-      "reason": "equivalent: a well-formed 64-byte reply is empty bytes, which already reads as not allowed"
+      "reason": "untested: no test returns a malformed 64-byte reply, where the original reverts in abi.decode and the mutant returns false"
     },
     {
       "contract": "BridgeProvider",
