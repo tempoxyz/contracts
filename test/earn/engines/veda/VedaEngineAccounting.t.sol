@@ -2,7 +2,7 @@
 pragma solidity ^0.8.36;
 
 import { VedaEngine } from "../../../../src/earn/engines/veda/VedaEngine.sol";
-import { MockCore } from "../../helpers/VedaEngineMocks.sol";
+import { MockCore, SenderFeeAsset } from "../../helpers/VedaEngineMocks.sol";
 import { VedaEngineTestBase } from "../../helpers/VedaEngineTestBase.sol";
 
 contract VedaEngineAccountingTest is VedaEngineTestBase {
@@ -50,6 +50,36 @@ contract VedaEngineAccountingTest is VedaEngineTestBase {
         accountant.setUnsafeRate(9e6);
         assertEq(engine.rate(), 3e6);
         assertEq(engine.previewRedeem(4), 12);
+    }
+
+    /// @dev Share valuations round down: at 3.333333 assets per share, one share is worth 3, never 4.
+    function testValuationsRoundDownAtAFractionalRate() public {
+        accountant.setRate(3_333_333);
+        vault.mint(address(engine), 1);
+
+        assertEq(engine.valueOf(1), 3);
+        assertEq(engine.previewRedeem(1), 3);
+        assertEq(engine.totalAssets(), 3);
+        assertEq(engine.valueOf(3), 9);
+    }
+
+    /// @dev The venue pays the engine in full, but the token shorts the engine's payout to the receiver.
+    function testExactWithdrawRejectsShortReceiverCredit() public {
+        SenderFeeAsset feeAsset = new SenderFeeAsset();
+        _deployVedaStack(6, feeAsset);
+        core = new MockCore(asset);
+        core.setEngine(engine);
+        engine.initializeEarnVault(address(core));
+        asset.mint(address(core), 100);
+        core.deposit(100);
+        feeAsset.setFeeSender(address(engine));
+        feeAsset.setFeeBps(100);
+
+        vm.expectRevert(abi.encodeWithSelector(VedaEngine.UnexpectedAssetsReceived.selector, 100, 99));
+        core.withdraw(100, receiver);
+
+        assertEq(asset.balanceOf(receiver), 0);
+        assertEq(vault.balanceOf(address(engine)), 100);
     }
 
     function testRedeemRejectsTellerReturnWithoutReceiverDelivery() public {

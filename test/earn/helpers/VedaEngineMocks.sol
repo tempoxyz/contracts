@@ -52,10 +52,25 @@ contract MockAsset {
         return true;
     }
 
-    function _transfer(address from, address to, uint256 amount) internal {
+    function _transfer(address from, address to, uint256 amount) internal virtual {
         require(balanceOf[from] >= amount, "BALANCE");
         balanceOf[from] -= amount;
         balanceOf[to] += amount - (amount * feeBps / 10_000);
+    }
+}
+
+/// @dev Charges its fee only on transfers out of one sender, so a payout can be shorted after the venue paid in full.
+contract SenderFeeAsset is MockAsset {
+    address public feeSender;
+
+    function setFeeSender(address feeSender_) external {
+        feeSender = feeSender_;
+    }
+
+    function _transfer(address from, address to, uint256 amount) internal override {
+        require(balanceOf[from] >= amount, "BALANCE");
+        balanceOf[from] -= amount;
+        balanceOf[to] += from == feeSender ? amount - (amount * feeBps / 10_000) : amount;
     }
 }
 

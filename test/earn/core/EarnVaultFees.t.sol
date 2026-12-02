@@ -1335,6 +1335,7 @@ contract EarnFeesBoundaryTest is Test {
     EarnFees private fees;
     FaultyMockToken private share;
     uint256 private assetsNow;
+    uint256 private burnedNow;
 
     function testEntryFloorSaturatesAtItsBoundaryMark() public {
         // Zero decimals and 10 ** 18 EarnShare units make the mark exactly the active assets.
@@ -1429,6 +1430,258 @@ contract EarnFeesBoundaryTest is Test {
         assertGe(fees.highWaterMark(), mark);
     }
 
+    function testChargingCheckpointKeepsTargetItLandsExactlyOn() public {
+        // Zero decimals and 10 ** 18 EarnShare units make a value per EarnShare exactly the active assets.
+        _initialize(0, _excessOnlyConfig());
+        fees.initializeBaselines(1e18, 1e36);
+        uint40 startedAt = fees.targetStartedAt();
+        assertEq(fees.targetBase(), 1e36);
+
+        // A year at 10% grows the target to 1.1e36, and the pool's value reaches exactly that: the checkpoint moves
+        // the mark onto the target, charges no excess, and leaves the target where it is.
+        vm.warp(block.timestamp + 365 days);
+        (uint256 feeAssets, uint256 feeEarnShares,,) = fees.accrueFees(1e18, 1.1e36, true);
+        assertEq(feeAssets, 0);
+        assertEq(feeEarnShares, 0);
+        assertEq(fees.highWaterMark(), 1.1e36);
+        assertEq(fees.targetBase(), 1e36);
+        assertEq(fees.targetStartedAt(), startedAt);
+    }
+
+    function testWaitingCheckpointKeepsTargetWhenSettledValueEqualsIt() public {
+        // The mark sits at 1.1e36 and a drawdown target starts at 1e36, growing to exactly the mark in a year.
+        uint40 startedAt = _drawdownTarget(1e18, 1.1e36, 1e36);
+        vm.warp(block.timestamp + 365 days);
+        assertEq(fees.previewAccruedFees().targetValuePerEarnShare, 1.1e36);
+
+        // One value unit above the mark is waiting accrual: it settles to the mark, which equals the target.
+        (uint256 feeAssets,, uint256 baselineFloor,) = fees.accrueFees(1e18, 1.1e36 + 1, true);
+        assertEq(feeAssets, 0);
+        assertEq(fees.highWaterMark(), 1.1e36);
+        assertEq(fees.targetBase(), 1e36);
+        assertEq(fees.targetStartedAt(), startedAt);
+        assertEq(baselineFloor, 1.1e36 + VALUE_PRECISION - 1);
+    }
+
+    function testWaitingCheckpointKeepsTargetWhenValueEqualsIt() public {
+        // A drawdown target off a whole step (1e36 + 7) grows to 1.1e36 + 7, below the 1.2e36 mark.
+        uint40 startedAt = _drawdownTarget(1e18, 1.2e36, 1e36 + 7);
+        vm.warp(block.timestamp + 365 days);
+        assertEq(fees.previewAccruedFees().targetValuePerEarnShare, 1.1e36 + 7);
+
+        // A value exactly at the grown target never exceeded it, so the target keeps its base and start.
+        (uint256 feeAssets,, uint256 baselineFloor,) = fees.accrueFees(1e18, 1.1e36 + 7, true);
+        assertEq(feeAssets, 0);
+        assertEq(fees.highWaterMark(), 1.2e36);
+        assertEq(fees.targetBase(), 1e36 + 7);
+        assertEq(fees.targetStartedAt(), startedAt);
+        assertEq(baselineFloor, 1.1e36 + 7);
+    }
+
+    function testCheckpointChargesOnlyOnceTheFlooredValueIsAStepAboveTheMark() public {
+        // 3 * 10 ** 18 EarnShare units at zero decimals: a value per EarnShare is a third of the active assets.
+        _initialize(0, _fixedConfig());
+        share.mint(address(this), 3e18 + 2);
+        fees.initializeBaselines(3e18, 30e18);
+        assertEq(fees.highWaterMark(), 10e18);
+
+        // The value floors to one unit short of a step above the mark (rounded up it would reach it): still waiting,
+        // so neither the preview nor the checkpoint charges it.
+        assetsNow = 33e18 - 2;
+        assertEq(fees.previewAccruedFees().totalFeeAssets, 0);
+        (uint256 feeAssets, uint256 feeEarnShares,,) = fees.accrueFees(3e18, 33e18 - 2, true);
+        assertEq(feeAssets, 0);
+        assertEq(feeEarnShares, 0);
+        assertEq(fees.highWaterMark(), 10e18);
+        assertEq(fees.feeRemainder(1, 0), 0);
+
+        // At a whole step the 3e18 of accrual is charged 10%, and the mark moves to the post-fee value.
+        (feeAssets, feeEarnShares,,) = fees.accrueFees(3e18, 33e18, true);
+        assertEq(feeAssets, 3e17);
+        assertEq(feeEarnShares, 27_522_935_779_816_513);
+        assertEq(fees.highWaterMark(), 10_900_000_000_000_000_003);
+    }
+
+    function testWaitingCheckpointRestartsTargetFromRoundedUpValue() public {
+        // The mark sits at 2e36 and a drawdown target starts at 1e36, growing to 1.1e36 in a year.
+        _drawdownTarget(3e18, 6e36, 3e36);
+        vm.warp(block.timestamp + 365 days);
+        assertEq(fees.previewAccruedFees().targetValuePerEarnShare, 1.1e36);
+
+        // The value floors exactly onto the target but rounds up past it, so the target restarts at the value rounded
+        // up to a whole step.
+        (uint256 feeAssets,,,) = fees.accrueFees(3e18, 3.3e36 + 1, true);
+        assertEq(feeAssets, 0);
+        assertEq(fees.highWaterMark(), 2e36);
+        assertEq(fees.targetBase(), 1.1e36 + VALUE_PRECISION);
+        assertEq(fees.targetStartedAt(), block.timestamp);
+    }
+
+    function testPrincipalEntryOfExactlyOneStepMovesTheMark() public {
+        _initialize(0, _fixedConfig());
+        fees.initializeBaselines(1e18, 1e36);
+
+        // One value unit short of a step may be waiting accrual, so the mark stays.
+        fees.initializeBaselines(1e18, 1e36 + VALUE_PRECISION - 1);
+        assertEq(fees.highWaterMark(), 1e36);
+
+        // A whole step is principal: the mark moves to it, and a checkpoint there charges nothing.
+        fees.initializeBaselines(1e18, 1e36 + VALUE_PRECISION);
+        assertEq(fees.highWaterMark(), 1e36 + VALUE_PRECISION);
+        (uint256 feeAssets,,,) = fees.accrueFees(1e18, 1e36 + VALUE_PRECISION, true);
+        assertEq(feeAssets, 0);
+    }
+
+    function testAddedExcessTargetStartsAtValueRoundedUp() public {
+        _initialize(0, _fixedConfig());
+        share.mint(address(this), 3e18 + 2);
+        fees.initializeBaselines(3e18, 12e18);
+        assertEq(fees.targetBase(), 0);
+
+        // Adding an excess fee to an active fixed fee starts the target at a third of 10e18, rounded up.
+        assetsNow = 10e18;
+        fees.setFeeConfig(_excessConfig());
+        assertEq(fees.targetBase(), 3_333_333_333_333_333_334);
+        assertEq(fees.targetStartedAt(), block.timestamp);
+        assertEq(fees.highWaterMark(), 4e18);
+    }
+
+    function testFourFixedFeesAndExcessFeeAllCheckpoint() public {
+        _initialize(0, _fourFixedFeesAndExcessConfig());
+        fees.initializeBaselines(1e18, 100e18);
+
+        // Doubling charges each fixed fee 10% of the 100e18 accrual and the excess fee half of the 60e18 left.
+        (uint256 feeAssets, uint256 feeEarnShares,,) = fees.accrueFees(1e18, 200e18, true);
+        assertEq(feeAssets, 70e18);
+        assertEq(feeEarnShares, 538_461_538_461_538_461);
+        uint256 credited;
+        for (uint160 i = 1; i <= 4; i++) {
+            uint256 fixedShares = fees.claimableEarnShares(address(0xF0 + i));
+            assertGt(fixedShares, 0);
+            credited += fixedShares;
+        }
+        uint256 excessShares = fees.claimableEarnShares(address(0xE1));
+        assertGt(excessShares, 0);
+        assertEq(credited + excessShares, feeEarnShares);
+        assertEq(fees.totalClaimableEarnShares(), feeEarnShares);
+    }
+
+    function testFourFixedFeesAndExcessFeeShareACancellation() public {
+        _initialize(0, _fourFixedFeesAndExcessConfig());
+        fees.initializeBaselines(1e18, 100e18);
+        bytes32 requestId = keccak256("request");
+        fees.recordRedeemRequest(requestId, 1e18);
+
+        // The queued EarnShare doubles: 70e18 of fees on 200e18 returned take 35% of the 1e18 re-entry, split by fee.
+        assetsNow = 200e18;
+        uint256 feeEarnShares = fees.settleCancelledRedeem(requestId, 1e18, 200e18, 0, 200e18, 1e18);
+        assertEq(feeEarnShares, 35e16);
+        for (uint160 i = 1; i <= 4; i++) {
+            assertEq(fees.claimableEarnShares(address(0xF0 + i)), 5e16);
+        }
+        assertEq(fees.claimableEarnShares(address(0xE1)), 15e16);
+        assertEq(fees.totalClaimableEarnShares(), feeEarnShares);
+    }
+
+    function testRedeemSnapshotAcceptsValuesAtItsLimit() public {
+        _initialize(0, _excessConfig());
+        uint256 limit = type(uint96).max;
+        fees.initializeBaselines(1e18, limit);
+        assertEq(fees.highWaterMark(), limit);
+        assertEq(fees.targetBase(), limit);
+
+        // A whole-EarnShare request snapshots both values at exactly the largest the record holds.
+        bytes32 requestId = keccak256("limit");
+        fees.recordRedeemRequest(requestId, 1e18);
+        burnedNow = 1e18;
+        IEarnFees.PendingFeeSnapshot memory snapshot = fees.pendingFeeSnapshot(requestId);
+        assertEq(snapshot.highWaterValue, limit);
+        assertEq(snapshot.targetValue, limit);
+        assertTrue(snapshot.open);
+
+        // One more step no longer fits.
+        fees.initializeBaselines(1e18, limit + VALUE_PRECISION);
+        vm.expectRevert(EarnFees.InvalidFeeConfiguration.selector);
+        fees.recordRedeemRequest(keccak256("over"), 1e18);
+    }
+
+    function testCancelledRequestBelowTargetPaysNoExcessFee() public {
+        _initialize(0, _excessConfig());
+        fees.initializeBaselines(1e18, 100e18);
+        bytes32 requestId = keccak256("request");
+        fees.recordRedeemRequest(requestId, 1e18);
+
+        // A year later the queued EarnShare returns 5% against a 10% target: only the fixed fee, 10% of the growth.
+        vm.warp(block.timestamp + 365 days);
+        assetsNow = 105e18;
+        uint256 feeEarnShares = fees.settleCancelledRedeem(requestId, 1e18, 105e18, 0, 105e18, 1e18);
+        assertEq(feeEarnShares, 4_761_904_761_904_761);
+        assertEq(fees.claimableEarnShares(address(0xF1)), feeEarnShares);
+        assertEq(fees.claimableEarnShares(address(0xE1)), 0);
+        assertEq(fees.feeRemainder(1, 4), 0);
+    }
+
+    function testCancelledGainRestoresBaselinesAtTheReturnedValue() public {
+        // A mark of 10e18 / 3 rounded up, snapshotted 100 days later for 1e18 + 1 EarnShare units: neither the high
+        // water nor the grown target divides evenly back into a value per EarnShare.
+        _initialize(0, _excessConfig());
+        fees.initializeBaselines(3e18, 10e18);
+        assertEq(fees.highWaterMark(), 3_333_333_333_333_333_334);
+        vm.warp(block.timestamp + 100 days);
+        bytes32 requestId = keccak256("request");
+        uint256 burned = 1e18 + 1;
+        fees.recordRedeemRequest(requestId, burned);
+        burnedNow = burned;
+        IEarnFees.PendingFeeSnapshot memory snapshot = fees.pendingFeeSnapshot(requestId);
+        assertEq(snapshot.highWaterValue, 3_333_333_333_333_333_338);
+        assertEq(snapshot.targetValue, 3_424_657_534_246_575_347);
+
+        // A year later it returns 5e18 + 6 into an empty pool as 9e17 EarnShare units, past both snapshot values.
+        vm.warp(block.timestamp + 365 days);
+        assetsNow = 5e18 + 6;
+        uint256 feeEarnShares = fees.settleCancelledRedeem(requestId, burned, 5e18 + 6, 0, 5e18 + 6, 9e17);
+        assertEq(feeEarnShares, 125_958_904_109_589_040);
+        assertEq(fees.feeRemainder(1, 0), 6_000);
+        assertEq(fees.feeRemainder(1, 4), 5_000);
+        // Both baselines restart at the re-entered value per EarnShare, rounded up.
+        assertEq(fees.highWaterMark(), 5_555_555_555_555_555_563);
+        assertEq(fees.targetBase(), 5_555_555_555_555_555_563);
+        assertEq(fees.targetStartedAt(), block.timestamp);
+    }
+
+    function testCancelledLossRestoresBaselinesAtTheSnapshot() public {
+        _initialize(0, _excessConfig());
+        fees.initializeBaselines(3e18, 10e18);
+        vm.warp(block.timestamp + 100 days);
+        bytes32 requestId = keccak256("request");
+        uint256 burned = 1e18 + 1;
+        fees.recordRedeemRequest(requestId, burned);
+
+        // It returns 10% under its snapshot a year later: no fee, and the restored baselines are the snapshot's,
+        // rebuilt rounding up, with the target grown over the year it was queued.
+        vm.warp(block.timestamp + 365 days);
+        assetsNow = 3e18 + 3;
+        uint256 feeEarnShares = fees.settleCancelledRedeem(requestId, burned, 3e18 + 3, 0, 3e18 + 3, burned);
+        assertEq(feeEarnShares, 0);
+        assertEq(fees.highWaterMark(), 3_333_333_333_333_333_335);
+        assertEq(fees.targetBase(), 3_767_123_287_671_232_878);
+        assertEq(fees.targetStartedAt(), block.timestamp);
+    }
+
+    function testCancelledRequestWithoutSnapshotReopensAtValueRoundedUp() public {
+        _initialize(0, _excessConfig());
+        fees.initializeBaselines(1e18, 100e18);
+
+        // A request recorded while fees were off has no snapshot; its return into an empty pool restarts both
+        // baselines at a third of 10e18, rounded up.
+        assetsNow = 10e18;
+        uint256 feeEarnShares = fees.settleCancelledRedeem(keccak256("unrecorded"), 1e18, 10e18, 0, 10e18, 3e18);
+        assertEq(feeEarnShares, 0);
+        assertEq(fees.highWaterMark(), 3_333_333_333_333_333_334);
+        assertEq(fees.targetBase(), 3_333_333_333_333_333_334);
+        assertEq(fees.targetStartedAt(), block.timestamp);
+    }
+
     /// @dev EarnFees reads the paired vault's active assets and valuation freshness back from it.
     function totalAssets() external view returns (uint256) {
         return assetsNow;
@@ -1436,6 +1689,22 @@ contract EarnFeesBoundaryTest is Test {
 
     function isFeeValuationFresh() external pure returns (bool) {
         return true;
+    }
+
+    /// @dev EarnFees reads a snapshot's burned EarnShare back from the paired vault's request record.
+    function pendingRedeem(bytes32) external view returns (address, address, uint256, bool) {
+        return (address(0), address(0), burnedNow, true);
+    }
+
+    /// @dev At zero decimals, sets the mark from markAssets over supply, then adds an excess fee whose target starts
+    ///      at baseAssets over supply; returns when the target started.
+    function _drawdownTarget(uint256 supply, uint256 markAssets, uint256 baseAssets) private returns (uint40) {
+        _initialize(0, _fixedConfig());
+        share.mint(address(this), supply + 2);
+        fees.initializeBaselines(supply, markAssets);
+        assetsNow = baseAssets;
+        fees.setFeeConfig(_excessConfig());
+        return fees.targetStartedAt();
     }
 
     function _initialize(uint8 decimals, FeeConfig memory config) private {
@@ -1454,6 +1723,26 @@ contract EarnFeesBoundaryTest is Test {
     function _fixedConfig() private pure returns (FeeConfig memory config) {
         config.fixedFeeCount = 1;
         config.fixedFees[0] = FixedFeeRecipient(address(0xF1), 1_000);
+    }
+
+    /// @dev The fixed fee plus an excess fee of half the return above a 10% annual target.
+    function _excessConfig() private pure returns (FeeConfig memory config) {
+        config = _fixedConfig();
+        config.excess = ExcessReturnFee(true, address(0xE1), 1_000, 5_000);
+    }
+
+    /// @dev Every fixed-fee slot at 10%, plus the excess fee: five allocations, the most a checkpoint makes.
+    function _fourFixedFeesAndExcessConfig() private pure returns (FeeConfig memory config) {
+        config.fixedFeeCount = 4;
+        config.fixedFees[0] = FixedFeeRecipient(address(0xF1), 1_000);
+        config.fixedFees[1] = FixedFeeRecipient(address(0xF2), 1_000);
+        config.fixedFees[2] = FixedFeeRecipient(address(0xF3), 1_000);
+        config.fixedFees[3] = FixedFeeRecipient(address(0xF4), 1_000);
+        config.excess = ExcessReturnFee(true, address(0xE1), 1_000, 5_000);
+    }
+
+    function _excessOnlyConfig() private pure returns (FeeConfig memory config) {
+        config.excess = ExcessReturnFee(true, address(0xE1), 1_000, 5_000);
     }
 }
 

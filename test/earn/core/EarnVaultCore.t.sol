@@ -62,6 +62,8 @@ contract EarnVaultTest is Test {
 
         vm.prank(attacker);
         core.contribute(50);
+        // 51 engine shares now back the one EarnShare unit, and conversion rounds down.
+        assertEq(core.convertEngineSharesToEarnShares(100), 1);
 
         // Without the bound, floor(100 * 1 / 51) would mint one unit and let the
         // attacker extract the victim's rounding loss. The complete deposit rolls back.

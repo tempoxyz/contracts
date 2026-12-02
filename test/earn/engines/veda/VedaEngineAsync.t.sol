@@ -38,6 +38,39 @@ contract VedaEngineAsyncTest is VedaEngineTestBase, IMockFinalizeHook {
         _assertNoRequestSideEffects(40);
     }
 
+    function testRequestRejectsNonBaseAssetOutAtomically() public {
+        address other = makeAddr("other-asset");
+        vault.mint(address(engine), 40);
+
+        vm.expectRevert(abi.encodeWithSelector(VedaEngine.InvalidAsset.selector, address(asset), other));
+        core.requestRedeem(40, other, 0, 3600);
+
+        _assertNoRequestSideEffects(40);
+    }
+
+    /// @dev The finalize shim pays only inside a solved batch: an outside caller cannot pay an open claim
+    ///      out of the earmark another claim's failed payout left behind.
+    function testFinalizeShimRefusesExternalCallers() public {
+        bytes32 failed = _request(40);
+        bytes32 open = _request(40);
+        core.setRevertFinalizeFor(failed, true);
+        asset.mint(address(engine), 40);
+        assertEq(engine.forwardSolved(_ids(failed), address(asset), 40), 0);
+        assertEq(engine.settled(address(asset)), 40);
+
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(VedaEngine.NotSelf.selector);
+        engine.finalizeOneExternal(open);
+
+        (VedaEngine.ClaimStatus status,) = engine.getClaim(open);
+        assertEq(uint8(status), uint8(VedaEngine.ClaimStatus.Open));
+        assertEq(engine.settled(address(asset)), 40);
+        assertEq(asset.balanceOf(address(engine)), 40);
+        assertEq(asset.balanceOf(address(core)), 0);
+        assertEq(core.finalizedAmount(open), 0);
+        assertEq(engine.unresolvedClaimCount(), 2);
+    }
+
     function testRequestRevertsAtomicallyWhenQueueStopsTracking() public {
         queue.setTrackWithdrawsOnChain(false);
         vault.mint(address(engine), 40);

@@ -36,7 +36,12 @@ abstract contract VedaEngineTestBase is Test {
     /// @dev Deploys a fresh asset, a BoringVault with `decimals`-decimal shares, its full periphery, and an engine
     /// owned by this test and bound to the registry. The caller binds the engine to an EarnVault.
     function _deployVedaStack(uint8 decimals) internal {
-        asset = new MockAsset();
+        _deployVedaStack(decimals, new MockAsset());
+    }
+
+    /// @dev As {_deployVedaStack}, over a given base asset.
+    function _deployVedaStack(uint8 decimals, MockAsset asset_) internal {
+        asset = asset_;
         vault = new MockBoringVault(address(asset), decimals);
         accountant = new MockAccountant(vault, address(asset));
         teller = new MockTeller(vault, accountant, address(asset));
