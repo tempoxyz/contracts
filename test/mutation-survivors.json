@@ -186,36 +186,6 @@
     },
     {
       "contract": "EarnFees",
-      "function": "EarnFees._accrueFees",
-      "mutation": "ROR > -> >=: if (excess.enabled && mark > result.targetValuePerEarnShare) {",
-      "reason": "untested: at new mark == grown target the mutant restarts the target clock, compounding its growth; no test hits equality"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees._accrueFees",
-      "mutation": "ROR > -> >=: if (result.postFeeValuePerEarnShare > targetNow) {",
-      "reason": "untested: at value == grown target the mutant restarts the target above the value; no equality test"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees._accrueFees",
-      "mutation": "ROR > -> >=: if (settled > targetNow) {",
-      "reason": "untested: at settled == grown target the mutant restarts the target clock, compounding its growth; no test hits equality"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees._accrueFees",
-      "mutation": "ROUND valuePerEarnShare -> valuePerEarnShareUp: result.preFeeValuePerEarnShare = EarnFeeMath.valuePerEarnShare(activeAssets, scale, earnShareSupply);",
-      "reason": "untested: rounded-up value crosses the one-step threshold a unit early, charging waiting accrual a checkpoint early; no boundary test"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees._accrueFees",
-      "mutation": "ROUND valuePerEarnShareUp -> valuePerEarnShare: result.postFeeValuePerEarnShare = EarnFeeMath.valuePerEarnShareUp(activeAssets, scale, earnShareSupply);",
-      "reason": "untested: floored value may skip or lower a target restart within one unit of it; no test checks"
-    },
-    {
-      "contract": "EarnFees",
       "function": "EarnFees._baselineHalf",
       "mutation": "ROR >= -> >: if (value >= WIDE_BASELINE) return uint128(WIDE_BASELINE);",
       "reason": "equivalent: at 2**128-1 the narrow half equals the marker anyway, so the wide slot is written and read alike"
@@ -240,39 +210,9 @@
     },
     {
       "contract": "EarnFees",
-      "function": "EarnFees._creditCalculatedAllocations",
-      "mutation": "ROR < -> <=: for (uint256 i = 0; i < fees.allocationCount; i++) {",
-      "reason": "untested: with four fixed fees plus excess the extra iteration indexes past the array and reverts; no such test"
-    },
-    {
-      "contract": "EarnFees",
       "function": "EarnFees._entryFloor",
       "mutation": "ROR > -> >=: return mark > type(uint256).max - (VALUE_PRECISION - 1) ? type(uint256).max : mark + (VALUE_PRECISION - 1);",
       "reason": "equivalent: at equality mark + (VALUE_PRECISION - 1) is exactly type(uint256).max"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees._initializeReopenedBaselines",
-      "mutation": "ROUND valuePerEarnShareUp -> valuePerEarnShare: uint256 currentValue = EarnFeeMath.valuePerEarnShareUp(_activeAssets(), _valueScale(), normalization);",
-      "reason": "untested: a reopened pool's mark and target may start one value unit lower; no exact baseline test"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees._previewPendingFees",
-      "mutation": "ROR == -> !=: burnedEarnShares == 0 ? 0 : Math.mulDiv(pending.targetValue, scale, burnedEarnShares, Math.Rounding.Ceil);",
-      "reason": "untested: snapshot target becomes zero, so a cancellation's excess fee ignores the target; no test checks a cancelled excess fee"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees._previewPendingFees",
-      "mutation": "ROUND ceil -> floor: : Math.mulDiv(pending.highWaterValue, scale, burnedEarnShares, Math.Rounding.Ceil);",
-      "reason": "untested: floored snapshot mark charges a cancellation up to one value unit per share more; no exact cancellation-fee test"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees._previewPendingFees",
-      "mutation": "ROUND ceil -> floor: burnedEarnShares == 0 ? 0 : Math.mulDiv(pending.targetValue, scale, burnedEarnShares, Math.Rounding.Ceil);",
-      "reason": "untested: floored snapshot target raises a cancellation's excess fee by under one unit; no exact cancellation excess-fee test"
     },
     {
       "contract": "EarnFees",
@@ -288,24 +228,6 @@
     },
     {
       "contract": "EarnFees",
-      "function": "EarnFees._restoreReopenedBaselines",
-      "mutation": "ROUND ceil -> floor: uint256 pendingHighWater = Math.mulDiv(pending.highWaterValue, scale, burnedEarnShares, Math.Rounding.Ceil);",
-      "reason": "untested: the restored snapshot mark may sit one value unit lower; no test checks the exact restored mark"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees._restoreReopenedBaselines",
-      "mutation": "ROUND ceil -> floor: uint256 pendingTarget = Math.mulDiv(pending.targetValue, scale, burnedEarnShares, Math.Rounding.Ceil);",
-      "reason": "untested: the restored target may sit one value unit lower; no test checks the exact restored target"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees._restoreReopenedBaselines",
-      "mutation": "ROUND valuePerEarnShareUp -> valuePerEarnShare: uint256 currentValue = EarnFeeMath.valuePerEarnShareUp(_activeAssets(), scale, normalization);",
-      "reason": "untested: a reopened pool's mark and target may sit one value unit lower; no exact restored-baseline test"
-    },
-    {
-      "contract": "EarnFees",
       "function": "EarnFees._settledValue",
       "mutation": "ROR <= -> <: return mark - stepped <= VALUE_PRECISION ? mark : stepped + VALUE_PRECISION;",
       "reason": "equivalent: at mark - stepped == VALUE_PRECISION both branches give mark"
@@ -318,12 +240,6 @@
     },
     {
       "contract": "EarnFees",
-      "function": "EarnFees._storeFeeConfig",
-      "mutation": "ROR < -> <=: for (uint256 i = 0; i < config.fixedFeeCount; i++) {",
-      "reason": "untested: with four fixed fees the extra iteration indexes past the array and reverts; no test installs four"
-    },
-    {
-      "contract": "EarnFees",
       "function": "EarnFees._storeRemainders",
       "mutation": "ROR != -> ==: if (packed != 0) packed |= REMAINDERS_MARKER;",
       "reason": "equivalent: the marker bit lies outside every remainder field and nothing reads it; only gas changes"
@@ -333,12 +249,6 @@
       "function": "EarnFees._updateBaselinesAfterPrincipalEntry",
       "mutation": "ROR > -> >=: if (valuePerShare > mark && valuePerShare - mark >= VALUE_PRECISION) mark = valuePerShare;",
       "reason": "equivalent: at valuePerShare == mark the step check (0 >= VALUE_PRECISION) fails, and the assignment would be a no-op"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees._updateBaselinesAfterPrincipalEntry",
-      "mutation": "ROR >= -> >: if (valuePerShare > mark && valuePerShare - mark >= VALUE_PRECISION) mark = valuePerShare;",
-      "reason": "untested: an entry lifting value exactly one step is left as waiting accrual, later charged; no boundary test"
     },
     {
       "contract": "EarnFees",
@@ -414,18 +324,6 @@
     },
     {
       "contract": "EarnFees",
-      "function": "EarnFees.previewAccruedFees",
-      "mutation": "ROUND valuePerEarnShare -> valuePerEarnShareUp: uint256 value = EarnFeeMath.valuePerEarnShare(activeAssets, scale, earnShareSupply);",
-      "reason": "untested: rounded-up value can cross the one-step threshold a unit early, previewing a fee accrueFees won't charge; no boundary test"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees.recordRedeemRequest",
-      "mutation": "GDL: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max) { revert InvalidFeeConfiguration(); }",
-      "reason": "untested: no test records a snapshot value above uint96 (about 7.9e28 asset units); it would truncate instead of reverting"
-    },
-    {
-      "contract": "EarnFees",
       "function": "EarnFees.recordRedeemRequest",
       "mutation": "GDL: if (pending.feeConfigId != 0) revert InvalidFeeConfiguration();",
       "reason": "unreachable: EarnVault rejects open duplicate ids (DuplicateRequest) and closes the snapshot whenever it deletes a request"
@@ -433,38 +331,8 @@
     {
       "contract": "EarnFees",
       "function": "EarnFees.recordRedeemRequest",
-      "mutation": "LCR || -> &&: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max)",
-      "reason": "untested: drops the high-water value check (the uint88 cap keeps the first false); no oversized-snapshot test"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees.recordRedeemRequest",
-      "mutation": "LCR || -> &&: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max) (#2)",
-      "reason": "untested: reverts only when both high-water and target values overflow; either alone truncates; no oversized-snapshot test"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees.recordRedeemRequest",
       "mutation": "ROR > -> >=: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max)",
       "reason": "unreachable: EarnVault caps a request's EarnShare at uint88, far below uint128"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees.recordRedeemRequest",
-      "mutation": "ROR > -> >=: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max) (#2)",
-      "reason": "untested: only also rejects a high-water value of exactly 2**96-1; no test at that boundary"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees.recordRedeemRequest",
-      "mutation": "ROR > -> >=: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max) (#3)",
-      "reason": "untested: only also rejects a target value of exactly 2**96-1; no test at that boundary"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees.recordRedeemRequest",
-      "mutation": "ROUND ceil -> floor: targetValue = Math.mulDiv(currentTarget, burnedEarnShares, scale, Math.Rounding.Ceil);",
-      "reason": "untested: no test checks a snapshot's target value rounds up; floor lowers a cancellation's target by under one unit"
     },
     {
       "contract": "EarnFees",
@@ -475,20 +343,8 @@
     {
       "contract": "EarnFees",
       "function": "EarnFees.setFeeConfig",
-      "mutation": "LCR || -> &&: if (!wasActive || reactivated) {",
-      "reason": "untested: no test installs a fee config after a zero-fee config with supply; the stale mark then charges past growth"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees.setFeeConfig",
       "mutation": "ROR > -> >=: if (configId > type(uint24).max) revert InvalidFeeConfiguration();",
       "reason": "unreachable: only rejects id 2**24-1, which needs 16.7 million configuration changes"
-    },
-    {
-      "contract": "EarnFees",
-      "function": "EarnFees.setFeeConfig",
-      "mutation": "ROUND valuePerEarnShareUp -> valuePerEarnShare: : EarnFeeMath.valuePerEarnShareUp(_activeAssets(), _valueScale(), earnShareSupply)",
-      "reason": "untested: no test checks the target base is rounded up when adding an excess fee to an active fixed-fee config"
     },
     {
       "contract": "EarnFees",
@@ -540,18 +396,6 @@
     },
     {
       "contract": "EarnMerkleRewardDistributor",
-      "function": "EarnMerkleRewardDistributor._publishRoot",
-      "mutation": "ROR > -> >=: if (block.timestamp > claimDeadline) revert ClaimsExpired();",
-      "reason": "untested: no test publishes a root at exactly claimDeadline, which this mutant refuses"
-    },
-    {
-      "contract": "EarnMerkleRewardDistributor",
-      "function": "EarnMerkleRewardDistributor._requireClaimsActive",
-      "mutation": "ROR > -> >=: if (block.timestamp > claimDeadline) revert ClaimsExpired();",
-      "reason": "untested: no test claims, pushes or funds at exactly claimDeadline, which this mutant refuses"
-    },
-    {
-      "contract": "EarnMerkleRewardDistributor",
       "function": "EarnMerkleRewardDistributor._safeApprove",
       "mutation": "GDL: if (!_successfulReturn(result)) revert TokenCallFalse();",
       "reason": "untested: no test constructs with an asset whose approve returns false (forceApproveFalse)"
@@ -570,12 +414,6 @@
     },
     {
       "contract": "EarnMerkleRewardDistributor",
-      "function": "EarnMerkleRewardDistributor._successfulReturn",
-      "mutation": "ROR == -> !=: if (result.length == 0) return true;",
-      "reason": "untested: no test uses a token returning false or nothing; mutant accepts false, refuses empty returns"
-    },
-    {
-      "contract": "EarnMerkleRewardDistributor",
       "function": "EarnMerkleRewardDistributor.claim",
       "mutation": "GDL: if (recipient == address(0)) revert ZeroAddress();",
       "reason": "untested: no test claims a leaf with a zero recipient; pushBatch skips such leaves"
@@ -591,12 +429,6 @@
       "function": "EarnMerkleRewardDistributor.constructor",
       "mutation": "LCR || -> &&: if (asset_.code.length == 0 || earnShare_.code.length == 0) revert InvalidEarnVault();",
       "reason": "untested: no test constructs with only one of asset or EarnShare codeless, which this mutant accepts"
-    },
-    {
-      "contract": "EarnMerkleRewardDistributor",
-      "function": "EarnMerkleRewardDistributor.returnUnspent",
-      "mutation": "ROR <= -> <: if (block.timestamp <= claimDeadline) revert ClaimsNotExpired();",
-      "reason": "untested: no test calls returnUnspent at exactly claimDeadline, which this mutant allows while claims are open"
     },
     {
       "contract": "EarnRewardsFactory",
@@ -723,18 +555,6 @@
       "function": "EarnVault._depositVenueShares",
       "mutation": "LCR && -> ||: bool ratchet = c.floorScale != 0 && c.value != 0;",
       "reason": "untested: no test deposits with an engine whose valueOf reverts on the extra read this mutant adds"
-    },
-    {
-      "contract": "EarnVault",
-      "function": "EarnVault._depositVenueShares",
-      "mutation": "ROR != -> ==: bool ratchet = c.floorScale != 0 && c.value != 0;",
-      "reason": "untested: no in-kind deposit test needs the fee baseline ratchet, which this mutant skips"
-    },
-    {
-      "contract": "EarnVault",
-      "function": "EarnVault._depositVenueShares",
-      "mutation": "ROR != -> ==: bool ratchet = c.floorScale != 0 && c.value != 0; (#2)",
-      "reason": "untested: no in-kind deposit test needs the fee baseline ratchet, which this mutant skips"
     },
     {
       "contract": "EarnVault",
@@ -973,12 +793,6 @@
     {
       "contract": "EarnVault",
       "function": "EarnVault.cancelRedeem",
-      "mutation": "LCR && -> ||: if (chargePending && feesActiveCached) {",
-      "reason": "untested: no test checks an uncharged cancellation leaves the fee baselines alone"
-    },
-    {
-      "contract": "EarnVault",
-      "function": "EarnVault.cancelRedeem",
       "mutation": "LCR && -> ||: if (feeSnapshot || (activeSupply == 0 && feesActiveCached)) {",
       "reason": "untested: no test cancels a snapshot-free request into an empty pool with an engine whose freshness probe reverts"
     },
@@ -996,27 +810,9 @@
     },
     {
       "contract": "EarnVault",
-      "function": "EarnVault.cancelRedeem",
-      "mutation": "ROUND _toEarnShares -> _toEarnSharesUp: uint256 shareBasedReentry = _toEarnShares(returnedEngineShares, rateEngineShares, rateEarnShares);",
-      "reason": "untested: no test checks exact share-based re-entry shares on a charged cancellation when they round"
-    },
-    {
-      "contract": "EarnVault",
-      "function": "EarnVault.cancelRedeem",
-      "mutation": "ROUND floor -> ceil: uint256 valueBasedReentry = Math.mulDiv(returnedValue, activeSupply, activeAssets);",
-      "reason": "untested: no test checks exact value-based re-entry shares when they round"
-    },
-    {
-      "contract": "EarnVault",
       "function": "EarnVault.engineShares",
       "mutation": "ROR < -> <=: return raw < managed ? raw : managed;",
       "reason": "equivalent: the minimum of two equal values is the same either way"
-    },
-    {
-      "contract": "EarnVault",
-      "function": "EarnVault.executeDistributorFeeUpdate",
-      "mutation": "GDL: if (!pending.pending) revert DistributorFeeUpdateNotPending();",
-      "reason": "untested: no test executes with nothing scheduled; the mutant lets anyone remove the distributor fee"
     },
     {
       "contract": "EarnVault",
@@ -1542,18 +1338,6 @@
     },
     {
       "contract": "SpenderTempoSpend",
-      "function": "SpenderTempoSpend._spend",
-      "mutation": "GDL: require(payee != address(0) && payee != address(this), DestinationNotAuthorized(s.destination));",
-      "reason": "untested: no test spends to the clone itself as an allowed destination; funds would stay in the clone"
-    },
-    {
-      "contract": "SpenderTempoSpend",
-      "function": "SpenderTempoSpend._spend",
-      "mutation": "LCR && -> ||: require(payee != address(0) && payee != address(this), DestinationNotAuthorized(s.destination));",
-      "reason": "untested: this mutant always passes; no test spends to the clone itself as an allowed destination"
-    },
-    {
-      "contract": "SpenderTempoSpend",
       "function": "SpenderTempoSpend._vaultValue",
       "mutation": "LCR || -> &&: if (!ok || shares == 0) return 0;",
       "reason": "untested: no test has a vault answering nonzero previewRedeem(0) for a holder without shares"
@@ -1758,12 +1542,6 @@
     },
     {
       "contract": "VedaEngine",
-      "function": "VedaEngine.finalizeOneExternal",
-      "mutation": "GDL: if (msg.sender != address(this)) revert NotSelf();",
-      "reason": "untested: no test calls finalizeOneExternal externally; the mutant lets anyone pay an open claim from another's earmark"
-    },
-    {
-      "contract": "VedaEngine",
       "function": "VedaEngine.forwardSolved",
       "mutation": "GDL: if (want > aggregateBalance) revert CreditExceedsBalance(asset_, aggregateBalance, want);",
       "reason": "untested: no test forwards a non-base delta above the balance; only the revert differs, nothing is stored"
@@ -1788,12 +1566,6 @@
     },
     {
       "contract": "VedaEngine",
-      "function": "VedaEngine.previewRedeem",
-      "mutation": "ROUND floor -> ceil: return Math.mulDiv(engineShares, accountant.getRateInQuoteSafe(baseAsset), _shareScale);",
-      "reason": "untested: no test previews a redemption whose value does not divide evenly"
-    },
-    {
-      "contract": "VedaEngine",
       "function": "VedaEngine.redeem",
       "mutation": "GDL: if (receiver == address(0)) revert ZeroAddress();",
       "reason": "untested: no test redeems to the zero address; the EarnVault rejects it first"
@@ -1809,12 +1581,6 @@
       "function": "VedaEngine.requestRedeem",
       "mutation": "GDL: if (engineShares > type(uint128).max) revert EngineSharesTooLarge(engineShares);",
       "reason": "untested: no test requests over type(uint128).max engine shares (the EarnVault's managed-share cap still reverts)"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.requestRedeem",
-      "mutation": "GDL: if (request.assetOut != baseAsset) revert InvalidAsset(baseAsset, request.assetOut);",
-      "reason": "untested: no test requests a non-base assetOut, which this mutant files and later pays in the base asset"
     },
     {
       "contract": "VedaEngine",
@@ -1863,24 +1629,6 @@
       "function": "VedaEngine.syncVedaPeriphery",
       "mutation": "ROR != -> ==: if (activeQueueOpenClaims != 0) delete _retiredQueueOpenClaims[address(newQueue)];",
       "reason": "untested: no test rotates away from a reinstalled Queue, where its undeleted parked count reappears"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.totalAssets",
-      "mutation": "ROUND floor -> ceil: return Math.mulDiv(vault.balanceOf(address(this)), accountant.getRateInQuoteSafe(baseAsset), _shareScale);",
-      "reason": "untested: no test reads totalAssets when the value does not divide evenly"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.valueOf",
-      "mutation": "ROUND floor -> ceil: return Math.mulDiv(engineShares, accountant.getRateInQuoteSafe(baseAsset), _shareScale);",
-      "reason": "untested: no test values engine shares whose value does not divide evenly"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.withdraw",
-      "mutation": "GDL: if (receivedAssets != assets) revert UnexpectedAssetsReceived(assets, receivedAssets);",
-      "reason": "untested: fee tests short the venue payout first; no test shorts only the transfer to the receiver"
     },
     {
       "contract": "VedaForwardingSolver",

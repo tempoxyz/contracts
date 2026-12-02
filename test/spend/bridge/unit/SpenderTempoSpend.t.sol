@@ -74,6 +74,18 @@ contract SpenderTempoSpendTest is TempoEnv {
         );
     }
 
+    /// @notice The clone never pays itself, even when governance lists its own address as a destination: the
+    ///         funds would rest in the clone instead of reaching settlement.
+    function test_spendRefusesTheCloneAsDestination() public {
+        vm.prank(bridgeGovernor);
+        bridgeFactory.updateSpenderDestination(SPENDER_ID, spender, true);
+        Spend memory s = _stable(1e6);
+        s.destination = spender;
+        _expectRevert(alice, s, abi.encodeWithSelector(SpenderTempoSpend.DestinationNotAuthorized.selector, spender));
+        assertEq(usd.balanceOf(spender), 0);
+        assertEq(usd.balanceOf(alice), 500e6);
+    }
+
     function test_spendBlockedWhenProgramPaused() public {
         vm.prank(bridgePauser);
         bridgeFactory.pause();

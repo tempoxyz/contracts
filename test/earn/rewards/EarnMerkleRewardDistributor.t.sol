@@ -506,6 +506,91 @@ contract EarnMerkleRewardDistributorTest is Test {
         assertEq(asset.balanceOf(treasury), 0);
     }
 
+    /// @dev The deadline itself is the last second claims are open: roots publish, claims and pushes pay, and
+    ///      unspent EarnShares stay until it has passed.
+    function testRootClaimAndPushStayOpenAtTheDeadline() public {
+        _fund(150 ether);
+        (bytes32 root,, bytes32 bobLeaf) = _twoLeafRoot(100 ether, 50 ether);
+        vm.warp(deadline);
+
+        vm.prank(owner);
+        distributor.publishRoot(0, root, 150 ether, keccak256("statement"));
+        assertEq(distributor.rootVersion(), 1);
+
+        bytes32[] memory proof = new bytes32[](1);
+        proof[0] = bobLeaf;
+        assertEq(distributor.claim(aliceIndex, alice, 100 ether, proof), 100 ether);
+
+        (uint256[] memory indexes, address[] memory recipients, uint256[] memory amounts) =
+            _twoEntries(100 ether, 50 ether);
+        (uint256 count, uint256 paid, uint256 skipped) =
+            distributor.pushBatch(1, indexes, recipients, amounts, new bytes32[](0), _flags(1, true));
+        assertEq(count, 1);
+        assertEq(paid, 50 ether);
+        assertEq(skipped, 1);
+        assertEq(share.balanceOf(alice), 100 ether);
+        assertEq(share.balanceOf(bob), 50 ether);
+        assertEq(distributor.totalPaid(), 150 ether);
+    }
+
+    function testReturnUnspentWaitsUntilAfterTheDeadline() public {
+        _fund(150 ether);
+        vm.warp(deadline);
+        vm.expectRevert(EarnMerkleRewardDistributor.ClaimsNotExpired.selector);
+        distributor.returnUnspent();
+        assertEq(share.balanceOf(address(distributor)), 150 ether);
+
+        vm.warp(uint256(deadline) + 1);
+        assertEq(distributor.returnUnspent(), 150 ether);
+        assertEq(share.balanceOf(treasury), 150 ether);
+    }
+
+    /// @dev A transfer that returns false pays nothing: the push skips it and leaves the entitlement unpaid,
+    ///      and a direct claim reverts.
+    function testFalseReturningTransferIsNotAPayout() public {
+        _fund(150 ether);
+        (bytes32 root,, bytes32 bobLeaf) = _twoLeafRoot(100 ether, 50 ether);
+        vm.prank(owner);
+        distributor.publishRoot(0, root, 150 ether, keccak256("statement"));
+        share.setForceTransferFalse(true);
+
+        (uint256[] memory indexes, address[] memory recipients, uint256[] memory amounts) =
+            _twoEntries(100 ether, 50 ether);
+        vm.expectEmit(true, true, true, true, address(distributor));
+        emit EarnMerkleRewardDistributor.PayoutSkipped(
+            recipients[0], amounts[0], EarnMerkleRewardDistributor.SkipReason.TransferFailed
+        );
+        vm.expectEmit(true, true, true, true, address(distributor));
+        emit EarnMerkleRewardDistributor.PayoutSkipped(
+            recipients[1], amounts[1], EarnMerkleRewardDistributor.SkipReason.TransferFailed
+        );
+        (uint256 count, uint256 paid, uint256 skipped) =
+            distributor.pushBatch(1, indexes, recipients, amounts, new bytes32[](0), _flags(1, true));
+        assertEq(count, 0);
+        assertEq(paid, 0);
+        assertEq(skipped, 2);
+        assertEq(distributor.cumulativePaid(aliceIndex), 0);
+        assertEq(distributor.cumulativePaid(bobIndex), 0);
+        assertEq(distributor.totalPaid(), 0);
+
+        bytes32[] memory proof = new bytes32[](1);
+        proof[0] = bobLeaf;
+        vm.expectRevert(EarnMerkleRewardDistributor.TokenCallFailed.selector);
+        distributor.claim(aliceIndex, alice, 100 ether, proof);
+        assertEq(distributor.cumulativePaid(aliceIndex), 0);
+        assertEq(share.balanceOf(address(distributor)), 150 ether);
+    }
+
+    /// @dev A token call that succeeds without return data counts as successful.
+    function testAssetApprovalWithoutReturnDataIsAccepted() public {
+        FaultyMockToken noReturnAsset = new FaultyMockToken("Reward", "RWD", 6);
+        noReturnAsset.setForceApproveNoReturn(true);
+        RewardVaultMock noReturnVault = new RewardVaultMock(noReturnAsset, share);
+        EarnMerkleRewardDistributor next =
+            new EarnMerkleRewardDistributor(IEarnVault(address(noReturnVault)), treasury, campaignId, deadline, owner);
+        assertEq(noReturnAsset.allowance(address(next), address(noReturnVault)), type(uint256).max);
+    }
+
     function testPauseAndDeadlineStopFundingPushAndClaim() public {
         _fund(150 ether);
         (bytes32 root, bytes32 aliceLeaf,) = _twoLeafRoot(100 ether, 50 ether);
