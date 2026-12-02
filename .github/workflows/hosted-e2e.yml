@@ -104,8 +104,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # The readiness check runs forge inspect to confirm each Zone router spender's release.
       - uses: $/.github/actions/setup
         with:
+          forge-cache: hosted-e2e
           caches: 'false'
 
       # The CLI refuses --group with --validate-only.
