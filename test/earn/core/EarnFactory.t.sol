@@ -460,8 +460,19 @@ contract EarnFactoryTest is Test {
         _expectDeployRevert(params, abi.encodeWithSelector(EarnFactory.InvalidEngine.selector));
     }
 
-    function testFuzzDeployRejectsInconsistentDistributorConfig(address distributor, uint40 updateDelay) public {
-        vm.assume((distributor == address(0)) != (updateDelay == 0));
+    function testFuzzDeployRejectsInconsistentDistributorConfig(
+        address distributor,
+        uint40 updateDelay,
+        bool zeroDistributor
+    ) public {
+        // Exactly one of the two fields is zero.
+        if (zeroDistributor) {
+            distributor = address(0);
+            updateDelay = uint40(bound(updateDelay, 1, type(uint40).max));
+        } else {
+            vm.assume(distributor != address(0));
+            updateDelay = 0;
+        }
         EarnFactory.DeployParams memory params = _baseParams();
         params.distributorConfig.distributor = distributor;
         params.distributorConfig.updateDelay = updateDelay;
