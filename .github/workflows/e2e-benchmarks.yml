@@ -48,7 +48,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # The readiness check runs forge inspect to confirm each Zone router spender's release.
       - uses: $/.github/actions/setup
+        with:
+          forge-cache: e2e-benchmarks
 
       - name: Run benchmarks
         env:
