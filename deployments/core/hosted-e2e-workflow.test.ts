@@ -81,6 +81,23 @@ describe('hosted E2E workflow', () => {
     )
   })
 
+  test('installs Foundry for the readiness check in the e2e and benchmark jobs', () => {
+    const e2e = workflow.slice(
+      workflow.indexOf('\n  e2e:\n'),
+      workflow.indexOf('\n  bridge-card:\n'),
+    )
+    expect(e2e).toMatch(
+      /uses: \$\/\.github\/actions\/setup\n {8}with:\n {10}forge-cache: [a-z0-9-]+\n {10}caches: 'false'\n/,
+    )
+    const benchmarks = readFileSync(
+      new URL('../../.github/workflows/e2e-benchmarks.yml', import.meta.url),
+      'utf8',
+    )
+    expect(benchmarks).toMatch(
+      /uses: \$\/\.github\/actions\/setup\n {8}with:\n {10}forge-cache: [a-z0-9-]+\n/,
+    )
+  })
+
   test('resolves every hosted network', () => {
     const listed = /for network in ([a-z ]+); do/.exec(workflow)?.[1]?.split(' ')
     expect(listed?.sort()).toEqual(Object.keys(hostedEnvironments).sort())
