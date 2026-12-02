@@ -30,16 +30,15 @@ vi.mock('../../core/releases.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../core/releases.js')>()
   return {
     ...actual,
-    releasedContract: vi.fn(
-      (chainId: number, key: Parameters<typeof actual.releasedContract>[1]) =>
-        chainId === 42431 && key === 'zoneRouterFactory'
-          ? releasedFactory
-          : // Mainnet releases nothing, whatever the committed registry holds.
-            chainId === 4217
-            ? (() => {
-                throw actual.missingRelease(chainId, key)
-              })()
-            : actual.releasedContract(chainId, key),
+    releasedContract: vi.fn((chainId: number, key: Parameters<typeof actual.releasedContract>[1]) =>
+      chainId === 42431 && key === 'zoneRouterFactory'
+        ? releasedFactory
+        : // Mainnet releases nothing, whatever the committed registry holds.
+          chainId === 4217
+          ? (() => {
+              throw actual.missingRelease(chainId, key)
+            })()
+          : actual.releasedContract(chainId, key),
     ),
   }
 })
