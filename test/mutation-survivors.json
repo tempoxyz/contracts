@@ -210,6 +210,12 @@
     },
     {
       "contract": "EarnFees",
+      "function": "EarnFees._creditAllocatedFeeEarnShares",
+      "mutation": "LCR || -> &&: if (feeEarnShares == 0 || fees.totalFeeAssets == 0) return;",
+      "reason": "unreachable: its only caller derives feeEarnShares from totalFeeAssets, so nonzero shares with zero fee assets never occur; the proof finds that input only within its time limit"
+    },
+    {
+      "contract": "EarnFees",
       "function": "EarnFees._entryFloor",
       "mutation": "ROR > -> >=: return mark > type(uint256).max - (VALUE_PRECISION - 1) ? type(uint256).max : mark + (VALUE_PRECISION - 1);",
       "reason": "equivalent: at equality mark + (VALUE_PRECISION - 1) is exactly type(uint256).max"
