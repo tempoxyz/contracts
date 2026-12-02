@@ -657,6 +657,37 @@ contract EarnVaultAsyncTest is Test {
         assertTrue(core.isAccountingAligned());
     }
 
+    function testUnchargedCancellationIntoSeedOnlyPoolRatchetsFeeBaselines() public {
+        address feeRecipient = address(0xFEE);
+        _deposit(10 ether);
+
+        // Filed while fees are off, so the request records no snapshot and its cancellation charges nothing.
+        vm.startPrank(user);
+        share.approve(address(core), type(uint256).max);
+        bytes32 requestId = core.requestRedeem(10 ether - 1, "", receiver);
+        vm.stopPrank();
+        assertEq(core.totalEarnShares(), 1);
+
+        engine.setRate(1.2 ether);
+        FeeConfig memory config;
+        config.fixedFeeCount = 1;
+        config.fixedFees[0] = FixedFeeRecipient(feeRecipient, 1_000);
+        vm.prank(operator);
+        core.setFeeConfig(config);
+
+        vm.prank(user);
+        core.cancelRedeem(requestId, 9.9 ether);
+        IEarnFees fees = IEarnFees(core.earnFees());
+        assertEq(fees.claimableEarnShares(feeRecipient), 0);
+
+        // The seed's value rounded down when fees started, so without a ratchet the returned principal reads as yield.
+        (uint256 feeAssets, uint256 feeEarnShares) = core.accrueFees();
+        assertEq(feeAssets, 0);
+        assertEq(feeEarnShares, 0);
+        assertEq(fees.claimableEarnShares(feeRecipient), 0);
+        assertTrue(core.isAccountingAligned());
+    }
+
     function testFeeDisablementWaivesOpenRequestAcrossReactivation() public {
         address originalRecipient = address(0xFEE);
         address replacementRecipient = address(0xBEEF);

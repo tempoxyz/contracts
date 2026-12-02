@@ -345,7 +345,9 @@ re-entry into a nonempty pool, `EarnFees` raises the high-water mark so it value
 at no less than the active pool's old mark plus the returned value, and the baselines then ratchet
 as after a principal entry. The queued growth the cancellation charged is therefore never charged
 again, even after a re-entry into a small active pool such as a seed unit whose value rounds down,
-while accrual still waiting in the active pool stays above the mark.
+while accrual still waiting in the active pool stays above the mark. An uncharged re-entry into a
+nonempty pool whose checkpoint valued it ratchets the baselines the same way, so its returned value
+is never charged as yield.
 
 A request filed while the valuation is stale records no snapshot, and a stale cancellation charges
 none, so either remains cancellable and finalizable without the expired NAV. Cancellation closes
