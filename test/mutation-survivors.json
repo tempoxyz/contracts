@@ -182,7 +182,7 @@
       "contract": "EarnFeeMath",
       "function": "EarnFeeMath.targetAt",
       "mutation": "LCR || -> &&: if (base == 0 || annualRateBps == 0 || timestamp <= startedAt) return target;",
-      "reason": "untested: no test reads the target before its start time; the mutant then underflows"
+      "reason": "equivalent: with only base or only the rate zero, the growth term is still zero; the timestamp guard stays"
     },
     {
       "contract": "EarnFees",
@@ -1358,13 +1358,13 @@
       "contract": "RainProvider",
       "function": "RainProvider._isSoleAdmin",
       "mutation": "LCR || -> &&: if (!ok || ret.length < 32 || abi.decode(ret, (address)) != account) return false;",
-      "reason": "equivalent: a factory RainCollateral always answers admins(0) with one address, as it keeps at least one admin"
+      "reason": "untested: no test uses collateral whose admins(0) call fails or returns a short reply, such as after a beacon upgrade"
     },
     {
       "contract": "RainProvider",
       "function": "RainProvider._owner",
       "mutation": "LCR && -> ||: return ok && ret.length >= 32 ? abi.decode(ret, (address)) : address(0);",
-      "reason": "equivalent: only factory RainCollateral reaches here, and its owner() always answers with one word"
+      "reason": "untested: no test uses collateral whose owner() call fails or returns a short reply, such as after a beacon upgrade"
     },
     {
       "contract": "RainProvider",
