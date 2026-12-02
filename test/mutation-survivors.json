@@ -134,13 +134,13 @@
       "contract": "EarnFeeMath",
       "function": "EarnFeeMath.preview",
       "mutation": "LCR || -> &&: if (input.earnShareSupply == 0 || input.earnShareScale == 0) {",
-      "reason": "untested: no test previews fees with zero supply or a zero share scale (the mutant divides by zero)"
+      "reason": "untested: no test previews fees at zero supply (mutant divides by zero) or zero share scale (mutant returns allocations)"
     },
     {
       "contract": "EarnFeeMath",
       "function": "EarnFeeMath.preview",
       "mutation": "ROR < -> <=: for (uint256 i = 0; i < fixedCount && i < MAX_FIXED_FEE_RECIPIENTS; i++) { (#2)",
-      "reason": "equivalent: fixedFeeCount is capped at MAX_FIXED_FEE_RECIPIENTS when a config is set, so i < fixedCount already bounds the loop"
+      "reason": "untested: no test previews a config with more than four fixed fees; EarnFees validation rejects one when stored"
     },
     {
       "contract": "EarnFeeMath",
@@ -182,7 +182,7 @@
       "contract": "EarnFeeMath",
       "function": "EarnFeeMath.targetAt",
       "mutation": "LCR || -> &&: if (base == 0 || annualRateBps == 0 || timestamp <= startedAt) return target;",
-      "reason": "equivalent: each condition alone already adds zero growth, and timestamp never precedes startedAt"
+      "reason": "untested: no test reads the target before its start time; the mutant then underflows"
     },
     {
       "contract": "EarnFees",
@@ -686,7 +686,7 @@
       "contract": "EarnVault",
       "function": "EarnVault._deposit",
       "mutation": "LCR && -> ||: bool ratchet = c.floorScale != 0 && c.value != 0;",
-      "reason": "equivalent: a value without a floor scale only adds a view read; the ratchet returns early at scale zero"
+      "reason": "untested: no test deposits with an engine whose valueOf reverts on the extra read this mutant adds"
     },
     {
       "contract": "EarnVault",
@@ -722,7 +722,7 @@
       "contract": "EarnVault",
       "function": "EarnVault._depositVenueShares",
       "mutation": "LCR && -> ||: bool ratchet = c.floorScale != 0 && c.value != 0;",
-      "reason": "equivalent: a value without a floor scale only adds a view read; the ratchet returns early at scale zero"
+      "reason": "untested: no test deposits with an engine whose valueOf reverts on the extra read this mutant adds"
     },
     {
       "contract": "EarnVault",
@@ -740,7 +740,7 @@
       "contract": "EarnVault",
       "function": "EarnVault._entryValue",
       "mutation": "LCR && -> ||: if (_maxManagedAssets == 0 && !(baselines && feesActiveCached)) return 0; (#2)",
-      "reason": "equivalent: the extra value is read only when no limit is set and no baseline update uses it"
+      "reason": "untested: no test deposits with an engine whose valueOf reverts on the extra read this mutant adds"
     },
     {
       "contract": "EarnVault",
@@ -824,7 +824,7 @@
       "contract": "EarnVault",
       "function": "EarnVault._requestRedeem",
       "mutation": "GDL: if (!ERC165Checker.supportsERC165InterfaceUnchecked(engine_, type(IEarnEngineAsyncRedeem).interfaceId)) { revert EngineCapabilityUnsupported(type(IEarnEngineAsyncRedeem).interfaceId); }",
-      "reason": "untested: no test requests from an engine without the async interface; the engine call would then fail"
+      "reason": "untested: no test requests from an engine without the async interface that still accepts requestRedeem"
     },
     {
       "contract": "EarnVault",
@@ -920,7 +920,7 @@
       "contract": "EarnVault",
       "function": "EarnVault.absorbEngineShareSurplus",
       "mutation": "GDL: if (supply == 0) revert NoEarnShares();",
-      "reason": "untested: no test absorbs surplus into an empty pool; the mutant then succeeds as a no-op"
+      "reason": "untested: no test absorbs surplus into an empty pool; the mutant then emits EngineShareSurplusAbsorbed without changing storage"
     },
     {
       "contract": "EarnVault",
@@ -980,7 +980,7 @@
       "contract": "EarnVault",
       "function": "EarnVault.cancelRedeem",
       "mutation": "LCR && -> ||: if (feeSnapshot || (activeSupply == 0 && feesActiveCached)) {",
-      "reason": "equivalent: without a snapshot, the extra EarnFees call charges nothing, changes nothing and returns zero"
+      "reason": "untested: no test cancels a snapshot-free request into an empty pool with an engine whose freshness probe reverts"
     },
     {
       "contract": "EarnVault",
