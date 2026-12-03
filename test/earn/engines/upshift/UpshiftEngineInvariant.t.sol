@@ -65,8 +65,10 @@ contract UpshiftEngineHandler is RevertRecordingHandler {
         vm.prank(actor);
         try vault.deposit(assets, actor, 1) { }
         catch (bytes memory reason) {
+            // After a loss leaves supply without backing, entries too small to restart the pool stay closed.
             _expectOnly(
                 reason,
+                EarnVault.ActiveSupplyWithoutBacking.selector,
                 UpshiftEngine.StaleNav.selector,
                 UpshiftEngine.InvalidNavTimestamp.selector,
                 UpshiftEngine.NoVenueSharesReceived.selector
