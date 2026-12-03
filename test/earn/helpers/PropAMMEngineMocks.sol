@@ -54,6 +54,19 @@ contract PropAMMTestOracle {
     }
 }
 
+/// @dev Price oracle with chosen decimals, for the engine's decimal range checks.
+contract PropAMMDecimalsOracle {
+    uint8 public immutable decimals;
+
+    constructor(uint8 decimals_) {
+        decimals = decimals_;
+    }
+
+    function latestPrice() external view returns (uint256, uint256) {
+        return (1, block.timestamp);
+    }
+}
+
 /// @dev A TIP-20-style token with the memo transfers PropAMM pools use; it can reject one receiver.
 contract MemoMockToken is CoreMockToken {
     address public blockedReceiver;
