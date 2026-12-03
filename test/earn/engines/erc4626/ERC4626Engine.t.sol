@@ -115,6 +115,8 @@ contract ERC4626EngineTest is Test {
         vm.expectRevert(ERC4626Engine.EarnVaultNotSet.selector);
         fresh.depositInKind(1 ether, STRANGER);
         vm.expectRevert(ERC4626Engine.EarnVaultNotSet.selector);
+        fresh.depositHeld(1 ether);
+        vm.expectRevert(ERC4626Engine.EarnVaultNotSet.selector);
         fresh.redeem(1 ether, STRANGER, 1 ether);
         vm.expectRevert(ERC4626Engine.EarnVaultNotSet.selector);
         fresh.withdraw(1 ether, STRANGER);
