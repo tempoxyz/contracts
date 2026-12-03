@@ -29,76 +29,10 @@
   ],
   "survivors": [
     {
-      "contract": "BridgeProvider",
-      "function": "BridgeProvider.isAllowedVault",
-      "mutation": "ROR < -> <=: if (!ok || ret.length < 64) return false;",
-      "reason": "untested: no test returns a malformed 64-byte reply, where the original reverts in abi.decode and the mutant returns false"
-    },
-    {
-      "contract": "BridgeProvider",
-      "function": "BridgeProvider.paused",
-      "mutation": "LCR || -> &&: return !ok || ret.length < 32 || abi.decode(ret, (address)) == address(0); (#2)",
-      "reason": "untested: no test has the factory route \"TS\" to a zero handler; this mutant then reports unpaused"
-    },
-    {
-      "contract": "CardSpender",
-      "function": "CardSpender._payDirectWithCallback",
-      "mutation": "ROR != -> ==: if (IERC20Like(s.token).balanceOf(address(this)) != before + s.fromVault) _revertNotCredited(s);",
-      "reason": "untested: no test fails with the replaced comparison"
-    },
-    {
-      "contract": "CardSpender",
-      "function": "CardSpender._payDirectWithCallback",
-      "mutation": "ROR == -> !=: address receiver = payee == s.destination ? s.destination : address(this);",
-      "reason": "untested: no test fails with the replaced comparison"
-    },
-    {
-      "contract": "CardSpender",
-      "function": "CardSpender._payDirectWithCallback",
-      "mutation": "ROR == -> !=: uint256 before = receiver == s.destination ? 0 : IERC20Like(s.token).balanceOf(address(this));",
-      "reason": "untested: no test fails with the replaced comparison"
-    },
-    {
-      "contract": "CardSpender",
-      "function": "CardSpender._payee",
-      "mutation": "GDL: if (word >> 160 != 0) revert();",
-      "reason": "untested: no test returns an address word with high bits set"
-    },
-    {
       "contract": "CardSpender",
       "function": "CardSpender._spendDirect",
       "mutation": "ROR < -> <=: uint256 cap = s.maxShares != 0 && s.maxShares < maxInput ? s.maxShares : maxInput;",
-      "reason": "untested: no test hits the boundary value"
-    },
-    {
-      "contract": "CardSpender",
-      "function": "CardSpender.availableBalance",
-      "mutation": "LCR || -> &&: if (!ok || shares == 0) return total;",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "CardSpender",
-      "function": "CardSpender.availableBalance",
-      "mutation": "LCR || -> &&: if (!ok || word != uint256(uint160(token))) return total;",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "CardSpender",
-      "function": "CardSpender.availableBalance",
-      "mutation": "LCR || -> &&: if (!ok || word >> 160 != 0) return total;",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "CardSpender",
-      "function": "CardSpender.earnWithdrawCallback",
-      "mutation": "LCR || -> &&: if (vault == address(0) || msg.sender != vault) revert NotVault();",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "CardSpender",
-      "function": "CardSpender.spendFrom",
-      "mutation": "ROR > -> >=: if (maxInput == 0 || maxInput > type(uint128).max) revert InvalidAmount();",
-      "reason": "untested: no test hits the boundary value"
+      "reason": "equivalent: when maxShares equals maxInput both branches pick the same cap"
     },
     {
       "contract": "ERC4626Engine",
@@ -438,24 +372,6 @@
     },
     {
       "contract": "RainProvider",
-      "function": "RainProvider._isSoleAdmin",
-      "mutation": "LCR || -> &&: if (!ok || ret.length < 32 || abi.decode(ret, (address)) != account) return false;",
-      "reason": "untested: no test uses collateral whose admins(0) call fails or returns a short reply, such as after a beacon upgrade"
-    },
-    {
-      "contract": "RainProvider",
-      "function": "RainProvider._owner",
-      "mutation": "LCR && -> ||: return ok && ret.length >= 32 ? abi.decode(ret, (address)) : address(0);",
-      "reason": "untested: no test uses collateral whose owner() call fails or returns a short reply, such as after a beacon upgrade"
-    },
-    {
-      "contract": "RainProvider",
-      "function": "RainProvider.constructor",
-      "mutation": "GDL: if (programCollaterals_[i] == address(0)) revert ZeroAddress();",
-      "reason": "untested: no test passes a zero pooled collateral; isRainCollateral still rejects it, as NotRainCollateral"
-    },
-    {
-      "contract": "RainProvider",
       "function": "RainProvider.constructor",
       "mutation": "ROR > -> >=: _MORE_COLLATERALS = programCollaterals_.length > _INLINE;",
       "reason": "equivalent: with exactly four entries the overflow mapping is empty, so the extra lookup returns false"
@@ -471,60 +387,6 @@
       "function": "RainProvider.constructor",
       "mutation": "ROR > -> >=: _MORE_VAULTS = vaults_.length > _INLINE;",
       "reason": "equivalent: with exactly four entries the overflow mapping is empty, so the extra lookup returns false"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._payee",
-      "mutation": "GDL: if (word >> 160 != 0) revert();",
-      "reason": "untested: no test returns an address word with high bits set"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._safeApprove",
-      "mutation": "ROR != -> ==: if (IERC20Allowance(token).allowance(address(this), spender) != 0) {",
-      "reason": "untested: only a token that refuses to change a nonzero allowance tells the two branches apart"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
-      "mutation": "GDL: if (IERC20Like(asset).balanceOf(address(this)) != assetBefore + send.amount) { revert InsufficientInput(); }",
-      "reason": "untested: no test uses a token or venue that pays short or leaves a balance behind"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
-      "mutation": "GDL: if (converts && IERC20Like(parToken).balanceOf(address(this)) != outBefore) { revert ResidualBalance(parToken); }",
-      "reason": "untested: no test uses a token or venue that pays short or leaves a balance behind"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
-      "mutation": "GDL: if (send.to == address(this) || send.to == msg.sender) revert InvalidRecipient();",
-      "reason": "untested: no test fails without this check"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
-      "mutation": "LCR || -> &&: if (converts && (send.vault != address(convertVault) || asset != convertAsset || send.token != parToken)) { (#2)",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
-      "mutation": "LCR || -> &&: if (send.to == address(this) || send.to == msg.sender) revert InvalidRecipient();",
-      "reason": "untested: no test makes one condition hold without the other"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender._spendFrom",
-      "mutation": "ROR > -> >=: if (send.amount == 0 || maxInput == 0 || maxInput > type(uint128).max) revert InvalidAmount();",
-      "reason": "untested: no test hits the boundary value"
-    },
-    {
-      "contract": "SendSpender",
-      "function": "SendSpender.earnWithdrawCallback",
-      "mutation": "LCR || -> &&: if (vault == address(0) || msg.sender != vault) revert NotVault();",
-      "reason": "untested: no test makes one condition hold without the other"
     },
     {
       "contract": "SingleZoneEarnRouter",
@@ -582,51 +444,9 @@
     },
     {
       "contract": "SpenderTempoSpend",
-      "function": "SpenderTempoSpend._setStandingApproval",
-      "mutation": "ROR != -> ==: if (recorded != address(0) && recorded != share) _tryApprove(recorded, vault, 0);",
-      "reason": "untested: no test re-allows a still-allowed vault whose share changed; the old share's approval would stay"
-    },
-    {
-      "contract": "SpenderTempoSpend",
-      "function": "SpenderTempoSpend._setStandingApproval",
-      "mutation": "ROR != -> ==: if (recorded != address(0) && recorded != share) _tryApprove(recorded, vault, 0); (#2)",
-      "reason": "untested: no test re-allows a still-allowed vault whose share changed; the old share's approval would stay"
-    },
-    {
-      "contract": "SpenderTempoSpend",
       "function": "SpenderTempoSpend._spend",
       "mutation": "GDL: require(factory.getSpenderAddress(s.spenderId) == address(this), WrongProgram(s.spenderId));",
       "reason": "unreachable: _isCanonical proves createSpender(spenderId) deployed this clone, which the vendored factory records for that ID"
-    },
-    {
-      "contract": "SpenderTempoSpend",
-      "function": "SpenderTempoSpend._vaultValue",
-      "mutation": "LCR || -> &&: if (!ok || shares == 0) return 0;",
-      "reason": "untested: no test has a vault answering nonzero previewRedeem(0) for a holder without shares"
-    },
-    {
-      "contract": "SpenderTempoSpend",
-      "function": "SpenderTempoSpend._vaultValue",
-      "mutation": "LCR || -> &&: if (!ok || word >> 160 != 0) return 0;",
-      "reason": "untested: the dirty earnShare word test truncates to an address without code, never to the real share"
-    },
-    {
-      "contract": "SpenderTempoSpend",
-      "function": "SpenderTempoSpend._withdrawFromEarn",
-      "mutation": "GDL: require(IERC20(s.token).balanceOf(address(this)) == held + s.fromVault, DestinationNotCredited());",
-      "reason": "untested: no virtual-destination test has a vault crediting the clone less than fromVault"
-    },
-    {
-      "contract": "SpenderTempoSpend",
-      "function": "SpenderTempoSpend._withdrawFromEarn",
-      "mutation": "ROR != -> ==: if (recorded != address(0)) SafeTransferLib.safeApprove(recorded, vault, 0);",
-      "reason": "untested: no spend from a vault with no recorded share, or whose share changed since it was allowed"
-    },
-    {
-      "contract": "SpenderTempoSpend",
-      "function": "SpenderTempoSpend._withdrawFromEarn",
-      "mutation": "ROR < -> <=: if (IERC20(share).allowance(address(this), vault) < required) {",
-      "reason": "untested: no test spends with the share allowance exactly equal to the shares required"
     },
     {
       "contract": "UpshiftEngine",

@@ -6,6 +6,7 @@ import { BeaconProxy } from "@openzeppelin/contracts/proxy/beacon/BeaconProxy.so
 import { CardSpend } from "../../../../src/spend/CardSpend.sol";
 import { CardSpender } from "../../../../src/spend/CardSpender.sol";
 import { ICardProvider } from "../../../../src/interfaces/spend/ICardProvider.sol";
+import { IRainCollateral } from "../../../../src/spend/providers/rain/IRain.sol";
 import { RainProvider } from "../../../../src/spend/providers/rain/RainProvider.sol";
 import { RainEnv } from "../harness/RainEnv.sol";
 
@@ -80,6 +81,25 @@ contract RainProviderTest is RainEnv {
         _expectRefused(bob, aliceCollateral, aliceIndex);
         // Alice owned it with a co-admin too, which the same rule refused.
         assertFalse(provider.isAuthorizedDestination(alice, aliceCollateral, address(usd), aliceIndex, false));
+    }
+
+    /// @dev Collateral whose owner or first-admin answer is cut short or fails, as after a beacon upgrade, reads as
+    ///      unauthorized rather than reverting, even when the failure carries the payer's address as its data.
+    function test_revert_collateralWithMalformedOwnerOrAdminAnswers() public {
+        assertTrue(provider.isAuthorizedDestination(alice, aliceCollateral, address(usd), aliceIndex, false));
+        bytes[2] memory calls = [abi.encodeCall(IRainCollateral.owner, ()), abi.encodeCall(IRainCollateral.admins, (0))];
+        for (uint256 i; i < calls.length; ++i) {
+            vm.mockCall(aliceCollateral, calls[i], hex"01");
+            assertFalse(
+                provider.isAuthorizedDestination(alice, aliceCollateral, address(usd), aliceIndex, false), "short"
+            );
+            vm.clearMockedCalls();
+            vm.mockCallRevert(aliceCollateral, calls[i], abi.encode(alice));
+            assertFalse(
+                provider.isAuthorizedDestination(alice, aliceCollateral, address(usd), aliceIndex, false), "failed"
+            );
+            vm.clearMockedCalls();
+        }
     }
 
     function test_revert_wrongIndex() public {
@@ -233,6 +253,13 @@ contract RainProviderTest is RainEnv {
         bool pooledAcceptsPublic
     ) external returns (RainProvider) {
         return new RainProvider(factory_, tokens, vaults, pooled, pooledIndexes, pooledAcceptsPublic);
+    }
+
+    /// @notice A zero pooled collateral is refused as a zero address, before Rain's factory is asked.
+    function test_revert_zeroPooledCollateral() public {
+        address[] memory pooled = new address[](1);
+        vm.expectRevert(RainProvider.ZeroAddress.selector);
+        new RainProvider(address(rain.factory), new address[](0), new address[](0), pooled, new uint256[](1), true);
     }
 
     /// @notice Pooled collateral without one factory index each is refused at deployment.

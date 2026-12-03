@@ -15,6 +15,7 @@ import {
 } from "../../../../src/spend/providers/bridge/SpenderTempoSpend.sol";
 import { LiteralReceiverVault, VirtualAwareToken } from "../../core/harness/Mocks.sol";
 import {
+    AdjustableEarnVault,
     ApproveRevertingVault,
     FeeOnTransferToken,
     GasSinkShareVault,
@@ -252,6 +253,50 @@ contract SpenderTempoSpendTest is TempoEnv {
         assertEq(usd.allowance(spender, address(vault)), 0, "new share cleared on disallow");
     }
 
+    /// @notice Re-allowing a still-allowed vault whose share changed moves the standing approval: the old share's
+    ///         approval is cleared and the new share's set.
+    function test_reallowingAVaultWhoseShareChangedMovesTheApproval() public {
+        SwitchingShareVault vault = new SwitchingShareVault(address(earnShare));
+        _setVault(address(vault), true);
+        assertEq(earnShare.allowance(spender, address(vault)), type(uint256).max, "approved");
+        vault.set(address(usd), false);
+        _setVault(address(vault), true);
+        assertEq(earnShare.allowance(spender, address(vault)), 0, "old share cleared");
+        assertEq(usd.allowance(spender, address(vault)), type(uint256).max, "new share approved");
+    }
+
+    /// @notice A spend from a vault whose share changed since governance allowed it approves the new share and
+    ///         clears the old share's approval, so no approval outlives the share it was recorded for.
+    function test_spendFromAVaultWhoseShareChangedClearsTheOldApproval() public {
+        MockToken oldShare = new MockToken("Old EarnShare", "oES");
+        MockToken newShare = new MockToken("New EarnShare", "nES");
+        AdjustableEarnVault vault = new AdjustableEarnVault(address(usd), address(oldShare));
+        _mintUsd(address(vault), 100e6);
+        _setVault(address(vault), true);
+        assertEq(oldShare.allowance(spender, address(vault)), type(uint256).max, "approved when allowed");
+        vault.set(address(newShare), 0);
+        newShare.mint(alice, 100e6);
+        vm.prank(alice);
+        newShare.approve(spender, type(uint256).max);
+
+        Spend memory s = _earn(10e6, 10e6, 0);
+        s.vault = address(vault);
+        _spendAs(alice, s);
+        assertEq(oldShare.allowance(spender, address(vault)), 0, "old share cleared");
+        assertTrue(isStandingOrNone(newShare.allowance(spender, address(vault))), "new share standing");
+        assertEq(newShare.balanceOf(alice), 80e6, "payer paid the cost in the new share");
+    }
+
+    /// @notice A standing allowance that exactly covers the share cost is used as it is: the spend approves
+    ///         nothing more.
+    function test_spendWithAnAllowanceExactlyAtTheCostApprovesNothing() public {
+        uint256 required = earnVault.previewWithdraw(100e6);
+        vm.prank(spender);
+        earnShare.approve(address(earnVault), required);
+        _spendAs(alice, _earn(100e6, 100e6, required));
+        assertEq(earnShare.allowance(spender, address(earnVault)), 0);
+    }
+
     /// @notice Another handler that clears the approval (as TF does) only makes the next spend set it again.
     function test_spendRestoresAStandingApprovalAnotherHandlerCleared() public {
         vm.prank(spender);
@@ -471,6 +516,29 @@ contract SpenderTempoSpendTest is TempoEnv {
         assertEq(_available(address(usd), address(earnVault)), stable, "asset reverts");
     }
 
+    /// @notice A holder without shares adds nothing, whatever the vault would preview for none.
+    function test_availableBalanceSkipsAHolderWithoutShares() public {
+        address bob = makeAddr("bob");
+        _mintUsd(bob, 3e6);
+        vm.mockCall(address(earnVault), abi.encodeCall(ITempoEarnVault.previewRedeem, (0)), abi.encode(uint256(7e6)));
+        assertEq(
+            bridgeFactory.availableBalance(
+                SPENDER_ID, abi.encodePacked(PREFIX_TEMPO_SPEND, bob, address(usd), address(earnVault))
+            ),
+            3e6
+        );
+    }
+
+    /// @notice An EarnShare word with bits above the address adds nothing, even when its low bits are the real share.
+    function test_availableBalanceSkipsADirtyShareWord() public {
+        vm.mockCall(
+            address(earnVault),
+            abi.encodeCall(ITempoEarnVault.earnShare, ()),
+            abi.encode(uint256(uint160(address(earnShare))) | (1 << 160))
+        );
+        assertEq(_available(address(usd), address(earnVault)), usd.balanceOf(alice));
+    }
+
     /// @notice An allowed vault address without code adds nothing instead of reverting.
     function test_availableBalanceSkipsVaultWithoutCode() public {
         address empty = makeAddr("no-code-vault");
@@ -597,23 +665,13 @@ contract SpenderTempoSpendTest is TempoEnv {
     function test_spendToAVirtualDestination() public {
         address virtualTo = address(uint160(0x12345678fDFDfDFdFDfdFdfdFDFd000000000001));
         address master = makeAddr("virtual.master");
-        vm.mockCall(
-            ADDRESS_REGISTRY_ADDRESS, abi.encodeCall(IAddressRegistry.resolveRecipient, (virtualTo)), abi.encode(master)
-        );
-        VirtualAwareToken vusd = new VirtualAwareToken("VUSD");
-        vm.mockCall(
-            StdPrecompiles.TIP20_FACTORY_ADDRESS,
-            abi.encodeWithSignature("isTIP20(address)", address(vusd)),
-            abi.encode(true)
-        );
+        VirtualAwareToken vusd = _virtualToken(virtualTo, master);
         LiteralReceiverVault vault = new LiteralReceiverVault(address(vusd));
         VirtualAwareToken share = VirtualAwareToken(vault.earnShare());
         vusd.mint(address(vault), 100e6);
         vusd.mint(alice, 100e6);
         share.mint(alice, 100e6);
         _setVault(address(vault), true);
-        vm.prank(bridgeGovernor);
-        bridgeFactory.updateSpenderDestination(SPENDER_ID, virtualTo, true);
         vm.startPrank(alice);
         vusd.approve(spender, type(uint256).max);
         share.approve(spender, type(uint256).max);
@@ -630,6 +688,34 @@ contract SpenderTempoSpendTest is TempoEnv {
         assertEq(share.balanceOf(alice), 100e6 - 12e6, "burned only the cost");
         assertEq(vusd.balanceOf(spender), 0, "nothing left in the clone");
         assertEq(share.balanceOf(spender), 0);
+    }
+
+    /// @notice A vault crediting the clone less than the spend for a virtual destination is refused, even when the
+    ///         clone holds enough of the token to cover the gap.
+    function test_spendToAVirtualDestinationRefusesAShortRedemption() public {
+        address virtualTo = address(uint160(0x12345678FdfdFDfdfdFdfDfdFDfD000000000003));
+        address master = makeAddr("virtual.short-master");
+        VirtualAwareToken vusd = _virtualToken(virtualTo, master);
+        MockToken share = new MockToken("Adjustable EarnShare", "aES");
+        AdjustableEarnVault vault = new AdjustableEarnVault(address(vusd), address(share));
+        vusd.mint(address(vault), 100e6);
+        vusd.mint(alice, 100e6);
+        share.mint(alice, 100e6);
+        _setVault(address(vault), true);
+        vault.set(address(share), 1);
+        vusd.mint(spender, 1);
+        vm.startPrank(alice);
+        vusd.approve(spender, type(uint256).max);
+        share.approve(spender, type(uint256).max);
+        vm.stopPrank();
+
+        Spend memory s = _stable(10e6);
+        s.token = address(vusd);
+        s.destination = virtualTo;
+        s.vault = address(vault);
+        s.fromVault = 6e6;
+        _expectRevert(alice, s, abi.encodeWithSelector(SpenderBase.DestinationNotCredited.selector));
+        assertEq(vusd.balanceOf(master), 0);
     }
 
     /// @notice Allowing a master does not allow its virtual addresses: a master may hand them out as separate
@@ -706,6 +792,21 @@ contract SpenderTempoSpendTest is TempoEnv {
         s.vault = address(earnVault);
         s.fromVault = fromVault;
         s.maxShares = maxShares;
+    }
+
+    /// @dev A virtual-aware stand-in for a TIP-20, with `virtualTo` resolving to `master` and allowed as a destination.
+    function _virtualToken(address virtualTo, address master) internal returns (VirtualAwareToken vusd) {
+        vm.mockCall(
+            ADDRESS_REGISTRY_ADDRESS, abi.encodeCall(IAddressRegistry.resolveRecipient, (virtualTo)), abi.encode(master)
+        );
+        vusd = new VirtualAwareToken("VUSD");
+        vm.mockCall(
+            StdPrecompiles.TIP20_FACTORY_ADDRESS,
+            abi.encodeWithSignature("isTIP20(address)", address(vusd)),
+            abi.encode(true)
+        );
+        vm.prank(bridgeGovernor);
+        bridgeFactory.updateSpenderDestination(SPENDER_ID, virtualTo, true);
     }
 
     function _setVault(address vault, bool allowed) internal {

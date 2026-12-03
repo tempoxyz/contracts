@@ -283,6 +283,26 @@ contract BridgeProviderMockTest is Test {
         assertFalse(provider.isAllowedVault(address(vault)), "empty inner answer");
     }
 
+    /// @notice A two-word "GV" answer has no room for a well-formed `true`: a malformed one reverts, as
+    ///         abi.decode does, rather than reading as no vault.
+    function testAMalformedTwoWordVaultAnswerReverts() public {
+        clone.setVaultAnswer(abi.encode(uint256(0x20), uint256(1)), false);
+        vm.expectRevert();
+        provider.isAllowedVault(address(vault));
+    }
+
+    /// @notice A factory that routes "TS" to no handler for the clone stops spends, so the program reports
+    ///         itself paused.
+    function testPausedWhileTheFactoryRoutesToNoHandler() public {
+        vm.mockCall(
+            address(factory),
+            abi.encodeWithSelector(IBridgeSpenderFactory.getSpenderHandlerWithCheckedPermissions.selector),
+            abi.encode(address(0))
+        );
+        assertTrue(provider.paused());
+        assertTrue(program.paused());
+    }
+
     /// @notice The payout is the clone's `publicCall "TS" "PS"` with the program's spender ID.
     function testPayoutDataIsTheTempoSpend() public view {
         CardSpend memory s = _spend(address(usd));

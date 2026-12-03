@@ -17,6 +17,7 @@ import { CoreEnv } from "./harness/CoreEnv.sol";
 import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../../src/interfaces/zone/IAddressRegistry.sol";
 
 import {
+    CallbackReceiverVault,
     LiteralReceiverVault,
     MockPayoutProvider,
     MockPayoutTarget,
@@ -872,6 +873,22 @@ contract CardSpenderVirtualDestinationTest is CoreEnv {
         _publicSplit();
         assertEq(vusd.balanceOf(master), 6e6);
         assertEq(VirtualAwareToken(permissive.earnShare()).balanceOf(address(program)), 0);
+    }
+
+    /// @dev A vault with the withdraw callback redeems for a virtual destination to the program, which measures
+    ///      the assets against what it already held (a seed) and transfers them on to the master.
+    function test_direct_callbackVaultPaysVirtualDestinations() public {
+        CallbackReceiverVault callbackVault = new CallbackReceiverVault(address(vusd));
+        vusd.mint(address(callbackVault), 1000e6);
+        VirtualAwareToken(callbackVault.earnShare()).mint(alice, 1000e6);
+        vault = callbackVault;
+        _program(false);
+        vusd.mint(address(program), 1);
+        vm.expectCall(address(program), abi.encodeWithSelector(IEarnWithdrawCallback.earnWithdrawCallback.selector), 1);
+        _publicSplit();
+        assertEq(vusd.balanceOf(master), 6e6);
+        assertEq(vusd.balanceOf(address(program)), 1, "the seed stays");
+        assertEq(VirtualAwareToken(callbackVault.earnShare()).balanceOf(alice), 1000e6 - 8e6, "the payer paid the cost");
     }
 
     function test_payout_paysVirtualDestinations() public {
