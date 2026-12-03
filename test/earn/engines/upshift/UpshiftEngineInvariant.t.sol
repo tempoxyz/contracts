@@ -62,6 +62,8 @@ contract UpshiftEngineHandler is RevertRecordingHandler {
     function deposit(uint256 actorSeed, uint256 rawAssets) external {
         address actor = _actor(actorSeed);
         uint256 assets = bound(rawAssets, 1e3, 100_000e6);
+        // A loss can leave EarnShare supply with no backing; the vault then refuses an entry too small to restart it.
+        bool unbacked = vault.totalEarnShares() != 0 && vault.totalAssets() == 0;
         vm.prank(actor);
         try vault.deposit(assets, actor, 1) { }
         catch (bytes memory reason) {
@@ -69,7 +71,8 @@ contract UpshiftEngineHandler is RevertRecordingHandler {
                 reason,
                 UpshiftEngine.StaleNav.selector,
                 UpshiftEngine.InvalidNavTimestamp.selector,
-                UpshiftEngine.NoVenueSharesReceived.selector
+                UpshiftEngine.NoVenueSharesReceived.selector,
+                unbacked ? EarnVault.ActiveSupplyWithoutBacking.selector : bytes4(0)
             );
         }
     }
