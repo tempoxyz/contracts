@@ -343,10 +343,14 @@ contract VedaEnginePeripheryTest is VedaEngineTestBase {
 
     function testConstructorRejectsEmptyNameOrSymbol() public {
         vm.expectRevert(VedaEngine.EmptyMetadata.selector);
-        new VedaEngine(IVedaPeripheryRegistry(address(registry)), address(this), MAX_RATE_AGE, "", "vVAULT");
+        this.deployVedaEngine("", "vVAULT");
 
         vm.expectRevert(VedaEngine.EmptyMetadata.selector);
-        new VedaEngine(IVedaPeripheryRegistry(address(registry)), address(this), MAX_RATE_AGE, "Veda Vault", "");
+        this.deployVedaEngine("Veda Vault", "");
+    }
+
+    function deployVedaEngine(string calldata name, string calldata symbol) external returns (VedaEngine) {
+        return new VedaEngine(IVedaPeripheryRegistry(address(registry)), address(this), MAX_RATE_AGE, name, symbol);
     }
 
     function testConstructorAcceptsAtMost77ShareDecimals() public {
