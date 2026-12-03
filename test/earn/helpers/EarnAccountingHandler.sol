@@ -269,9 +269,11 @@ abstract contract EarnAccountingHandler is Test {
             _expect(reason);
             return;
         }
-        _checkPrice(a0, s0, _checkRewardCheckpoint(before), "contribute");
-        // Its checkpoint charges fees only on the contribution, so the others still lose nothing.
-        _checkOthers(h, "contribute");
+        uint256 feeEarnShares = _checkRewardCheckpoint(before);
+        _checkPrice(a0, s0, feeEarnShares, "contribute");
+        // Its checkpoint may charge fees on accrual already waiting above the mark as well as on the contribution;
+        // {_compare} checks that fee, so the others are valued before it.
+        _checkOthersBeforeFees(h, feeEarnShares, "contribute");
     }
 
     /// @dev Recognizes engine shares already sent to the vault's engine as a reward, with the checkpoint after it
@@ -340,13 +342,7 @@ abstract contract EarnAccountingHandler is Test {
     }
 
     function _exitInTurn() internal returns (string memory) {
-        for (uint256 i = 0; i < 4; i++) {
-            try core.accrueFees() returns (uint256, uint256 feeEarnShares) {
-                if (feeEarnShares == 0) break;
-            } catch {
-                break;
-            }
-        }
+        _settleFees();
         address[6] memory holders = [actors[0], actors[1], actors[2], recipients[0], recipients[1], recipients[2]];
         for (uint256 i = 0; i < 3; i++) {
             uint256 claimable = fees.claimableEarnShares(recipients[i]);
@@ -355,8 +351,7 @@ abstract contract EarnAccountingHandler is Test {
             if (claimable != 0) fees.claim(recipients[i], claimable);
             vm.stopPrank();
         }
-        uint256 supply = core.totalEarnShares();
-        if (supply == 0) return "";
+        if (core.totalEarnShares() == 0) return "";
         uint256 assets = core.totalAssets();
         uint256 unit = IEarnEngine(engine).valueOf(1) + 1;
         uint256 slack = _exitSlack();
@@ -364,7 +359,10 @@ abstract contract EarnAccountingHandler is Test {
         for (uint256 i = 0; i < 6; i++) {
             uint256 balance = earnShare.balanceOf(holders[i]);
             if (balance == 0) continue;
-            uint256 owed = Math.mulDiv(assets, balance, supply);
+            // Earlier exits round in the vault's favor, which can lift waiting accrual to a chargeable step, so each
+            // holder is owed its share after the fee that charges, which the fee model checks elsewhere.
+            _settleFees();
+            uint256 owed = Math.mulDiv(core.totalAssets(), balance, core.totalEarnShares());
             uint256 cashBefore = asset.balanceOf(holders[i]);
             vm.prank(holders[i]);
             try core.redeem(balance, holders[i], 1) { }
@@ -381,6 +379,18 @@ abstract contract EarnAccountingHandler is Test {
         }
         if (paidTotal > assets + slack * 6) return "holders exiting in turn were paid more than the vault held";
         return "";
+    }
+
+    /// @dev Checkpoints until one charges nothing (or the vault refuses), so the next action's own checkpoint charges
+    ///      nothing either.
+    function _settleFees() internal {
+        for (uint256 i = 0; i < 4; i++) {
+            try core.accrueFees() returns (uint256, uint256 feeEarnShares) {
+                if (feeEarnShares == 0) return;
+            } catch {
+                return;
+            }
+        }
     }
 
     // Checks.
@@ -559,6 +569,22 @@ abstract contract EarnAccountingHandler is Test {
             uint256 balance = earnShare.balanceOf(actors[i]);
             if (balance != h.balances[i]) _fail(string.concat(label, " moved another actor's EarnShare"));
             if (_previewRedeem(balance) + tolerance < h.values[i]) {
+                _fail(string.concat(label, " lowered another actor's redemption value"));
+            }
+        }
+    }
+
+    /// @dev {_checkOthers} for an action whose checkpoint minted `feeEarnShares`: each other actor's pro-rata share of
+    ///      the assets over the supply without that fee EarnShare stays at or above its quote before, less rounding.
+    function _checkOthersBeforeFees(Holdings memory h, uint256 feeEarnShares, string memory label) internal {
+        (uint256 a1, uint256 s1,) = _snapshot();
+        s1 -= feeEarnShares;
+        uint256 tolerance = 2 * IEarnEngine(engine).valueOf(1) + 3;
+        for (uint256 i = 0; i < 3; i++) {
+            if (actors[i] == h.actor) continue;
+            uint256 balance = earnShare.balanceOf(actors[i]);
+            if (balance != h.balances[i]) _fail(string.concat(label, " moved another actor's EarnShare"));
+            if (s1 != 0 && Math.mulDiv(balance, a1, s1) + tolerance < h.values[i]) {
                 _fail(string.concat(label, " lowered another actor's redemption value"));
             }
         }
