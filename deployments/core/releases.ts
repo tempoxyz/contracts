@@ -70,7 +70,7 @@ const canonicalReleases: Readonly<Record<HostedEnvironmentId, NetworkRelease>> =
     tempoSpend: null,
   },
   moderato: {
-    earn: getAddress('0x1aBC0AF878fa97baad738A2549b354Ec175fb3Cb'),
+    earn: getAddress('0xAdFc914f757f47afcB3f90f0Fb595aD9F7B0C9DC'),
     erc4626Engine: getAddress('0x176859D2983ff25F095BF767F4F49dDd02a1Be62'),
     rewards: getAddress('0x67b7424ab48b5bd8D38EF737b892974B57bE235e'),
     zoneRouterFactory: getAddress('0x5159CE52c4440DD0124E4918cABa6abF1c0bB70a'),
