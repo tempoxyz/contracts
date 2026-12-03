@@ -306,22 +306,35 @@ contract EarnFees is IEarnFees {
         // A checkpoint charges nothing while accrual is still waiting ({_chargeableAccrual}), so neither does this.
         uint256 value = EarnFeeMath.valuePerEarnShare(activeAssets, scale, earnShareSupply);
         if (_chargeableAccrual(value, mark, earnShareSupply, scale) == 0 && value > mark) mark = value;
-        EarnFeeMath.Input memory input = EarnFeeMath.Input({
-            activeAssets: activeAssets,
-            earnShareSupply: earnShareSupply,
-            earnShareScale: scale,
-            highWaterMark: mark,
-            targetBase: base,
-            targetStartedAt: targetStartedAt,
-            timestamp: block.timestamp
-        });
-        FeeConfig memory config = _loadFeeConfig(storedConfig);
-        uint256[5] memory remainders = _remainders(configId, storedConfig);
-        (result,) = EarnFeeMath.preview(input, config, remainders);
-        // Nor does it charge a fee mint the supply has no room for ({_mintFits}).
+        (result,) = EarnFeeMath.preview(
+            EarnFeeMath.Input({
+                activeAssets: activeAssets,
+                earnShareSupply: earnShareSupply,
+                earnShareScale: scale,
+                highWaterMark: mark,
+                targetBase: base,
+                targetStartedAt: targetStartedAt,
+                timestamp: block.timestamp
+            }),
+            _loadFeeConfig(storedConfig),
+            _remainders(configId, storedConfig)
+        );
+        // Nor does it charge a fee mint the supply has no room for ({_mintFits}): previewed from the current value,
+        // it charges nothing.
         if (!_mintFits(earnShareSupply, result.totalFeeEarnShares)) {
-            input.highWaterMark = value;
-            (result,) = EarnFeeMath.preview(input, config, remainders);
+            (result,) = EarnFeeMath.preview(
+                EarnFeeMath.Input({
+                    activeAssets: activeAssets,
+                    earnShareSupply: earnShareSupply,
+                    earnShareScale: scale,
+                    highWaterMark: value,
+                    targetBase: base,
+                    targetStartedAt: targetStartedAt,
+                    timestamp: block.timestamp
+                }),
+                _loadFeeConfig(storedConfig),
+                _remainders(configId, storedConfig)
+            );
         }
     }
 

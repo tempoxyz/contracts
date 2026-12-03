@@ -235,6 +235,8 @@ A checkpoint returns no fee, without reading valuation, when fees are disabled, 
 empty, or supply is zero. When fees are active and accrual is still waiting below one step
 above the high-water mark, it charges nothing and still ratchets the target, but skips allocation and
 minting, leaving the mark and remainders unchanged; `previewAccruedFees` reports no fee for it either.
+A charge whose fee EarnShare would bring the active supply to 2^128 - 1, which the EarnVault's anchor
+cannot hold, waits the same way, so exits still work and a checkpoint after supply falls charges it.
 Supply-changing actions always checkpoint first, so a depositor cannot inherit or dilute an earlier
 fee liability and a redeemer cannot leave before it is settled, except for accrual still waiting,
 which is less than one step per EarnShare.

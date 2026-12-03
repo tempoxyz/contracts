@@ -1226,6 +1226,9 @@
           "loop invariant not satisfied on entry: i <= excess.fixedFeeCount",
           "postcondition not satisfied: result.fixedFeeCount == config.excess.fixedFeeCount && result.excess.enabled == config.excess.enabled"
         ],
+        "EarnFees._mintFits": [
+          "postcondition not satisfied: result == (supply + feeEarnShares < MAX_ACTIVE_SUPPLY)"
+        ],
         "EarnFees._previewPendingFees": [
           "argument `assets` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
           "argument `highWater` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
@@ -1870,6 +1873,9 @@
           "@custom:ensures result.fixedFeeCount == config.excess.fixedFeeCount && result.excess.enabled == config.excess.enabled",
           "@custom:invariant i <= excess.fixedFeeCount"
         ],
+        "EarnFees._mintFits": [
+          "@custom:ensures result == (supply + feeEarnShares < MAX_ACTIVE_SUPPLY)"
+        ],
         "EarnFees._previewPendingFees": [
           "@custom:ensures result.allocationCount <= MAX_FIXED_FEE_RECIPIENTS + 1",
           "@custom:ensures result.positiveAccrualAssets <= returnedValue",
@@ -2393,6 +2399,7 @@
         "EarnFees._initializeReopenedBaselines",
         "EarnFees._invalidRecipient",
         "EarnFees._loadFeeConfig",
+        "EarnFees._mintFits",
         "EarnFees._previewPendingFees",
         "EarnFees._remainderAt",
         "EarnFees._remainders",
