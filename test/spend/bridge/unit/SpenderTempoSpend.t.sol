@@ -283,7 +283,7 @@ contract SpenderTempoSpendTest is TempoEnv {
         s.vault = address(vault);
         _spendAs(alice, s);
         assertEq(oldShare.allowance(spender, address(vault)), 0, "old share cleared");
-        assertTrue(isStandingOrNone(newShare.allowance(spender, address(vault))), "new share standing");
+        assertGt(newShare.allowance(spender, address(vault)), type(uint128).max, "new share standing");
         assertEq(newShare.balanceOf(alice), 80e6, "payer paid the cost in the new share");
     }
 
