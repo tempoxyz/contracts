@@ -570,8 +570,12 @@ abstract contract EarnAccountingHandler is Test {
     function _checkOthers(Holdings memory h, string memory label) internal {
         uint256 pending;
         try fees.previewAccruedFees() returns (FeePreview memory accrued) {
-            Model memory m = _model(_feeState());
-            pending = accrued.totalFeeEarnShares == 0 && !m.charges ? 0 : Math.max(m.feeEarnShares, 1);
+            FeeState memory s = _feeState();
+            // An exit to empty supply leaves nothing to charge.
+            if (s.supply != 0) {
+                Model memory m = _model(s);
+                pending = accrued.totalFeeEarnShares == 0 && !m.charges ? 0 : Math.max(m.feeEarnShares, 1);
+            }
         } catch (bytes memory reason) {
             // A fee too large to mint refuses every quote, which the exit check covers.
             if (bytes4(reason) != EarnVault.ExceedsMaxEarnShares.selector) _record(reason);

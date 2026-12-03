@@ -531,6 +531,17 @@ contract ProportionalEngineAccountingInvariantTest is EarnAccountingInvariantBas
         assertEq(earnShare.balanceOf(redeemer), balance - 2485);
         assertGt(fees.previewAccruedFees().totalFeeEarnShares, 0);
     }
+
+    /// @dev The last holder's full exit leaves no supply, and the handler still checks it.
+    function testLastHolderFullExitIsChecked() public {
+        ProportionalAccountingHandler h = ProportionalAccountingHandler(address(handler));
+        h.deposit(0, 1e18);
+        address holder = makeAddr("actor0");
+        h.redeem(0, earnShare.balanceOf(holder));
+        assertEq(handler.violation(), "");
+        assertEq(earnShare.balanceOf(holder), 0);
+        assertEq(core.totalEarnShares(), 0);
+    }
 }
 
 contract HoldEngineAccountingInvariantTest is EarnAccountingInvariantBase {
