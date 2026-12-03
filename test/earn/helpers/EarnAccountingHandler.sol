@@ -563,12 +563,15 @@ abstract contract EarnAccountingHandler is Test {
     ///      rounding: the quote floors the engine shares and their value, and the value per EarnShare may fall by
     ///      {_checkPrice}'s tolerance across the whole supply.
     function _checkOthers(Holdings memory h, string memory label) internal {
-        uint256 tolerance = 2 * IEarnEngine(engine).valueOf(1) + 3;
+        uint256 rounding = 2 * IEarnEngine(engine).valueOf(1) + 3;
         for (uint256 i = 0; i < 3; i++) {
             if (actors[i] == h.actor) continue;
             uint256 balance = earnShare.balanceOf(actors[i]);
             if (balance != h.balances[i]) _fail(string.concat(label, " moved another actor's EarnShare"));
-            if (_previewRedeem(balance) + tolerance < h.values[i]) {
+            // Accrual waiting below one step is charged once an action lifts value past it, so each holder can
+            // pay a fee on less than one step (one asset unit) per whole EarnShare.
+            uint256 waiting = Math.mulDiv(balance, VALUE_PRECISION, valueScale, Math.Rounding.Ceil);
+            if (_previewRedeem(balance) + rounding + waiting < h.values[i]) {
                 _fail(string.concat(label, " lowered another actor's redemption value"));
             }
         }
