@@ -59,6 +59,33 @@ contract EarnVaultFeesTest is Test {
         assertEq(fees.highWaterMark(), 1 ether * VALUE_PRECISION);
     }
 
+    function testFeeMintPastMaxSupplyWaitsSoHoldersCanExit() public {
+        share = new FaultyMockToken("Earn Share", "EARN", 18);
+        CoreMockEngine e = new CoreMockEngine(asset, 18);
+        earnVault = EarnVaultTestDeployer.deploy(
+            address(e), address(share), address(this), _fixedConfig(fixedRecipient, 1_000)
+        );
+        fees = IEarnFees(earnVault.earnFees());
+        // A supply one EarnShare short of the cap leaves no room for a fee mint.
+        uint256 principal = type(uint128).max - 1 ether;
+        asset.mint(user, principal);
+        _deposit(user, principal);
+        e.setNavGain(principal / 10);
+
+        // A 10% gain charges 10% of it, a fee mint of about 1% of the supply, so the accrual waits.
+        assertEq(fees.previewAccruedFees().totalFeeEarnShares, 0);
+        uint256 mark = fees.highWaterMark();
+        (, uint256 feeEarnShares) = earnVault.accrueFees();
+        assertEq(feeEarnShares, 0);
+        assertEq(fees.highWaterMark(), mark);
+
+        vm.prank(user);
+        earnVault.redeem(principal / 2, user, 1);
+        // With room again, the waiting accrual is charged.
+        (, feeEarnShares) = earnVault.accrueFees();
+        assertGt(feeEarnShares, 0);
+    }
+
     function testSteadyDepositSkipsBaselineRatchetThatWouldChangeNothing() public {
         _deposit(user, 100 ether);
         vm.recordLogs();

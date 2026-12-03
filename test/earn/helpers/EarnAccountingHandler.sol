@@ -662,6 +662,11 @@ abstract contract EarnAccountingHandler is Test {
         m.totalFeeAssets = fixedFees + m.feeAssets[2];
         if (m.totalFeeAssets > m.accrual) m.totalFeeAssets = m.accrual;
         _split(m, s.assets, s.supply);
+        // A fee mint the active supply has no room for waits, so the checkpoint charges nothing.
+        if (s.supply + m.feeEarnShares >= type(uint128).max) {
+            Model memory waiting;
+            return waiting;
+        }
     }
 
     /// @dev Cuts the two fixed fees to the accrual by largest remainder: each takes its proportional share rounded

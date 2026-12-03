@@ -133,6 +133,8 @@ contract EarnFees is IEarnFees {
     /// @dev EarnShare units that never count as supply: one the EarnVault keeps and one it mints here, so neither
     ///      balance slot is ever emptied. Mirrors the EarnVault's {_activeSupply}.
     uint256 private constant LOCKED_EARN_SHARES = 2;
+    /// @dev The EarnVault anchors its active supply strictly below this, so a fee mint that would reach it waits.
+    uint256 private constant MAX_ACTIVE_SUPPLY = type(uint128).max;
     /// @dev Values per EarnShare (baselines, previews, events) carry this factor on top of the EarnShare scale, so a
     ///      baseline moves by what a checkpoint charged to within far less than one asset unit. It is also the
     ///      smallest rise above the high-water mark a checkpoint charges: one asset unit per whole EarnShare.
@@ -304,19 +306,29 @@ contract EarnFees is IEarnFees {
         // A checkpoint charges nothing while accrual is still waiting ({_chargeableAccrual}), so neither does this.
         uint256 value = EarnFeeMath.valuePerEarnShare(activeAssets, scale, earnShareSupply);
         if (_chargeableAccrual(value, mark, earnShareSupply, scale) == 0 && value > mark) mark = value;
-        (result,) = EarnFeeMath.preview(
-            EarnFeeMath.Input({
-                activeAssets: activeAssets,
-                earnShareSupply: earnShareSupply,
-                earnShareScale: scale,
-                highWaterMark: mark,
-                targetBase: base,
-                targetStartedAt: targetStartedAt,
-                timestamp: block.timestamp
-            }),
-            _loadFeeConfig(storedConfig),
-            _remainders(configId, storedConfig)
-        );
+        EarnFeeMath.Input memory input = EarnFeeMath.Input({
+            activeAssets: activeAssets,
+            earnShareSupply: earnShareSupply,
+            earnShareScale: scale,
+            highWaterMark: mark,
+            targetBase: base,
+            targetStartedAt: targetStartedAt,
+            timestamp: block.timestamp
+        });
+        FeeConfig memory config = _loadFeeConfig(storedConfig);
+        uint256[5] memory remainders = _remainders(configId, storedConfig);
+        (result,) = EarnFeeMath.preview(input, config, remainders);
+        // Nor does it charge a fee mint the supply has no room for ({_mintFits}).
+        if (!_mintFits(earnShareSupply, result.totalFeeEarnShares)) {
+            input.highWaterMark = value;
+            (result,) = EarnFeeMath.preview(input, config, remainders);
+        }
+    }
+
+    /// @notice Whether minting `feeEarnShares` keeps the active supply below {MAX_ACTIVE_SUPPLY}.
+    /// @custom:ensures result == (supply + feeEarnShares < MAX_ACTIVE_SUPPLY)
+    function _mintFits(uint256 supply, uint256 feeEarnShares) internal pure returns (bool result) {
+        return supply < MAX_ACTIVE_SUPPLY && feeEarnShares < MAX_ACTIVE_SUPPLY - supply;
     }
 
     /// @notice Charges fees above the high-water mark; the vault mints exactly the returned fee EarnShare here.
@@ -707,78 +719,81 @@ contract EarnFees is IEarnFees {
         uint256 chargeable = settle
             ? _wholeUnitAccrual(result.preFeeValuePerEarnShare, mark, earnShareSupply, scale)
             : _chargeableAccrual(result.preFeeValuePerEarnShare, mark, earnShareSupply, scale);
-        if (chargeable == 0) {
-            result.postFeeValuePerEarnShare = EarnFeeMath.valuePerEarnShareUp(activeAssets, scale, earnShareSupply);
-            uint256 targetNow;
-            if (excess.enabled) {
-                result.targetValuePerEarnShare =
-                    EarnFeeMath.targetAt(base, excess.annualTargetRateBps, targetStartedAt, block.timestamp);
-                targetNow = result.targetValuePerEarnShare;
-                // Only a value above the grown target restarts it; the rounded-up value exceeds a whole target
-                // exactly when the value itself does.
-                if (result.postFeeValuePerEarnShare > targetNow) {
-                    uint256 settled = _settledValue(result.postFeeValuePerEarnShare, mark);
-                    if (settled > targetNow) {
-                        _setTargetBase(settled);
-                        targetStartedAt = uint40(block.timestamp);
-                        targetNow = settled;
-                    }
+        if (chargeable != 0) {
+            // Declared by destructuring, so no unused remainder array is allocated before the call.
+            (FeePreview memory previewed, uint256[5] memory nextRemainders) = EarnFeeMath.preview(
+                EarnFeeMath.Input({
+                    activeAssets: activeAssets,
+                    earnShareSupply: earnShareSupply,
+                    earnShareScale: scale,
+                    highWaterMark: mark,
+                    targetBase: base,
+                    targetStartedAt: targetStartedAt,
+                    timestamp: block.timestamp
+                }),
+                _loadFeeConfig(storedConfig),
+                _remainders(_currentFeeConfigId, storedConfig)
+            );
+            // A fee mint the supply has no room for waits like accrual below one step, so holders can still exit
+            // and a later checkpoint charges it ({_mintFits}).
+            if (_mintFits(earnShareSupply, previewed.totalFeeEarnShares)) {
+                result = previewed;
+                /// @custom:use _specLemmaAccrualWithinGrowth(activeAssets, earnShareSupply, _valueScale(), highWaterMark())
+                /// @custom:use _specLemmaFeeEarnShares(result.totalFeeAssets, activeAssets, earnShareSupply)
+                /// @custom:use _specLemmaCeilCovers(activeAssets * _valueScale(), earnShareSupply + result.totalFeeEarnShares)
+                _storeRemainders(_currentFeeConfigId, storedConfig, nextRemainders);
+
+                if (result.totalFeeEarnShares != 0) {
+                    _creditCalculatedAllocations(_currentFeeConfigId, result);
+                }
+                mark = _chargedMark(
+                    mark,
+                    earnShareSupply,
+                    result.positiveAccrualAssets,
+                    result.totalFeeEarnShares,
+                    scale,
+                    result.postFeeValuePerEarnShare
+                );
+                // The new mark is the value the pool has settled fees to, so a target below it restarts there.
+                if (excess.enabled && mark > result.targetValuePerEarnShare) {
+                    base = mark;
+                    targetStartedAt = uint40(block.timestamp);
+                }
+                // Both baselines share a slot, so the moved mark and any restarted target are written together.
+                _setBaselines(mark, base);
+
+                emit FeesAccrued(
+                    _currentFeeConfigId,
+                    result.activeAssets,
+                    result.positiveAccrualAssets,
+                    result.totalFeeAssets,
+                    result.totalFeeEarnShares,
+                    mark,
+                    result.targetValuePerEarnShare
+                );
+                // The target, when enabled, is now at least the new mark.
+                return (result, _entryFloor(mark, mark, false), scale);
+            }
+        }
+        result.postFeeValuePerEarnShare = EarnFeeMath.valuePerEarnShareUp(activeAssets, scale, earnShareSupply);
+        uint256 targetNow;
+        if (excess.enabled) {
+            result.targetValuePerEarnShare =
+                EarnFeeMath.targetAt(base, excess.annualTargetRateBps, targetStartedAt, block.timestamp);
+            targetNow = result.targetValuePerEarnShare;
+            // Only a value above the grown target restarts it; the rounded-up value exceeds a whole target
+            // exactly when the value itself does.
+            if (result.postFeeValuePerEarnShare > targetNow) {
+                uint256 settled = _settledValue(result.postFeeValuePerEarnShare, mark);
+                if (settled > targetNow) {
+                    _setTargetBase(settled);
+                    targetStartedAt = uint40(block.timestamp);
+                    targetNow = settled;
                 }
             }
-            emit FeesAccrued(_currentFeeConfigId, result.activeAssets, 0, 0, 0, mark, result.targetValuePerEarnShare);
-            return (result, _entryFloor(mark, targetNow, excess.enabled), scale);
         }
-
-        // Declared by destructuring, so no unused remainder array is allocated before the call.
-        (FeePreview memory previewed, uint256[5] memory nextRemainders) = EarnFeeMath.preview(
-            EarnFeeMath.Input({
-                activeAssets: activeAssets,
-                earnShareSupply: earnShareSupply,
-                earnShareScale: scale,
-                highWaterMark: mark,
-                targetBase: base,
-                targetStartedAt: targetStartedAt,
-                timestamp: block.timestamp
-            }),
-            _loadFeeConfig(storedConfig),
-            _remainders(_currentFeeConfigId, storedConfig)
-        );
-        result = previewed;
-        /// @custom:use _specLemmaAccrualWithinGrowth(activeAssets, earnShareSupply, _valueScale(), highWaterMark())
-        /// @custom:use _specLemmaFeeEarnShares(result.totalFeeAssets, activeAssets, earnShareSupply)
-        /// @custom:use _specLemmaCeilCovers(activeAssets * _valueScale(), earnShareSupply + result.totalFeeEarnShares)
-        _storeRemainders(_currentFeeConfigId, storedConfig, nextRemainders);
-
-        if (result.totalFeeEarnShares != 0) {
-            _creditCalculatedAllocations(_currentFeeConfigId, result);
-        }
-        mark = _chargedMark(
-            mark,
-            earnShareSupply,
-            result.positiveAccrualAssets,
-            result.totalFeeEarnShares,
-            scale,
-            result.postFeeValuePerEarnShare
-        );
-        // The new mark is the value the pool has settled fees to, so a target below it restarts there.
-        if (excess.enabled && mark > result.targetValuePerEarnShare) {
-            base = mark;
-            targetStartedAt = uint40(block.timestamp);
-        }
-        // Both baselines share a slot, so the moved mark and any restarted target are written together.
-        _setBaselines(mark, base);
-
-        emit FeesAccrued(
-            _currentFeeConfigId,
-            result.activeAssets,
-            result.positiveAccrualAssets,
-            result.totalFeeAssets,
-            result.totalFeeEarnShares,
-            mark,
-            result.targetValuePerEarnShare
-        );
-        // The target, when enabled, is now at least the new mark.
-        return (result, _entryFloor(mark, mark, false), scale);
+        emit FeesAccrued(_currentFeeConfigId, result.activeAssets, 0, 0, 0, mark, result.targetValuePerEarnShare);
+        return (result, _entryFloor(mark, targetNow, excess.enabled), scale);
     }
 
     /// @notice The whole asset units of accrual above the high-water mark, with no waiting step: what a settling
