@@ -1104,6 +1104,32 @@ contract EarnVaultAsyncTest is Test {
         assertTrue(feeCore.isAccountingAligned());
     }
 
+    /// @notice A request recorded without a fee snapshot that re-enters a live pool has nothing for EarnFees to
+    ///         settle, so the cancellation leaves EarnFees out.
+    function testSnapshotlessCancellationIntoALivePoolSkipsEarnFees() public {
+        FeeConfig memory config;
+        config.fixedFeeCount = 1;
+        config.fixedFees[0] = FixedFeeRecipient(address(0xFEE), 1_000);
+        CoreMockToken feeAsset = new CoreMockToken("Fee Asset", "FAST", 18);
+        CoreMockToken feeShare = new CoreMockToken("Fee Share", "FSH", 18);
+        StaleAsyncEngine staleEngine = new StaleAsyncEngine(feeAsset);
+        EarnVault feeCore = EarnVaultTestDeployer.deploy(address(staleEngine), address(feeShare), operator, config);
+        staleEngine.setCore(feeCore);
+        feeAsset.mint(user, 100 ether);
+
+        _depositInto(feeCore, 10 ether);
+        staleEngine.setFresh(false);
+        vm.prank(user);
+        bytes32 requestId = feeCore.requestRedeem(4 ether, "", receiver);
+        staleEngine.setFresh(true);
+        assertFalse(IEarnFees(feeCore.earnFees()).shouldChargeRedeem(requestId));
+
+        vm.expectCall(feeCore.earnFees(), abi.encodeWithSelector(IEarnFees.settleCancelledRedeem.selector), 0);
+        vm.prank(user);
+        feeCore.cancelRedeem(requestId, 4 ether);
+        assertEq(feeShare.balanceOf(receiver), 4 ether);
+    }
+
     function testCancellationAfterPendingBaselineRestartRatchetsFeeBaselines() public {
         address feeRecipient = address(0xFEE);
         FeeConfig memory config;

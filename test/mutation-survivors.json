@@ -133,18 +133,6 @@
     {
       "contract": "EarnFeeMath",
       "function": "EarnFeeMath.preview",
-      "mutation": "LCR || -> &&: if (input.earnShareSupply == 0 || input.earnShareScale == 0) {",
-      "reason": "untested: no test previews fees at zero supply (mutant divides by zero) or zero share scale (mutant returns allocations)"
-    },
-    {
-      "contract": "EarnFeeMath",
-      "function": "EarnFeeMath.preview",
-      "mutation": "ROR < -> <=: for (uint256 i = 0; i < fixedCount && i < MAX_FIXED_FEE_RECIPIENTS; i++) { (#2)",
-      "reason": "untested: no test previews a config with more than four fixed fees; EarnFees validation rejects one when stored"
-    },
-    {
-      "contract": "EarnFeeMath",
-      "function": "EarnFeeMath.preview",
       "mutation": "ROR > -> >=: excessBase = afterFixed > targetAssets ? afterFixed - targetAssets : 0;",
       "reason": "equivalent: at equality both branches give the same value"
     },
@@ -372,30 +360,6 @@
     },
     {
       "contract": "EarnVault",
-      "function": "EarnVault._deposit",
-      "mutation": "LCR && -> ||: bool ratchet = c.floorScale != 0 && c.value != 0;",
-      "reason": "untested: no test deposits with an engine whose valueOf reverts on the extra read this mutant adds"
-    },
-    {
-      "contract": "EarnVault",
-      "function": "EarnVault._depositVenueShares",
-      "mutation": "LCR && -> ||: bool ratchet = c.floorScale != 0 && c.value != 0;",
-      "reason": "untested: no test deposits with an engine whose valueOf reverts on the extra read this mutant adds"
-    },
-    {
-      "contract": "EarnVault",
-      "function": "EarnVault._ratchetFeeBaselines",
-      "mutation": "ROR <= -> <: if (supply != 0 && EarnFeeMath.valuePerEarnShareUp(value, floorScale, supply) <= baselineFloor) return;",
-      "reason": "untested: at the floor exactly the extra EarnFees call changes nothing but emits an event; no test hits it"
-    },
-    {
-      "contract": "EarnVault",
-      "function": "EarnVault._ratchetFeeBaselines",
-      "mutation": "ROUND valuePerEarnShareUp -> valuePerEarnShare: if (supply != 0 && EarnFeeMath.valuePerEarnShareUp(value, floorScale, supply) <= baselineFloor) return;",
-      "reason": "untested: no entry lands its rounded-up value exactly one step above the floor, where this skips the ratchet"
-    },
-    {
-      "contract": "EarnVault",
       "function": "EarnVault._reanchorAfterEntryRaw",
       "mutation": "ROR > -> >=: if (managed > represented) managed = represented;",
       "reason": "equivalent: at managed == represented the assignment changes nothing"
@@ -470,13 +434,7 @@
       "contract": "EarnVault",
       "function": "EarnVault.cancelRedeem",
       "mutation": "GDL: if (receiverEarnShares == 0) revert InsufficientOutput();",
-      "reason": "untested: no test has fees take the whole re-entry (a later check still reverts, with MinimumEarnSharesNotMet)"
-    },
-    {
-      "contract": "EarnVault",
-      "function": "EarnVault.cancelRedeem",
-      "mutation": "LCR && -> ||: if (feeSnapshot || (activeSupply == 0 && feesActiveCached)) {",
-      "reason": "untested: no test cancels a snapshot-free request into an empty pool with an engine whose freshness probe reverts"
+      "reason": "unreachable: the snapshot rounds its high-water value up to at least one unit, so the fee stays below the returned value and leaves the receiver at least one EarnShare unit"
     },
     {
       "contract": "EarnVault",
@@ -501,12 +459,6 @@
       "function": "EarnVault.initialize",
       "mutation": "ROR > -> >=: if (earnDecimals > 77) revert InvalidEarnDecimals();",
       "reason": "unreachable: EarnFees, which initialize requires to name this vault and EarnShare, rejects more than 36 EarnShare decimals first"
-    },
-    {
-      "contract": "EarnVault",
-      "function": "EarnVault.migrateEngine",
-      "mutation": "ROUND floor -> ceil: uint256 expectedManagedAssets = Math.mulDiv(replacementAssets, oldEngineShares, oldRawEngineShares);",
-      "reason": "untested: no test puts the classification error within one unit of its bound"
     },
     {
       "contract": "EarnVault",
