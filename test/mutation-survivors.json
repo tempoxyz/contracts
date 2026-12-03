@@ -372,12 +372,6 @@
     },
     {
       "contract": "EarnVault",
-      "function": "EarnVault._approveEngine",
-      "mutation": "ROR < -> <=: if (IERC20Allowance(asset).allowance(address(this), engine_) < assets) {",
-      "reason": "untested: at allowance == assets the mutant only re-approves the maximum early; no test checks it"
-    },
-    {
-      "contract": "EarnVault",
       "function": "EarnVault._deposit",
       "mutation": "LCR && -> ||: bool ratchet = c.floorScale != 0 && c.value != 0;",
       "reason": "untested: no test deposits with an engine whose valueOf reverts on the extra read this mutant adds"
@@ -429,18 +423,6 @@
       "function": "EarnVault._requireAcceptableMigrationClassification",
       "mutation": "ROR > -> >=: uint256 difference = actualManagedAssets > expectedManagedAssets",
       "reason": "equivalent: at equal values both branches give a zero difference"
-    },
-    {
-      "contract": "EarnVault",
-      "function": "EarnVault._requireNegligibleRestart",
-      "mutation": "GDL: if (IEarnEngine(engine).valueOf(receivedEngineShares) == 0) { revert ActiveSupplyWithoutBacking(); }",
-      "reason": "untested: no test restarts an unbacked pool with an entry the engine values at zero"
-    },
-    {
-      "contract": "EarnVault",
-      "function": "EarnVault._requireNegligibleRestart",
-      "mutation": "ROR > -> >=: if (strandedEngineShares > receivedEngineShares / CONVERSION_BPS) {",
-      "reason": "untested: no test restarts with stranded shares exactly one basis point of the entry"
     },
     {
       "contract": "EarnVault",
@@ -512,13 +494,13 @@
       "contract": "EarnVault",
       "function": "EarnVault.initialize",
       "mutation": "GDL: if (earnDecimals > 77) revert InvalidEarnDecimals();",
-      "reason": "untested: no test initializes with an EarnShare of more than 77 decimals"
+      "reason": "unreachable: EarnFees, which initialize requires to name this vault and EarnShare, rejects more than 36 EarnShare decimals first"
     },
     {
       "contract": "EarnVault",
       "function": "EarnVault.initialize",
       "mutation": "ROR > -> >=: if (earnDecimals > 77) revert InvalidEarnDecimals();",
-      "reason": "untested: no test initializes with a 77-decimal EarnShare, which this mutant rejects"
+      "reason": "unreachable: EarnFees, which initialize requires to name this vault and EarnShare, rejects more than 36 EarnShare decimals first"
     },
     {
       "contract": "EarnVault",

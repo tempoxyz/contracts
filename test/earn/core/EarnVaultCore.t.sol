@@ -16,6 +16,7 @@ import {
     earnVaultTestNoFees
 } from "../helpers/EarnVaultMocks.sol";
 import { EarnVaultTestDeployer } from "../helpers/EarnVaultTestDeployer.sol";
+import { ProportionalMockEngine } from "./EarnVaultInvariant.t.sol";
 
 contract EarnVaultTest is Test {
     event Redeemed(address indexed caller, address indexed receiver, uint256 shares, uint256 assets);
@@ -445,6 +446,68 @@ contract EarnVaultTest is Test {
             EarnVaultTestDeployer.defaultControls(operator),
             DistributorConfig(address(0), 0)
         );
+    }
+
+    /// @dev An allowance that exactly covers the deposit is used as is, not raised to the maximum.
+    function testDepositUsesAnAllowanceThatExactlyCoversIt() public {
+        vm.prank(address(core));
+        asset.approve(address(engine), 10 ether);
+
+        vm.startPrank(user);
+        asset.approve(address(core), type(uint256).max);
+        core.deposit(10 ether, user, 10 ether);
+        vm.stopPrank();
+
+        assertEq(asset.allowance(address(core), address(engine)), 0);
+    }
+
+    function testDepositRejectsRestartWhoseEntryTheEngineValuesAtZero() public {
+        _strandUnitThenLoseBacking(1);
+        asset.mint(victim, 100 ether);
+        engine.setValueless(true);
+
+        vm.startPrank(victim);
+        asset.approve(address(core), type(uint256).max);
+        vm.expectRevert(EarnVault.ActiveSupplyWithoutBacking.selector);
+        core.deposit(100 ether, victim, 1);
+        vm.stopPrank();
+    }
+
+    /// @dev An entry may strand engine shares the engine values at zero up to one basis point of its own.
+    function testDepositRestartsWhenStrandedEngineSharesAreExactlyOneBasisPoint() public {
+        CoreMockToken a = new CoreMockToken("Asset", "AST", 18);
+        CoreMockToken s = new CoreMockToken("Share", "SH", 18);
+        ProportionalMockEngine e = new ProportionalMockEngine(a, 18);
+        EarnVault vault = EarnVaultTestDeployer.deploy(address(e), address(s), operator, earnVaultTestNoFees());
+
+        // One EarnShare unit stays outstanding on one engine share.
+        a.mint(user, 1 ether);
+        vm.startPrank(user);
+        a.approve(address(vault), type(uint256).max);
+        s.approve(address(vault), type(uint256).max);
+        uint256 minted = vault.deposit(1 ether, user, 1);
+        vault.redeem(minted - 1, user, 1);
+        vm.stopPrank();
+        assertEq(e.balanceOf(address(vault)), 1);
+
+        // Another holder's engine share and a one-unit loss price an engine share below one asset unit.
+        a.mint(attacker, 1);
+        vm.startPrank(attacker);
+        a.approve(address(e), 1);
+        e.deposit(1);
+        vm.stopPrank();
+        vm.prank(address(e));
+        a.burn(1);
+        assertEq(e.valueOf(1), 0);
+
+        // 5_000 assets buy 10_000 engine shares, so the stranded share is exactly one basis point of them.
+        a.mint(victim, 5000);
+        vm.startPrank(victim);
+        a.approve(address(vault), type(uint256).max);
+        vm.expectEmit(address(vault));
+        emit EarnVault.UnbackedPoolRestarted(1, 1);
+        vault.deposit(5000, victim, 1);
+        vm.stopPrank();
     }
 
     function testExceedsMaxEarnSharesPreviewAndActual() public {
