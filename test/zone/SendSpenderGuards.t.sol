@@ -24,6 +24,33 @@ contract ZeroRegistry {
     }
 }
 
+/// @dev A registry whose answer is the queried address with a bit set above it.
+contract DirtyRegistry {
+    function resolveRecipient(address to) external pure returns (uint256) {
+        return uint256(uint160(to)) | (1 << 160);
+    }
+}
+
+/// @dev A token that hands `rebated` back one unit on every transfer it sends, so a send leaves part of itself
+///      behind.
+contract RebateToken is MemoMockToken {
+    address public rebated;
+
+    constructor() MemoMockToken("Rebate USD", "RUSD", 6) { }
+
+    function setRebated(address rebated_) external {
+        rebated = rebated_;
+    }
+
+    function _transfer(address from, address to, uint256 value) internal override {
+        super._transfer(from, to, value);
+        if (from == rebated) {
+            balanceOf[from] += 1;
+            totalSupply += 1;
+        }
+    }
+}
+
 /// @dev A registry whose answer is the queried address followed by `extra` more bytes, or cut to 31 bytes.
 contract OddLengthRegistry {
     bool public cut;
@@ -146,6 +173,32 @@ contract SendSpenderGuardsTest is EarnRouterTestBase {
         assertEq(alternate.balanceOf(to), ONE);
     }
 
+    /// @dev `maxInput` may reach the uint128 bound: such a send goes on to measure its input.
+    function testMaxInputMayReachTheUint128Bound() public {
+        alternate.mint(address(plainSends), ONE);
+        vm.expectRevert(SendSpender.InsufficientInput.selector);
+        _spend(address(alternate), type(uint128).max, _sendTo(to, address(alternate), ONE, address(0)));
+    }
+
+    /// @dev A send naming the spender or its router is refused before the registry is asked, whatever it answers.
+    function testRefusesItselfOrTheRouterBeforeAskingTheRegistry() public {
+        vm.etch(ADDRESS_REGISTRY_ADDRESS, address(new ZeroRegistry()).code);
+        alternate.mint(address(plainSends), ONE);
+        vm.expectCall(ADDRESS_REGISTRY_ADDRESS, bytes(""), 0);
+        vm.expectRevert(SendSpender.InvalidRecipient.selector);
+        _spend(address(alternate), ONE, _sendTo(address(plainSends), address(alternate), ONE, address(0)));
+        vm.expectRevert(SendSpender.InvalidRecipient.selector);
+        _spend(address(alternate), ONE, _sendTo(address(sendRouter), address(alternate), ONE, address(0)));
+    }
+
+    /// @dev A registry word with bits above the address reverts without data, as abi.decode would.
+    function testRefusesARegistryAnswerWithDirtyBits() public {
+        vm.etch(ADDRESS_REGISTRY_ADDRESS, address(new DirtyRegistry()).code);
+        alternate.mint(address(plainSends), ONE);
+        vm.expectRevert(bytes(""));
+        _spend(address(alternate), ONE, _sendTo(to, address(alternate), ONE, address(0)));
+    }
+
     function testRefusesARecipientTheRegistryResolvesToZero() public {
         vm.etch(ADDRESS_REGISTRY_ADDRESS, address(new ZeroRegistry()).code);
         alternate.mint(address(plainSends), ONE);
@@ -221,6 +274,25 @@ contract SendSpenderGuardsTest is EarnRouterTestBase {
         sends.spendFrom(address(earnA), maxShares, _sendTo(to, address(alternate), 3 * ONE, address(earnVaultA)));
         assertEq(alternate.balanceOf(to), 3 * ONE);
         assertEq(assetA.balanceOf(address(sends)), 0);
+    }
+
+    /// @dev A paired stablecoin that leaves part of a send with the spender cannot settle: no spend may leave its
+    ///      output behind.
+    function testAConversionThatLeavesTheParStablecoinBehindCannotSettle() public {
+        RebateToken par = new RebateToken();
+        MisbehavingParPool pool = new MisbehavingParPool(address(par), address(assetA), address(oracle));
+        par.mint(address(pool), POOL_INVENTORY);
+        SendSpender sends = new SendSpender(
+            address(factory), IEarnVault(address(earnVaultA)), IPropAMMVenue(address(pool)), CUSTOMER_ID
+        );
+        sendRouter = _routerListing(address(sends));
+        par.setRebated(address(sends));
+        _publicDeposit(address(this), 10 * ONE);
+        uint256 maxShares = earnVaultA.previewWithdraw(3 * ONE) + 2;
+        earnA.transfer(address(sends), maxShares);
+        vm.prank(address(sendRouter));
+        vm.expectRevert(abi.encodeWithSelector(SendSpender.ResidualBalance.selector, address(par)));
+        sends.spendFrom(address(earnA), maxShares, _sendTo(to, address(par), 3 * ONE, address(earnVaultA)));
     }
 
     /// @dev A vault that pays from its own funds without taking any EarnShare has spent nothing of the input.

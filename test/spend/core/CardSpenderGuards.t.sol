@@ -9,7 +9,13 @@ import { ICardProvider } from "../../../src/interfaces/spend/ICardProvider.sol";
 import { IEarnVaultWithdrawCallback } from "../../../src/interfaces/earn/IEarnWithdrawCallback.sol";
 import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../../src/interfaces/zone/IAddressRegistry.sol";
 import { CoreEnv } from "./harness/CoreEnv.sol";
-import { LiteralReceiverVault, MockPayoutProvider, VirtualAwareToken } from "./harness/Mocks.sol";
+import {
+    CallbackReceiverVault,
+    CallbackRelay,
+    LiteralReceiverVault,
+    MockPayoutProvider,
+    VirtualAwareToken
+} from "./harness/Mocks.sol";
 
 /// @notice A vault that reports the withdraw callback but pays the destination from its own funds without
 ///         calling back, so it never takes the payer's shares.
@@ -97,6 +103,32 @@ contract CardSpenderGuardsTest is CoreEnv {
         program.spend(s);
     }
 
+    /// @dev Only the spend's own vault may ask for its shares: another contract asking in the vault's place is
+    ///      refused, while the same spend settles once the vault asks itself.
+    function test_revert_publicSpend_anotherContractAsksForTheShares() public {
+        CallbackReceiverVault vault = new CallbackReceiverVault(address(usd));
+        _fundVault(address(vault));
+        CardSpend memory s = _vaultSpend(address(vault), 4e6);
+        _approveShares(address(vault), type(uint256).max);
+        vault.setRelay(new CallbackRelay());
+        vm.prank(alice);
+        vm.expectRevert(CardSpender.NotVault.selector);
+        program.spend(s);
+
+        vault.setRelay(CallbackRelay(address(0)));
+        vm.prank(alice);
+        program.spend(s);
+        assertEq(usd.balanceOf(pooledWallet), 4e6);
+    }
+
+    /// @dev `maxInput` may reach the uint128 bound: such a spend goes on to measure its input.
+    function test_revert_spendFrom_maxInputAtTheUint128BoundIsMeasured() public {
+        CardSpend memory s = _stableSpend(pooledWallet, 0, 1e6, "bound");
+        vm.prank(router);
+        vm.expectRevert(CardSpender.InsufficientInput.selector);
+        program.spendFrom(address(usd), type(uint128).max, abi.encode(s));
+    }
+
     function test_revert_privateSpend_amountAboveMaxInput() public {
         vm.prank(router);
         usd.transfer(address(program), 2e6);
@@ -123,6 +155,21 @@ contract CardSpenderGuardsTest is CoreEnv {
         vm.mockCall(ADDRESS_REGISTRY_ADDRESS, call, short);
         vm.prank(alice);
         vm.expectRevert(CardSpender.UnresolvedRecipient.selector);
+        program.spend(s);
+    }
+
+    /// @dev A registry word with bits above the address reverts without data, as abi.decode would.
+    function test_revert_registryAnswerWithDirtyBits() public {
+        vm.mockCall(
+            ADDRESS_REGISTRY_ADDRESS,
+            abi.encodeCall(IAddressRegistry.resolveRecipient, (pooledWallet)),
+            abi.encode(uint256(uint160(pooledWallet)) | (1 << 160))
+        );
+        CardSpend memory s = _stableSpend(pooledWallet, 0, 1e6, "dirty");
+        vm.prank(alice);
+        usd.approve(address(program), 1e6);
+        vm.prank(alice);
+        vm.expectRevert(bytes(""));
         program.spend(s);
     }
 

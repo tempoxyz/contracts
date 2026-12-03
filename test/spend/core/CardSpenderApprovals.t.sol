@@ -147,6 +147,26 @@ contract CardSpenderDirectApprovalsTest is CardSpenderApprovalsBase {
         vault.cut(ITempoEarnVault.previewRedeem.selector, 32);
         assertEq(program.availableBalance(alice, address(usd), address(vault)), 600e6 + shares);
     }
+
+    /// @dev Shares count only in the vault's own asset, through a clean EarnShare word, for a holder with
+    ///      shares: otherwise the balance is the token alone, whatever the vault would preview.
+    function test_availableBalance_ignoresOtherAssetsDirtySharesAndEmptyHoldings() public {
+        usd.mint(alice, 1000e6);
+        _depositEarn(alice, 400e6);
+        otherUsd.mint(alice, 5e6);
+        assertEq(program.availableBalance(alice, address(otherUsd), address(earnVault)), 5e6, "another asset");
+
+        vm.mockCall(
+            address(earnVault),
+            abi.encodeCall(ITempoEarnVault.earnShare, ()),
+            abi.encode(uint256(uint160(address(earnShare))) | (1 << 160))
+        );
+        assertEq(program.availableBalance(alice, address(usd), address(earnVault)), 600e6, "dirty share word");
+        vm.clearMockedCalls();
+
+        vm.mockCall(address(earnVault), abi.encodeCall(ITempoEarnVault.previewRedeem, (0)), abi.encode(uint256(7e6)));
+        assertEq(program.availableBalance(bob, address(usd), address(earnVault)), 0, "no shares");
+    }
 }
 
 contract CardSpenderPayoutApprovalsTest is CardSpenderApprovalsBase {

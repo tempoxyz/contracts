@@ -67,7 +67,9 @@ contract CallbackVault {
         // Pays in through the callback, then reverts as EarnVault does when the burn exceeds its quote.
         AboveQuote,
         // Has another contract call back while the spend runs.
-        Intrude
+        Intrude,
+        // Has another contract call back in its place.
+        IntrudeInstead
     }
 
     error ExceedsMaxEarnShares();
@@ -118,14 +120,37 @@ contract CallbackVault {
             IEarnWithdrawCallback(msg.sender).earnWithdrawCallback(maxEarnShares);
             revert ExceedsMaxEarnShares();
         }
-        if (mode == Mode.Intrude) intruder.poke(msg.sender, maxEarnShares);
-        if (mode != Mode.Skip) {
+        if (mode == Mode.Intrude || mode == Mode.IntrudeInstead) intruder.poke(msg.sender, maxEarnShares);
+        if (mode != Mode.Skip && mode != Mode.IntrudeInstead) {
             IEarnWithdrawCallback(msg.sender)
                 .earnWithdrawCallback(mode == Mode.AboveMax ? maxEarnShares + 1 : maxEarnShares);
         }
         if (mode == Mode.Twice) IEarnWithdrawCallback(msg.sender).earnWithdrawCallback(1);
         MemoMockToken(asset).transfer(receiver, assets);
         return maxEarnShares;
+    }
+}
+
+/// @dev Has no withdraw callback: pulls one EarnShare per unit of its asset and pays `shortfall` less than asked
+///      from its own funds.
+contract OneToOneVault {
+    address public immutable earnShare;
+    address public immutable asset;
+    uint256 public shortfall;
+
+    constructor(address earnShare_, address asset_) {
+        earnShare = earnShare_;
+        asset = asset_;
+    }
+
+    function setShortfall(uint256 shortfall_) external {
+        shortfall = shortfall_;
+    }
+
+    function withdrawExact(uint256 assets, address receiver, uint256) external returns (uint256) {
+        MemoMockToken(earnShare).transferFrom(msg.sender, address(this), assets);
+        MemoMockToken(asset).transfer(receiver, assets - shortfall);
+        return assets;
     }
 }
 
@@ -438,6 +463,14 @@ contract SendSpenderTest is EarnRouterTestBase {
         _spendAsRouter(sends, address(junk), 3 * ONE, _send(address(assetA), 3 * ONE, address(fake)));
     }
 
+    /// @dev The bound vault converts only into its paired stablecoin: a send of any other token is refused.
+    function testTheBoundVaultConvertsOnlyIntoItsPairedStablecoin() public {
+        _shares(10 * ONE);
+        earnA.transfer(address(sends), 4 * ONE);
+        vm.expectRevert(SendSpender.ConversionNotAllowed.selector);
+        _spendAsRouter(sends, address(earnA), 4 * ONE, _send(address(assetB), 3 * ONE, address(earnVaultA)));
+    }
+
     function testAnotherVaultCannotConvert() public {
         assetB.mint(address(this), 10 * ONE);
         assetB.approve(address(earnVaultB), 10 * ONE);
@@ -478,6 +511,20 @@ contract SendSpenderTest is EarnRouterTestBase {
         assertEq(assetA.balanceOf(VIRTUAL_TO), 0);
         _assertEmpty(sends);
         _assertEmpty(plainSends);
+    }
+
+    /// @dev A vault crediting the spender less than a virtual recipient's amount is refused before anyone is paid.
+    function testAVaultThatRedeemsShortForAVirtualRecipientCannotSettle() public {
+        _shares(4 * ONE);
+        _virtualRecipients();
+        OneToOneVault vault = new OneToOneVault(address(earnA), address(assetA));
+        vault.setShortfall(1);
+        assetA.mint(address(vault), 3 * ONE);
+        earnA.transfer(address(plainSends), 4 * ONE);
+        vm.expectRevert(SendSpender.InsufficientInput.selector);
+        _spendAsRouter(
+            plainSends, address(earnA), 4 * ONE, _sendTo(VIRTUAL_TO, address(assetA), 3 * ONE, address(vault))
+        );
     }
 
     function testAnUnregisteredVirtualRecipientReverts() public {
@@ -559,6 +606,19 @@ contract SendSpenderTest is EarnRouterTestBase {
         assertEq(alternate.balanceOf(to), ONE, "the well-formed send still settles");
     }
 
+    /// @dev A vault paid by approval that burns less than `maxInput` leaves no allowance behind: the spender clears
+    ///      what the vault did not use and returns the unused EarnShare.
+    function testAnApprovalTheVaultLeavesUnusedIsCleared() public {
+        OneToOneVault vault = new OneToOneVault(address(earnA), address(assetA));
+        assetA.mint(address(vault), 3 * ONE);
+        _shares(4 * ONE);
+        earnA.transfer(address(plainSends), 4 * ONE);
+        _spendAsRouter(plainSends, address(earnA), 4 * ONE, _send(address(assetA), 3 * ONE, address(vault)));
+        assertEq(assetA.balanceOf(to), 3 * ONE);
+        assertEq(earnA.balanceOf(address(sendRouter)), ONE, "unused EarnShare returned");
+        assertEq(earnA.allowance(address(plainSends), address(vault)), 0);
+    }
+
     function testAVaultThatDoesNotPayCannotSettle() public {
         ThievingVault thief = new ThievingVault(address(earnA), address(assetA));
         _shares(4 * ONE);
@@ -620,6 +680,12 @@ contract SendSpenderTest is EarnRouterTestBase {
 
     function testAnotherContractCannotCallBackDuringASpend() public {
         _expectCallbackVaultReverts(CallbackVault.Mode.Intrude, abi.encodeWithSelector(SendSpender.NotVault.selector));
+    }
+
+    function testAnotherContractCannotCallBackInTheVaultsPlace() public {
+        _expectCallbackVaultReverts(
+            CallbackVault.Mode.IntrudeInstead, abi.encodeWithSelector(SendSpender.NotVault.selector)
+        );
     }
 
     function testABurnAboveTheQuoteRetriesThroughAnExactApproval() public {

@@ -293,6 +293,43 @@ contract GasSinkShareVault {
     address public immutable earnShare = address(new GasSinkShare());
 }
 
+/// @notice An Earn vault at two shares per asset whose share the test can switch after it was allowed, and that can
+///         pay its receiver `shortfall` less than asked.
+contract AdjustableEarnVault is ITempoEarnVault {
+    address public immutable override asset;
+    address public override earnShare;
+    uint256 public shortfall;
+
+    constructor(address asset_, address share_) {
+        asset = asset_;
+        earnShare = share_;
+    }
+
+    function set(address share_, uint256 shortfall_) external {
+        earnShare = share_;
+        shortfall = shortfall_;
+    }
+
+    function previewWithdraw(uint256 assets) public pure override returns (uint256) {
+        return assets * 2;
+    }
+
+    function previewRedeem(uint256 earnShares) external pure override returns (uint256) {
+        return earnShares / 2;
+    }
+
+    function withdrawExact(uint256 assets, address receiver, uint256 maxEarnShares)
+        external
+        override
+        returns (uint256 burned)
+    {
+        burned = previewWithdraw(assets);
+        require(burned <= maxEarnShares, "max shares");
+        IERC20(earnShare).transferFrom(msg.sender, address(0xdead), burned);
+        IERC20(asset).transfer(receiver, assets - shortfall);
+    }
+}
+
 /// @notice A vault whose `earnShare()` the test can change or make revert after it was allowed.
 contract SwitchingShareVault {
     address public shareAddr;

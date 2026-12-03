@@ -10,6 +10,10 @@ import { CardSpend } from "../../../../src/spend/CardSpend.sol";
 import { CardSpender } from "../../../../src/spend/CardSpender.sol";
 import { ICardProvider, ICardProviderPayout } from "../../../../src/interfaces/spend/ICardProvider.sol";
 import { ITempoEarnVault } from "../../../../src/interfaces/spend/ITempoEarnVault.sol";
+import {
+    IEarnVaultWithdrawCallback,
+    IEarnWithdrawCallback
+} from "../../../../src/interfaces/earn/IEarnWithdrawCallback.sol";
 
 /// @notice A provider-neutral `ICardProvider`: destinations, tokens and vaults set by the test, public and
 ///         private destinations kept apart, and a provider pause. Its program pays directly.
@@ -261,5 +265,37 @@ contract PermissiveFallbackVault is LiteralReceiverVault {
             mstore(0, 1)
             return(0, 32)
         }
+    }
+}
+
+/// @notice Asks a program for a withdrawal's shares in place of the vault redeeming them.
+contract CallbackRelay {
+    function poke(address program, uint256 earnShares) external {
+        IEarnWithdrawCallback(program).earnWithdrawCallback(earnShares);
+    }
+}
+
+/// @notice A `LiteralReceiverVault` with the withdraw callback: it asks the caller for the shares, or has `relay`
+///         ask in its place, then pays the literal receiver.
+contract CallbackReceiverVault is LiteralReceiverVault {
+    CallbackRelay public relay;
+
+    constructor(address asset_) LiteralReceiverVault(asset_) { }
+
+    function setRelay(CallbackRelay relay_) external {
+        relay = relay_;
+    }
+
+    function supportsInterface(bytes4 id) external pure returns (bool) {
+        return id == type(IEarnVaultWithdrawCallback).interfaceId;
+    }
+
+    function withdrawExactWithCallback(uint256 assets, address receiver, uint256) external returns (uint256 burned) {
+        burned = previewWithdraw(assets);
+        if (address(relay) == address(0)) IEarnWithdrawCallback(msg.sender).earnWithdrawCallback(burned);
+        else relay.poke(msg.sender, burned);
+        uint256 before = ERC20(asset).balanceOf(receiver);
+        SafeTransferLib.safeTransfer(asset, receiver, assets);
+        require(ERC20(asset).balanceOf(receiver) == before + assets, "receiver not credited");
     }
 }
