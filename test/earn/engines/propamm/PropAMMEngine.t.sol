@@ -6,8 +6,10 @@ import {
     PropAMMTestToken,
     PropAMMTestOracle,
     PropAMMTestVenue,
-    PropAMMTestEarnVault
+    PropAMMTestEarnVault,
+    PropAMMDecimalsOracle
 } from "../../helpers/PropAMMEngineMocks.sol";
+import { CoreMockToken } from "../../helpers/EarnVaultMocks.sol";
 import { PropAMMEngine } from "../../../../src/earn/engines/propamm/PropAMMEngine.sol";
 import { PropAMMHostileVenue } from "../../helpers/PropAMMHostileVenue.sol";
 
@@ -214,6 +216,167 @@ contract PropAMMEngineTest is Test {
         hostileVault.deposit(105e6);
         assertEq(hostileEngine.totalShares(), 0);
         assertEq(usdc.balanceOf(alice), 1000e6);
+    }
+
+    function testDepositAcceptsOracleExactlyMaxAgeOld() public {
+        oracle.set(105_000_000, block.timestamp - 1 days);
+        assertEq(buy(alice, 105e6), 100e6);
+        assertEq(engine.totalShares(), 100e6);
+    }
+
+    function testDepositRejectsInputTokenFeeAsInexactTransfer() public {
+        usdc.mint(address(vault), 105e6);
+        vm.prank(address(vault));
+        usdc.approve(address(engine), 105e6);
+        usdc.setChargeFee(true);
+        vm.prank(address(vault));
+        vm.expectRevert(PropAMMEngine.InexactTransfer.selector);
+        engine.deposit(105e6);
+    }
+
+    function testDepositRejectsQuoteAtAnotherPrice() public {
+        (PropAMMHostileVenue venue, PropAMMEngine hostileEngine, PropAMMTestEarnVault hostileVault) = _hostile();
+        venue.setQuotedOffsets(1, 0);
+        vm.prank(alice);
+        vm.expectRevert(PropAMMEngine.QuoteMismatch.selector);
+        hostileVault.deposit(105e6);
+        assertEq(hostileEngine.totalShares(), 0);
+    }
+
+    function testDepositRejectsQuoteAtAnotherTime() public {
+        (PropAMMHostileVenue venue, PropAMMEngine hostileEngine, PropAMMTestEarnVault hostileVault) = _hostile();
+        venue.setQuotedOffsets(0, 1);
+        vm.prank(alice);
+        vm.expectRevert(PropAMMEngine.QuoteMismatch.selector);
+        hostileVault.deposit(105e6);
+        assertEq(hostileEngine.totalShares(), 0);
+    }
+
+    function testDepositRejectsZeroQuotedOutput() public {
+        (PropAMMHostileVenue venue, PropAMMEngine hostileEngine, PropAMMTestEarnVault hostileVault) = _hostile();
+        venue.setZeroQuote(true);
+        vm.prank(alice);
+        vm.expectRevert(PropAMMEngine.QuoteMismatch.selector);
+        hostileVault.deposit(105e6);
+        assertEq(hostileEngine.totalShares(), 0);
+    }
+
+    function testDepositRejectsVenuePullingLessThanTheInput() public {
+        (PropAMMHostileVenue venue, PropAMMEngine hostileEngine, PropAMMTestEarnVault hostileVault) = _hostile();
+        venue.setQuotePullShortfall(1);
+        vm.prank(alice);
+        vm.expectRevert(PropAMMEngine.InexactTransfer.selector);
+        hostileVault.deposit(105e6);
+        assertEq(hostileEngine.totalShares(), 0);
+    }
+
+    function testWithdrawRejectsQuoteAtAnotherPrice() public {
+        (PropAMMHostileVenue venue, PropAMMEngine hostileEngine, PropAMMTestEarnVault hostileVault) = _hostile();
+        vm.prank(alice);
+        uint256 shares = hostileVault.deposit(105e6);
+        venue.setQuotedOffsets(1, 0);
+        vm.expectRevert(PropAMMEngine.QuoteMismatch.selector);
+        hostileVault.withdraw(1e6, alice);
+        assertEq(hostileEngine.totalShares(), shares);
+    }
+
+    function testWithdrawRejectsQuoteAtAnotherTime() public {
+        (PropAMMHostileVenue venue, PropAMMEngine hostileEngine, PropAMMTestEarnVault hostileVault) = _hostile();
+        vm.prank(alice);
+        uint256 shares = hostileVault.deposit(105e6);
+        venue.setQuotedOffsets(0, 1);
+        vm.expectRevert(PropAMMEngine.QuoteMismatch.selector);
+        hostileVault.withdraw(1e6, alice);
+        assertEq(hostileEngine.totalShares(), shares);
+    }
+
+    function testWithdrawRejectsVenuePullingMoreThanTheQuotedMaximum() public {
+        (PropAMMHostileVenue venue, PropAMMEngine hostileEngine, PropAMMTestEarnVault hostileVault) = _hostile();
+        vm.prank(alice);
+        uint256 shares = hostileVault.deposit(105e6);
+        // Exact output approves one unit above the quoted maximum; a venue taking it must not go unnoticed.
+        venue.setExtraBasePull(1);
+        vm.expectRevert(PropAMMEngine.InexactTransfer.selector);
+        hostileVault.withdraw(1e6, alice);
+        assertEq(hostileEngine.totalShares(), shares);
+    }
+
+    function testWithdrawBelowTheQuotedMaximumKeepsOneUnitApproved() public {
+        (PropAMMHostileVenue venue, PropAMMEngine hostileEngine, PropAMMTestEarnVault hostileVault) = _hostile();
+        vm.prank(alice);
+        uint256 shares = hostileVault.deposit(105e6);
+        venue.setExtraQuotedInput(1);
+        uint256 burned = hostileVault.withdraw(1e6, alice);
+        assertEq(burned, 952_381);
+        assertEq(hostileEngine.totalShares(), shares - burned);
+        assertEq(baseToken.allowance(address(hostileEngine), address(venue)), 1);
+    }
+
+    function testLiquidityStatusAdmitsOnlyAnAllowedUnredirectedTaker() public {
+        (PropAMMHostileVenue venue, PropAMMEngine hostileEngine,) = _hostile();
+        (bool paused, bool admitted, uint256 idleCash, uint256 venueCash, uint256 venueBase) =
+            hostileEngine.liquidityStatus();
+        assertFalse(paused);
+        assertTrue(admitted);
+        assertEq(idleCash, 0);
+        assertEq(venueCash, 10000e6);
+        assertEq(venueBase, 10000e6);
+
+        venue.setAdmission(true, false, address(0));
+        (, admitted,,,) = hostileEngine.liquidityStatus();
+        assertFalse(admitted);
+        venue.setAdmission(false, true, address(0));
+        (, admitted,,,) = hostileEngine.liquidityStatus();
+        assertFalse(admitted);
+        venue.setAdmission(false, false, address(0xbad));
+        (, admitted,,,) = hostileEngine.liquidityStatus();
+        assertFalse(admitted);
+    }
+
+    function testConstructorRejectsVenueWithCodelessOracle() public {
+        PropAMMHostileVenue codelessOracle = new PropAMMHostileVenue(address(baseToken), address(usdc), address(0xbeef));
+        vm.expectRevert(PropAMMEngine.InvalidConfiguration.selector);
+        new PropAMMEngine(address(codelessOracle), address(this), 1 days, bytes32(uint256(1)));
+    }
+
+    function testConstructorRejectsBaseOver77Decimals() public {
+        PropAMMHostileVenue venue = _decimalsVenue(78, 1, 0);
+        vm.expectRevert(PropAMMEngine.InvalidConfiguration.selector);
+        new PropAMMEngine(address(venue), address(this), 1 days, bytes32(uint256(1)));
+    }
+
+    function testConstructorRejectsQuoteDecimalsAboveBaseAndOracle() public {
+        PropAMMHostileVenue venue = _decimalsVenue(6, 7, 0);
+        vm.expectRevert(PropAMMEngine.InvalidConfiguration.selector);
+        new PropAMMEngine(address(venue), address(this), 1 days, bytes32(uint256(1)));
+    }
+
+    function testConstructorRejectsPriceScaleOver77Decimals() public {
+        PropAMMHostileVenue venue = _decimalsVenue(6, 0, 72);
+        vm.expectRevert(PropAMMEngine.InvalidConfiguration.selector);
+        new PropAMMEngine(address(venue), address(this), 1 days, bytes32(uint256(1)));
+    }
+
+    function testConstructorAcceptsDecimalBoundaries() public {
+        PropAMMEngine widest =
+            new PropAMMEngine(address(_decimalsVenue(77, 0, 0)), address(this), 1 days, bytes32(uint256(1)));
+        assertEq(widest.shareScale(), 1e77);
+        assertEq(widest.priceScale(), 1e77);
+        PropAMMEngine unscaled =
+            new PropAMMEngine(address(_decimalsVenue(6, 6, 0)), address(this), 1 days, bytes32(uint256(1)));
+        assertEq(unscaled.shareScale(), 1e6);
+        assertEq(unscaled.priceScale(), 1);
+    }
+
+    function _decimalsVenue(uint8 baseDecimals, uint8 quoteDecimals, uint8 oracleDecimals)
+        internal
+        returns (PropAMMHostileVenue)
+    {
+        return new PropAMMHostileVenue(
+            address(new CoreMockToken("BASE", "BASE", baseDecimals)),
+            address(new CoreMockToken("QUOTE", "QUOTE", quoteDecimals)),
+            address(new PropAMMDecimalsOracle(oracleDecimals))
+        );
     }
 
     function _hostile()

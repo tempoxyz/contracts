@@ -2,7 +2,7 @@
 pragma solidity ^0.8.36;
 
 import { VedaEngine } from "../../../../src/earn/engines/veda/VedaEngine.sol";
-import { MockCore, SenderFeeAsset } from "../../helpers/VedaEngineMocks.sol";
+import { FalseApproveAsset, MockCore, NoReturnApproveAsset, SenderFeeAsset } from "../../helpers/VedaEngineMocks.sol";
 import { VedaEngineTestBase } from "../../helpers/VedaEngineTestBase.sol";
 
 contract VedaEngineAccountingTest is VedaEngineTestBase {
@@ -257,6 +257,74 @@ contract VedaEngineAccountingTest is VedaEngineTestBase {
         assertEq(core.withdraw(10e6, receiver), 10e18);
         assertEq(asset.balanceOf(receiver), 10e6);
         assertEq(vault.balanceOf(address(engine)), 90e18);
+    }
+
+    function testDepositRejectsTellerMintingNoShares() public {
+        accountant.setRate(2e6); // one asset unit buys half a share, which the Teller rounds to zero
+        asset.mint(address(core), 1);
+
+        vm.expectRevert(VedaEngine.NoVenueSharesReceived.selector);
+        core.deposit(1);
+        assertEq(asset.balanceOf(address(core)), 1);
+    }
+
+    function testDepositAcceptsRateExactlyMaxRateAgeOld() public {
+        uint64 updatedAt = accountant.lastStrategistUpdateTimestamp();
+        vm.warp(uint256(updatedAt) + MAX_RATE_AGE);
+        assertTrue(engine.isFeeValuationFresh());
+        asset.mint(address(core), 10);
+        assertEq(core.deposit(10), 10);
+
+        vm.warp(block.timestamp + 1);
+        assertFalse(engine.isFeeValuationFresh());
+    }
+
+    function testRedeemRejectsZeroReceiver() public {
+        asset.mint(address(core), 10);
+        core.deposit(10);
+
+        vm.expectRevert(VedaEngine.ZeroAddress.selector);
+        core.redeem(10, address(0), 1);
+        assertEq(vault.balanceOf(address(engine)), 10);
+    }
+
+    function testRedeemOfZeroSharesMovesNothing() public {
+        asset.mint(address(core), 10);
+        core.deposit(10);
+
+        assertEq(core.redeem(0, receiver, 0), 0);
+        assertEq(vault.balanceOf(address(engine)), 10);
+        assertEq(asset.balanceOf(receiver), 0);
+    }
+
+    function testDepositAcceptsTokenWhoseApproveReturnsNothing() public {
+        _deployVedaStack(6, new NoReturnApproveAsset());
+        _bindCore();
+        assertEq(asset.allowance(address(engine), address(vault)), 1);
+
+        asset.mint(address(engine), 30);
+        vm.prank(address(core));
+        assertEq(engine.depositHeld(30), 30);
+        assertEq(asset.allowance(address(engine), address(vault)), 1);
+    }
+
+    function testDepositRejectsTokenWhoseApproveReturnsFalse() public {
+        FalseApproveAsset refusingAsset = new FalseApproveAsset();
+        _deployVedaStack(6, refusingAsset);
+        _bindCore();
+        refusingAsset.setRefuseApprovals(true);
+
+        asset.mint(address(engine), 30);
+        vm.prank(address(core));
+        vm.expectRevert(VedaEngine.TransferFailed.selector);
+        engine.depositHeld(30);
+        assertEq(vault.balanceOf(address(engine)), 0);
+    }
+
+    function _bindCore() private {
+        core = new MockCore(asset);
+        core.setEngine(engine);
+        engine.initializeEarnVault(address(core));
     }
 }
 

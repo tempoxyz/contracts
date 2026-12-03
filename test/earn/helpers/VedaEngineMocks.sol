@@ -30,7 +30,7 @@ contract MockAsset {
         zeroFirstApprovals = zeroFirstApprovals_;
     }
 
-    function approve(address spender, uint256 amount) external returns (bool) {
+    function approve(address spender, uint256 amount) external virtual returns (bool) {
         // USDT-style tokens refuse to change a nonzero allowance to another nonzero value.
         if (zeroFirstApprovals && amount != 0 && allowance[msg.sender][spender] != 0) revert("approve from zero");
         allowance[msg.sender][spender] = amount;
@@ -71,6 +71,31 @@ contract SenderFeeAsset is MockAsset {
         require(balanceOf[from] >= amount, "BALANCE");
         balanceOf[from] -= amount;
         balanceOf[to] += from == feeSender ? amount - (amount * feeBps / 10_000) : amount;
+    }
+}
+
+/// @dev Sets allowances like a USDT-style token, returning no data from `approve`.
+contract NoReturnApproveAsset is MockAsset {
+    function approve(address spender, uint256 amount) external override returns (bool) {
+        allowance[msg.sender][spender] = amount;
+        assembly ("memory-safe") {
+            return(0, 0)
+        }
+    }
+}
+
+/// @dev Once told to, refuses every approval by returning false without changing the allowance.
+contract FalseApproveAsset is MockAsset {
+    bool public refuseApprovals;
+
+    function setRefuseApprovals(bool refuseApprovals_) external {
+        refuseApprovals = refuseApprovals_;
+    }
+
+    function approve(address spender, uint256 amount) external override returns (bool) {
+        if (refuseApprovals) return false;
+        allowance[msg.sender][spender] = amount;
+        return true;
     }
 }
 
@@ -186,6 +211,46 @@ contract MockAccountant {
     function _supplyRateDelta() private view returns (uint256) {
         uint256 divisor = supplyRateDivisor;
         return divisor == 0 ? 0 : vault.totalSupply() / divisor;
+    }
+}
+
+/// @dev An Accountant whose freshness getters can answer with configured raw data or revert data, modelling the
+///      yield-streaming timestamp, the step-accounting state tuple, both, or neither.
+contract FreshnessAccountant is MockAccountant {
+    bool public timestampConfigured;
+    bool public timestampReverts;
+    bool public stateReverts = true;
+    bytes internal _timestampData;
+    bytes internal _stateData;
+
+    constructor(MockBoringVault vault_, address base_) MockAccountant(vault_, base_) { }
+
+    function setTimestampResponse(bool reverts, bytes memory data) external {
+        timestampConfigured = true;
+        timestampReverts = reverts;
+        _timestampData = data;
+    }
+
+    function setStateResponse(bool reverts, bytes memory data) external {
+        stateReverts = reverts;
+        _stateData = data;
+    }
+
+    function lastStrategistUpdateTimestamp() external view override returns (uint64 timestamp) {
+        if (!timestampConfigured) return _lastStrategistUpdateTimestamp;
+        _answer(timestampReverts, _timestampData);
+    }
+
+    /// @dev Answers the step-accounting `accountantState()` selector with the configured data.
+    function accountantState() external view {
+        _answer(stateReverts, _stateData);
+    }
+
+    function _answer(bool reverts, bytes memory data) private pure {
+        assembly ("memory-safe") {
+            if reverts { revert(add(data, 32), mload(data)) }
+            return(add(data, 32), mload(data))
+        }
     }
 }
 
@@ -334,7 +399,8 @@ contract MockQueue {
     }
 
     function requestOnChainWithdraw(address assetOut, uint128 shares, uint16, uint24 secondsToDeadline)
-        external
+        public
+        virtual
         returns (bytes32 requestId)
     {
         uint256 sharesToPull = uint256(shares) * sharePullBps / 10_000;
@@ -388,6 +454,81 @@ contract MockQueue {
     function getOnChainWithdraw(bytes32 requestId) public view returns (OnChainWithdraw memory request) {
         request = _built[requestId];
         require(request.nonce != 0, "REQUEST");
+    }
+}
+
+/// @dev Files a record that differs from the request in one field (its ID still hashes that record), or a
+///      faithful record under an ID that does not hash it.
+contract TamperingQueue is MockQueue {
+    enum Tamper {
+        None,
+        Id,
+        User,
+        AssetOut,
+        Shares,
+        Deadline,
+        Assets
+    }
+
+    Tamper public tamper;
+    uint128 public tamperedAssets;
+
+    constructor(MockBoringVault vault_, MockAccountant accountant_) MockQueue(vault_, accountant_) { }
+
+    function setTamper(Tamper tamper_) external {
+        tamper = tamper_;
+    }
+
+    function setTamperedAssets(uint128 assets) external {
+        tamperedAssets = assets;
+    }
+
+    function requestOnChainWithdraw(address assetOut, uint128 shares, uint16 discountBps, uint24 secondsToDeadline)
+        public
+        override
+        returns (bytes32 requestId)
+    {
+        requestId = super.requestOnChainWithdraw(assetOut, shares, discountBps, secondsToDeadline);
+        Tamper t = tamper;
+        if (t == Tamper.None) return requestId;
+        OnChainWithdraw memory r = _built[requestId];
+        delete _built[requestId];
+        isActive[requestId] = false;
+        if (t == Tamper.User) r.user = address(0xBAD);
+        else if (t == Tamper.AssetOut) r.assetOut = address(0xBAD);
+        else if (t == Tamper.Shares) r.amountOfShares = shares + 1;
+        else if (t == Tamper.Deadline) r.secondsToDeadline = secondsToDeadline + 1;
+        else if (t == Tamper.Assets) r.amountOfAssets = tamperedAssets;
+        requestId = t == Tamper.Id ? ~keccak256(abi.encode(r)) : keccak256(abi.encode(r));
+        _built[requestId] = r;
+        isActive[requestId] = true;
+    }
+}
+
+/// @dev Publishes whatever it is told, without VedaPeripheryRegistry's checks, so the engine's own checks run.
+contract MockVedaRegistry {
+    address public vault;
+    address public baseAsset;
+    address public teller;
+    address public queue;
+    address public accountant;
+    address public engine;
+    uint64 public version;
+
+    function setPeriphery(
+        address vault_,
+        address baseAsset_,
+        address teller_,
+        address queue_,
+        address accountant_,
+        uint64 version_
+    ) external {
+        (vault, baseAsset, teller, queue, accountant, version) =
+        (vault_, baseAsset_, teller_, queue_, accountant_, version_);
+    }
+
+    function setVersion(uint64 version_) external {
+        version = version_;
     }
 }
 
