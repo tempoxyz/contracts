@@ -5,7 +5,7 @@ import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
 import { Vm } from "forge-std/Vm.sol";
 import { VedaEngine } from "../../../../src/earn/engines/veda/VedaEngine.sol";
 import { VedaRedeemRequest } from "../../../../src/interfaces/external/veda/VedaTypes.sol";
-import { IMockFinalizeHook } from "../../helpers/VedaEngineMocks.sol";
+import { IMockFinalizeHook, MockAsset, TamperingQueue } from "../../helpers/VedaEngineMocks.sol";
 import { VedaEngineTestBase } from "../../helpers/VedaEngineTestBase.sol";
 
 contract VedaEngineAsyncTest is VedaEngineTestBase, IMockFinalizeHook {
@@ -628,5 +628,102 @@ contract VedaEngineAsyncTest is VedaEngineTestBase, IMockFinalizeHook {
         core.requestRedeemWithMinimum(40, address(asset), 0, 3600, 0);
         assertEq(engine.unresolvedClaimCount(), 0);
         assertEq(vault.balanceOf(address(engine)), 40);
+    }
+
+    function testForwardSolvedExactDeltaEmitsNoUnearmark() public {
+        bytes32 id = _request(40);
+        asset.mint(address(engine), 40);
+
+        vm.recordLogs();
+        assertEq(engine.forwardSolved(_ids(id), address(asset), 40), 1);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            assertTrue(logs[i].topics[0] != Unearmarked.selector);
+        }
+        assertEq(engine.settled(address(asset)), 0);
+    }
+
+    function testForwardSolvedNonBaseAssetIsBalanceBoundedAndEarmarksNothing() public {
+        MockAsset other = new MockAsset();
+        other.mint(address(engine), 10);
+        bytes32[] memory none = new bytes32[](0);
+
+        vm.recordLogs();
+        assertEq(engine.forwardSolved(none, address(other), 0), 0);
+        assertEq(vm.getRecordedLogs().length, 0);
+
+        vm.expectEmit(address(engine));
+        emit Settled(address(other), 10, 10);
+        vm.expectEmit(address(engine));
+        emit Unearmarked(address(other), 10, 0);
+        assertEq(engine.forwardSolved(none, address(other), 10), 0);
+        assertEq(engine.settled(address(other)), 0);
+
+        vm.expectRevert(abi.encodeWithSelector(VedaEngine.CreditExceedsBalance.selector, address(other), 10, 11));
+        engine.forwardSolved(none, address(other), 11);
+    }
+
+    function testRequestRejectsEngineSharesAboveUint128() public {
+        uint256 shares = uint256(type(uint128).max) + 1;
+        bytes memory requestData = abi.encode(
+            VedaRedeemRequest({ assetOut: address(asset), discountBps: 0, secondsToDeadline: 3600, minQueuedAssets: 1 })
+        );
+
+        vm.prank(address(core));
+        vm.expectRevert(abi.encodeWithSelector(VedaEngine.EngineSharesTooLarge.selector, shares));
+        engine.requestRedeem(shares, requestData);
+    }
+
+    function testRequestOfUint128MaxSharesReachesThePayoutBound() public {
+        uint128 shares = type(uint128).max;
+        vault.mint(address(engine), shares);
+
+        vm.expectRevert(abi.encodeWithSelector(VedaEngine.QueuedAssetsTooLarge.selector, shares));
+        core.requestRedeem(shares, address(asset), 0, 3600);
+    }
+
+    function testZeroShareRequestFailsTheQueuedAssetFloor() public {
+        vm.expectRevert(abi.encodeWithSelector(VedaEngine.QueuedAssetsBelowMinimum.selector, 1, 0));
+        core.requestRedeem(0, address(asset), 0, 3600);
+        assertEq(engine.unresolvedClaimCount(), 0);
+    }
+
+    function testRequestRejectsQueueRecordDifferingInAnyOneField() public {
+        TamperingQueue tamperingQueue = _rotateToTamperingQueue();
+        vault.mint(address(engine), 40);
+        TamperingQueue.Tamper[5] memory tampers = [
+            TamperingQueue.Tamper.Id,
+            TamperingQueue.Tamper.User,
+            TamperingQueue.Tamper.AssetOut,
+            TamperingQueue.Tamper.Shares,
+            TamperingQueue.Tamper.Deadline
+        ];
+        for (uint256 i; i < tampers.length; ++i) {
+            tamperingQueue.setTamper(tampers[i]);
+            vm.expectPartialRevert(VedaEngine.InvalidTrackedRequest.selector);
+            core.requestRedeem(40, address(asset), 0, 3600);
+        }
+
+        assertEq(vault.balanceOf(address(engine)), 40);
+        assertEq(vault.balanceOf(address(tamperingQueue)), 0);
+        assertEq(engine.unresolvedClaimCount(), 0);
+    }
+
+    function testCancelOfZeroShareRequestReturnsZeroShares() public {
+        TamperingQueue tamperingQueue = _rotateToTamperingQueue();
+        // The Queue values a zero-share request at one asset unit, so it clears the queued-asset floor.
+        tamperingQueue.setTamper(TamperingQueue.Tamper.Assets);
+        tamperingQueue.setTamperedAssets(1);
+        bytes32 id = core.requestRedeem(0, address(asset), 0, 3600);
+        assertEq(engine.claimQueue(id), address(tamperingQueue));
+
+        assertEq(core.cancelRedeem(id), 0);
+        assertEq(vault.balanceOf(address(engine)), 0);
+        assertEq(engine.unresolvedClaimCount(), 0);
+    }
+
+    function _rotateToTamperingQueue() private returns (TamperingQueue tamperingQueue) {
+        tamperingQueue = new TamperingQueue(vault, accountant);
+        _rotate(teller, tamperingQueue, accountant, 1e6, 1e6);
     }
 }

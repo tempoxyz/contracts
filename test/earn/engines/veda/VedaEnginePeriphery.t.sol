@@ -11,12 +11,14 @@ import { IBoringVault } from "../../../../src/interfaces/external/veda/IBoringVa
 import { ITeller } from "../../../../src/interfaces/external/veda/ITeller.sol";
 import { IVedaPeripheryRegistry } from "../../../../src/interfaces/external/veda/IVedaPeripheryRegistry.sol";
 import {
+    FreshnessAccountant,
     MockAccountant,
     MockAsset,
     MockBoringVault,
     MockCore,
     MockQueue,
-    MockTeller
+    MockTeller,
+    MockVedaRegistry
 } from "../../helpers/VedaEngineMocks.sol";
 import { VedaEngineTestBase } from "../../helpers/VedaEngineTestBase.sol";
 
@@ -337,5 +339,180 @@ contract VedaEnginePeripheryTest is VedaEngineTestBase {
         vm.expectRevert(VedaEngine.InvalidMaxRateAge.selector);
         engine.setMaxRateAge(0);
         assertEq(engine.maxRateAge(), MAX_RATE_AGE);
+    }
+
+    function testConstructorRejectsEmptyNameOrSymbol() public {
+        vm.expectRevert(VedaEngine.EmptyMetadata.selector);
+        new VedaEngine(IVedaPeripheryRegistry(address(registry)), address(this), MAX_RATE_AGE, "", "vVAULT");
+
+        vm.expectRevert(VedaEngine.EmptyMetadata.selector);
+        new VedaEngine(IVedaPeripheryRegistry(address(registry)), address(this), MAX_RATE_AGE, "Veda Vault", "");
+    }
+
+    function testConstructorAcceptsAtMost77ShareDecimals() public {
+        _deployVedaStack(77);
+        assertEq(engine.shareScale(), 1e77);
+
+        MockBoringVault wideVault = new MockBoringVault(address(asset), 78);
+        MockAccountant wideAccountant = new MockAccountant(wideVault, address(asset));
+        MockVedaRegistry wideRegistry = new MockVedaRegistry();
+        wideRegistry.setPeriphery(
+            address(wideVault),
+            address(asset),
+            address(new MockTeller(wideVault, wideAccountant, address(asset))),
+            address(0),
+            address(wideAccountant),
+            1
+        );
+        vm.expectRevert(VedaEngine.InvalidVenueShareDecimals.selector);
+        new VedaEngine(
+            IVedaPeripheryRegistry(address(wideRegistry)), address(this), MAX_RATE_AGE, "Veda Vault", "vVAULT"
+        );
+    }
+
+    function testConstructorRejectsMiswiredPeripheryFromAnyRegistry() public {
+        MockBoringVault otherVault = new MockBoringVault(address(asset), 6);
+        MockTeller miswiredTeller = new MockTeller(otherVault, accountant, address(asset));
+        MockVedaRegistry looseRegistry = new MockVedaRegistry();
+        looseRegistry.setPeriphery(
+            address(vault), address(asset), address(miswiredTeller), address(queue), address(accountant), 1
+        );
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                VedaEngine.InvalidVedaPeripheryWiring.selector,
+                address(miswiredTeller),
+                address(vault),
+                address(otherVault)
+            )
+        );
+        new VedaEngine(
+            IVedaPeripheryRegistry(address(looseRegistry)), address(this), MAX_RATE_AGE, "Veda Vault", "vVAULT"
+        );
+    }
+
+    function testConstructorRejectsCodelessPeripheryFromAnyRegistry() public {
+        address codeless = makeAddr("codeless-teller");
+        MockVedaRegistry looseRegistry = new MockVedaRegistry();
+        looseRegistry.setPeriphery(address(vault), address(asset), codeless, address(queue), address(accountant), 1);
+
+        vm.expectRevert(abi.encodeWithSelector(VedaEngine.InvalidVedaPeriphery.selector, codeless));
+        new VedaEngine(
+            IVedaPeripheryRegistry(address(looseRegistry)), address(this), MAX_RATE_AGE, "Veda Vault", "vVAULT"
+        );
+    }
+
+    function testSyncRejectsRegistryReportingNoPublishedVersion() public {
+        MockVedaRegistry looseRegistry = new MockVedaRegistry();
+        looseRegistry.setPeriphery(
+            address(vault), address(asset), address(teller), address(queue), address(accountant), 1
+        );
+        VedaEngine looseEngine = new VedaEngine(
+            IVedaPeripheryRegistry(address(looseRegistry)), address(this), MAX_RATE_AGE, "Veda Vault", "vVAULT"
+        );
+
+        looseRegistry.setVersion(0);
+        vm.expectRevert(VedaEngine.NoPublishedVedaPeriphery.selector);
+        looseEngine.syncVedaPeriphery(1e6, 1e6);
+        assertEq(looseEngine.peripheryVersion(), 1);
+    }
+
+    function testSyncRejectsZeroOrInvertedRateBounds() public {
+        vm.expectRevert(abi.encodeWithSelector(VedaEngine.InvalidVedaRateBounds.selector, 0, 2e6));
+        engine.syncVedaPeriphery(0, 2e6);
+
+        vm.expectRevert(abi.encodeWithSelector(VedaEngine.InvalidVedaRateBounds.selector, 2e6, 1e6));
+        engine.syncVedaPeriphery(2e6, 1e6);
+    }
+
+    function testRotatingAwayFromReinstalledQueueParksOnlyItsOpenClaims() public {
+        bytes32 id = _request(40);
+        (MockAccountant newAccountant, MockTeller newTeller, MockQueue newQueue) = _newPeriphery(1e6);
+        _rotate(newTeller, newQueue, newAccountant, 1e6, 1e6);
+        _rotate(teller, queue, accountant, 1e6, 1e6);
+        assertEq(engine.openClaimsByQueue(address(queue)), 1);
+
+        // Reinstalling the first Queue took its parked count back, so parking it again counts the claim once.
+        _rotate(newTeller, newQueue, newAccountant, 1e6, 1e6);
+        assertEq(engine.openClaimsByQueue(address(queue)), 1);
+        assertEq(engine.openClaimsByQueue(address(newQueue)), 0);
+        assertEq(core.cancelRedeem(id), 40);
+        assertEq(engine.openClaimsByQueue(address(queue)), 0);
+        assertEq(engine.unresolvedClaimCount(), 0);
+    }
+}
+
+/// @dev Runs on an Accountant whose freshness getters answer with configured data.
+contract VedaEngineAccountantFreshnessTest is VedaEngineTestBase {
+    FreshnessAccountant freshness;
+
+    function setUp() public override {
+        vm.warp(30 days);
+        super.setUp();
+        freshness = new FreshnessAccountant(vault, address(asset));
+        _rotate(new MockTeller(vault, freshness, address(asset)), new MockQueue(vault, freshness), freshness, 1e6, 1e6);
+    }
+
+    function testStepAccountantStateDrivesFreshness() public {
+        uint64 updatedAt = uint64(block.timestamp - 5);
+        freshness.setTimestampResponse(true, "");
+        freshness.setStateResponse(false, _state(updatedAt));
+
+        assertEq(engine.accountantRateUpdatedAt(), updatedAt);
+        assertTrue(engine.isFeeValuationFresh());
+        asset.mint(address(core), 10);
+        assertEq(core.deposit(10), 10);
+    }
+
+    function testTimestampAnswerOfAnotherShapeFallsBackToStepState() public {
+        uint64 updatedAt = uint64(block.timestamp - 5);
+        freshness.setStateResponse(false, _state(updatedAt));
+
+        freshness.setTimestampResponse(false, abi.encode(uint64(1), uint64(2)));
+        assertEq(engine.accountantRateUpdatedAt(), updatedAt);
+
+        freshness.setTimestampResponse(true, abi.encode(uint64(7)));
+        assertEq(engine.accountantRateUpdatedAt(), updatedAt);
+    }
+
+    function testStepStateOfAnotherShapeIsUnsupported() public {
+        freshness.setTimestampResponse(true, "");
+
+        freshness.setStateResponse(false, abi.encodePacked(_state(uint64(block.timestamp)), uint256(0)));
+        vm.expectRevert(abi.encodeWithSelector(VedaEngine.UnsupportedAccountantFreshness.selector, address(freshness)));
+        engine.accountantRateUpdatedAt();
+
+        freshness.setStateResponse(true, _state(uint64(block.timestamp)));
+        vm.expectRevert(abi.encodeWithSelector(VedaEngine.UnsupportedAccountantFreshness.selector, address(freshness)));
+        engine.accountantRateUpdatedAt();
+    }
+
+    function testAccountantWithoutEitherFreshnessAbiIsUnsupported() public {
+        freshness.setTimestampResponse(true, "");
+
+        vm.expectRevert(abi.encodeWithSelector(VedaEngine.UnsupportedAccountantFreshness.selector, address(freshness)));
+        engine.accountantRateUpdatedAt();
+
+        asset.mint(address(core), 10);
+        vm.expectRevert(abi.encodeWithSelector(VedaEngine.UnsupportedAccountantFreshness.selector, address(freshness)));
+        core.deposit(10);
+    }
+
+    /// @dev The step-accounting AccountantState tuple, twelve words, with only its update time set.
+    function _state(uint64 updatedAt) private pure returns (bytes memory) {
+        return abi.encode(
+            address(0),
+            uint96(0),
+            uint128(0),
+            uint128(0),
+            uint96(1e6),
+            uint16(0),
+            uint16(0),
+            updatedAt,
+            false,
+            uint24(0),
+            uint16(0),
+            uint16(0)
+        );
     }
 }

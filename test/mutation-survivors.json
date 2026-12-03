@@ -1392,30 +1392,6 @@
     },
     {
       "contract": "VedaEngine",
-      "function": "VedaEngine._accountantRateUpdatedAt",
-      "mutation": "GDL: if (!success || result.length != 12 * 32) revert UnsupportedAccountantFreshness(address(accountant_));",
-      "reason": "untested: no test uses an Accountant with neither timestamp ABI (decoding the empty result still reverts)"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine._accountantRateUpdatedAt",
-      "mutation": "LCR && -> ||: if (success && result.length == 32) return abi.decode(result, (uint64));",
-      "reason": "untested: no test has the timestamp call succeed with other-length data or revert with 32 bytes"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine._accountantRateUpdatedAt",
-      "mutation": "LCR || -> &&: if (!success || result.length != 12 * 32) revert UnsupportedAccountantFreshness(address(accountant_));",
-      "reason": "untested: no test has the step-accounting call succeed with the wrong length or revert with 384 bytes"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine._accountantRateUpdatedAt",
-      "mutation": "ROR != -> ==: if (!success || result.length != 12 * 32) revert UnsupportedAccountantFreshness(address(accountant_));",
-      "reason": "untested: no test uses a step-accounting Accountant, which this mutant rejects"
-    },
-    {
-      "contract": "VedaEngine",
       "function": "VedaEngine._balanceIncrease",
       "mutation": "ROR > -> >=: if (balanceAfter > balanceBefore) increase = balanceAfter - balanceBefore;",
       "reason": "equivalent: at equal balances the increase stays zero either way"
@@ -1428,39 +1404,9 @@
     },
     {
       "contract": "VedaEngine",
-      "function": "VedaEngine._creditAndFinalize",
-      "mutation": "ROR > -> >=: if (delta > keep) emit Unearmarked(asset_, delta - keep, retained);",
-      "reason": "untested: at delta == keep only an extra zero Unearmarked event differs; no test checks it is absent"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine._depositToVenue",
-      "mutation": "GDL: if (engineShares == 0) revert NoVenueSharesReceived();",
-      "reason": "untested: no test has the Teller mint zero shares (the EarnVault still reverts, with InsufficientOutput)"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine._requireFreshAccountantRate",
-      "mutation": "ROR > -> >=: if (currentTime - updatedAt > maxRateAge_) {",
-      "reason": "untested: no test deposits at exactly maxRateAge, which this mutant rejects"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine._requireVenueSharesBurned",
-      "mutation": "ROR > -> >=: if (sharesAfter > sharesBefore || actualShares != expectedShares) {",
-      "reason": "untested: only zero expected shares tell these apart; the EarnVault never redeems or withdraws zero"
-    },
-    {
-      "contract": "VedaEngine",
       "function": "VedaEngine._requireVenueSharesBurned",
       "mutation": "ROR >= -> >: uint256 actualShares = sharesBefore >= sharesAfter ? sharesBefore - sharesAfter : 0;",
       "reason": "equivalent: at equal balances both branches give zero burned shares"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine._requireVenueSharesQueued",
-      "mutation": "ROR > -> >=: if (sharesAfter > sharesBefore || actualShares != expectedShares) {",
-      "reason": "untested: only zero expected shares tell these apart; the EarnVault never requests zero"
     },
     {
       "contract": "VedaEngine",
@@ -1471,170 +1417,14 @@
     {
       "contract": "VedaEngine",
       "function": "VedaEngine._requireVenueSharesReturned",
-      "mutation": "ROR < -> <=: if (sharesAfter < sharesBefore || actualShares != expectedShares) {",
-      "reason": "untested: only a zero-share request tells these apart; the EarnVault never requests zero"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine._requireVenueSharesReturned",
       "mutation": "ROR >= -> >: uint256 actualShares = sharesAfter >= sharesBefore ? sharesAfter - sharesBefore : 0;",
       "reason": "equivalent: at equal balances both branches give zero returned shares"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine._requireWiring",
-      "mutation": "GDL: if (actual != expected) revert InvalidVedaPeripheryWiring(component, expected, actual);",
-      "reason": "untested: no test reaches the engine's wiring checks; VedaPeripheryRegistry rejects the same mismatches first"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine._tryApprove",
-      "mutation": "LCR && -> ||: return result.length >= 32 && abi.decode(result, (bool));",
-      "reason": "untested: no test uses a token whose approve returns false, which this mutant treats as success"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine._tryApprove",
-      "mutation": "ROR != -> ==: if (result.length == 0) return token.code.length != 0;",
-      "reason": "untested: no test uses a token whose approve returns no data, which this mutant treats as failed"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine._tryApprove",
-      "mutation": "ROR == -> !=: if (result.length == 0) return token.code.length != 0;",
-      "reason": "untested: no test uses a token whose approve returns false or no data"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine._validateContract",
-      "mutation": "GDL: if (account.code.length == 0) revert InvalidVedaPeriphery(account);",
-      "reason": "untested: no test passes a codeless periphery address; VedaPeripheryRegistry rejects it, and calls to it revert"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine._validateVedaPeriphery",
-      "mutation": "GDL: if (minRate == 0 || minRate > maxRate) revert InvalidVedaRateBounds(minRate, maxRate);",
-      "reason": "untested: no test syncs with a zero minRate, which this mutant accepts down to a zero rate"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine._validateVedaPeriphery",
-      "mutation": "LCR || -> &&: if (minRate == 0 || minRate > maxRate) revert InvalidVedaRateBounds(minRate, maxRate);",
-      "reason": "untested: no test syncs with a zero minRate; this mutant never reverts here, accepting a zero rate"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.constructor",
-      "mutation": "GDL: if (bytes(name_).length == 0 || bytes(symbol_).length == 0) revert EmptyMetadata();",
-      "reason": "untested: no test constructs with an empty name or symbol, which this mutant accepts"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.constructor",
-      "mutation": "GDL: if (shareDecimals > 77) revert InvalidVenueShareDecimals();",
-      "reason": "untested: no test uses a vault above 77 decimals (the share scale still overflows, with a panic)"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.constructor",
-      "mutation": "LCR || -> &&: if (bytes(name_).length == 0 || bytes(symbol_).length == 0) revert EmptyMetadata();",
-      "reason": "untested: no test constructs with only one of name or symbol empty, which this mutant accepts"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.constructor",
-      "mutation": "ROR > -> >=: if (shareDecimals > 77) revert InvalidVenueShareDecimals();",
-      "reason": "untested: no test uses a 77-decimal vault, which this mutant rejects"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.forwardSolved",
-      "mutation": "GDL: if (want > aggregateBalance) revert CreditExceedsBalance(asset_, aggregateBalance, want);",
-      "reason": "untested: no test forwards a non-base delta above the balance; only the revert differs, nothing is stored"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.forwardSolved",
-      "mutation": "ROR != -> ==: if (delta != 0) {",
-      "reason": "untested: no test forwards a non-base asset; only events and the balance revert differ, nothing is stored"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.forwardSolved",
-      "mutation": "ROR > -> >=: if (want > aggregateBalance) revert CreditExceedsBalance(asset_, aggregateBalance, want);",
-      "reason": "untested: no test forwards a non-base delta exactly equal to the engine's balance, which this mutant rejects"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.isFeeValuationFresh",
-      "mutation": "ROR <= -> <: return updatedAt != 0 && updatedAt <= currentTime && currentTime - updatedAt <= maxRateAge; (#2)",
-      "reason": "untested: no test reads fee freshness at exactly maxRateAge, which this mutant reports stale"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.redeem",
-      "mutation": "GDL: if (receiver == address(0)) revert ZeroAddress();",
-      "reason": "untested: no test redeems to the zero address; the EarnVault rejects it first"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.requestRedeem",
-      "mutation": "GDL: if ( requestQueue.getRequestId(trackedRequest) != requestId || trackedRequest.user != address(this) || trackedRequest.assetOut != request.assetOut || trackedRequest.amountOfShares != queueShares || trackedRequest.secondsToDeadline != request.secondsToDeadline ) { revert InvalidTrackedRequest(requestId); }",
-      "reason": "untested: no test has the Queue store a record that differs from the request filed"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.requestRedeem",
-      "mutation": "GDL: if (engineShares > type(uint128).max) revert EngineSharesTooLarge(engineShares);",
-      "reason": "untested: no test requests over type(uint128).max engine shares (the EarnVault's managed-share cap still reverts)"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.requestRedeem",
-      "mutation": "LCR || -> &&: requestQueue.getRequestId(trackedRequest) != requestId || trackedRequest.user != address(this)",
-      "reason": "untested: no test has the Queue return a record with only its ID hash or only its user wrong"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.requestRedeem",
-      "mutation": "LCR || -> &&: || trackedRequest.assetOut != request.assetOut || trackedRequest.amountOfShares != queueShares",
-      "reason": "untested: no test has the Queue return a record with only its user or only its asset wrong"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.requestRedeem",
-      "mutation": "LCR || -> &&: || trackedRequest.assetOut != request.assetOut || trackedRequest.amountOfShares != queueShares (#2)",
-      "reason": "untested: no test has the Queue return a record with only its asset or only its shares wrong"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.requestRedeem",
-      "mutation": "LCR || -> &&: || trackedRequest.secondsToDeadline != request.secondsToDeadline",
-      "reason": "untested: no test has the Queue return a record with only its shares or only its deadline wrong"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.requestRedeem",
-      "mutation": "ROR > -> >=: if (engineShares > type(uint128).max) revert EngineSharesTooLarge(engineShares);",
-      "reason": "untested: no test requests exactly type(uint128).max engine shares, which this mutant rejects"
     },
     {
       "contract": "VedaEngine",
       "function": "VedaEngine.sweepDust",
       "mutation": "ROR > -> >=: uint256 available = have > reserved ? have - reserved : 0;",
       "reason": "equivalent: at have == reserved both branches give zero"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.syncVedaPeriphery",
-      "mutation": "GDL: if (newVersion == 0) revert NoPublishedVedaPeriphery();",
-      "reason": "untested: no registry here returns version zero after construction; VedaPeripheryRegistry only increments it"
-    },
-    {
-      "contract": "VedaEngine",
-      "function": "VedaEngine.syncVedaPeriphery",
-      "mutation": "ROR != -> ==: if (activeQueueOpenClaims != 0) delete _retiredQueueOpenClaims[address(newQueue)];",
-      "reason": "untested: no test rotates away from a reinstalled Queue, where its undeleted parked count reappears"
     },
     {
       "contract": "VedaForwardingSolver",
