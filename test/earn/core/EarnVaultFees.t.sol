@@ -1647,6 +1647,14 @@ contract EarnFeesBoundaryTest is Test {
         assertEq(fees.highWaterMark(), 5_555_555_555_555_555_563);
         assertEq(fees.targetBase(), 5_555_555_555_555_555_563);
         assertEq(fees.targetStartedAt(), block.timestamp);
+
+        // Disabling waives both carried remainders, the excess fee's slot included.
+        vm.expectEmit(address(fees));
+        emit EarnFees.FeeDustWaived(1, 0, 6_000);
+        vm.expectEmit(address(fees));
+        emit EarnFees.FeeDustWaived(1, 4, 5_000);
+        fees.disableFees(address(this));
+        assertEq(fees.feeRemainder(1, 4), 0);
     }
 
     function testCancelledLossRestoresBaselinesAtTheSnapshot() public {
@@ -1680,6 +1688,58 @@ contract EarnFeesBoundaryTest is Test {
         assertEq(fees.highWaterMark(), 3_333_333_333_333_333_334);
         assertEq(fees.targetBase(), 3_333_333_333_333_333_334);
         assertEq(fees.targetStartedAt(), block.timestamp);
+    }
+
+    /// @dev A charged cancellation into a live pool raises the mark only while fees are on: under a zero-fee
+    ///      configuration the queued growth is still charged at its snapshot's terms, and the mark stays.
+    function testChargedCancellationUnderAZeroFeeConfigurationKeepsTheMark() public {
+        _initialize(0, _fixedConfig());
+        fees.initializeBaselines(1e18, 100e18);
+        bytes32 requestId = keccak256("request");
+        fees.recordRedeemRequest(requestId, 1e18);
+        burnedNow = 1e18;
+        FeeConfig memory none;
+        fees.setFeeConfig(none);
+        uint256 mark = fees.highWaterMark();
+
+        // The queued EarnShare doubled: 10% of its 100e18 growth takes 5% of the 5e17 re-entry.
+        assetsNow = 100e18;
+        uint256 feeEarnShares = fees.settleCancelledRedeem(requestId, 1e18, 200e18, 1e18, 100e18, 5e17);
+        assertEq(feeEarnShares, 25e15);
+        assertEq(fees.claimableEarnShares(address(0xF1)), feeEarnShares);
+        assertEq(fees.highWaterMark(), mark);
+    }
+
+    function testInitializeRejectsAZeroVaultOrEarnShare() public {
+        FaultyMockToken token = new FaultyMockToken("Earn Share", "EARN", 18);
+        EarnFees clone = EarnFees(Clones.clone(address(new EarnFees())));
+        vm.expectRevert(EarnFees.ZeroAddress.selector);
+        clone.initialize(address(0), address(token), _fixedConfig());
+        vm.expectRevert(EarnFees.ZeroAddress.selector);
+        clone.initialize(address(this), address(0), _fixedConfig());
+    }
+
+    /// @dev A credited recipient claims a nonzero amount to anyone but the zero address, EarnFees itself or the vault.
+    function testClaimRejectsZeroAmountsAndProtectedReceivers() public {
+        _initialize(0, _fixedConfig());
+        fees.initializeBaselines(1e18, 100e18);
+        (, uint256 feeEarnShares,,) = fees.accrueFees(1e18, 200e18, true);
+        share.mint(address(fees), feeEarnShares + 1);
+        assertEq(fees.claimableEarnShares(address(0xF1)), feeEarnShares);
+
+        vm.startPrank(address(0xF1));
+        vm.expectRevert(EarnFees.InvalidFeeClaimReceiver.selector);
+        fees.claim(address(0), 1);
+        vm.expectRevert(EarnFees.InvalidFeeClaimReceiver.selector);
+        fees.claim(address(fees), 1);
+        vm.expectRevert(EarnFees.InvalidFeeClaimReceiver.selector);
+        fees.claim(address(this), 1);
+        vm.expectRevert(EarnFees.ZeroAmount.selector);
+        fees.claim(address(0xF1), 0);
+        fees.claim(address(0xF1), feeEarnShares);
+        vm.stopPrank();
+        assertEq(share.balanceOf(address(0xF1)), feeEarnShares);
+        assertEq(fees.totalClaimableEarnShares(), 0);
     }
 
     /// @dev EarnFees reads the paired vault's active assets and valuation freshness back from it.
