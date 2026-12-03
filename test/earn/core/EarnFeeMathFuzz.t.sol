@@ -51,6 +51,54 @@ contract EarnFeeMathFuzzTest is Test {
         harness = new EarnFeeMathFuzzHarness();
     }
 
+    /// @notice A zero supply or a zero share scale previews nothing: no value, no accrual and no allocations.
+    function testPreviewWithoutSupplyOrScaleIsEmpty() public view {
+        FeeConfig memory config;
+        config.fixedFeeCount = 1;
+        config.fixedFees[0] = FixedFeeRecipient({ account: FIXED_ONE, rateBps: 1_000 });
+        for (uint256 i = 0; i < 2; i++) {
+            (FeePreview memory result,) = harness.preview(
+                EarnFeeMath.Input({
+                    activeAssets: 10 * WAD,
+                    earnShareSupply: i == 0 ? 0 : WAD,
+                    earnShareScale: i == 0 ? WAD : 0,
+                    highWaterMark: 0,
+                    targetBase: 0,
+                    targetStartedAt: 0,
+                    timestamp: 0
+                }),
+                config
+            );
+            assertEq(result.activeAssets, 10 * WAD);
+            assertEq(result.preFeeValuePerEarnShare, 0);
+            assertEq(result.allocationCount, 0);
+            assertEq(result.totalFeeAssets, 0);
+        }
+    }
+
+    /// @notice A configuration claiming more fixed fees than the four slots previews only the four.
+    function testPreviewReadsAtMostFourFixedFees() public view {
+        FeeConfig memory config;
+        config.fixedFeeCount = 5;
+        for (uint256 i = 0; i < 4; i++) {
+            config.fixedFees[i] = FixedFeeRecipient({ account: address(uint160(0xF1 + i)), rateBps: 1_000 });
+        }
+        (FeePreview memory result,) = harness.preview(
+            EarnFeeMath.Input({
+                activeAssets: 2 * WAD,
+                earnShareSupply: WAD,
+                earnShareScale: WAD,
+                highWaterMark: WAD,
+                targetBase: 0,
+                targetStartedAt: 0,
+                timestamp: 0
+            }),
+            config
+        );
+        assertEq(result.allocationCount, 4);
+        assertEq(result.fixedFeeAssets, 4 * WAD / 10);
+    }
+
     /// @dev Simultaneous fixed-fee remainder carry is normalized before fee shares are allocated.
     function testCarriedFixedFeesCannotExceedPositiveAccrual() public view {
         FeeConfig memory config;

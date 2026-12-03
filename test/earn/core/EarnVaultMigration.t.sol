@@ -195,6 +195,35 @@ contract EarnVaultMigrateTest is Test {
         assertTrue(core.isAccountingAligned());
     }
 
+    /// @notice The expected managed value rounds down, so a classification error one unit past the bound is refused
+    ///         even where rounding the expectation up would bring it within the bound.
+    function testMigrateRefusesAClassificationErrorOneUnitPastTheBound() public {
+        // 200.03 surplus venue shares leave the 100 managed ones just under a third of the custody.
+        uint256 surplus = 200.03 ether;
+        asset.mint(user, surplus);
+        vm.startPrank(user);
+        asset.approve(address(venue), surplus);
+        venue.deposit(surplus, user);
+        assertTrue(venue.transfer(address(fromEngine), surplus));
+        vm.stopPrank();
+
+        // The replacement mints three shares for the whole custody, worth it plus three donated units, so the
+        // managed third rounds up to one share worth 100.010000000000000001.
+        MockRateEngine coarseEngine = new MockRateEngine(asset, 100.01 ether * 1 ether);
+        coarseEngine.initializeEarnVault(address(core));
+        asset.mint(address(coarseEngine), 3);
+
+        // Expected 100 exactly (rounded down from 100.000000000000000000999...), so the error is one unit past
+        // its 0.01 bound.
+        vm.prank(operator);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                EarnVault.ExcessiveMigrationClassificationError.selector, 100 ether, 100.010000000000000001 ether
+            )
+        );
+        core.migrateEngine(address(coarseEngine), 1, 1);
+    }
+
     function testMigrateRejectsCoarseReplacementThatCannotPreserveMixedClassification() public {
         asset.mint(user, 9_900 ether);
         vm.startPrank(user);

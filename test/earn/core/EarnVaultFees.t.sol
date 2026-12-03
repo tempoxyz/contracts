@@ -517,6 +517,56 @@ contract EarnVaultFeesTest is Test {
         assertEq(feeAssets, 1e6);
     }
 
+    /// @notice A deposit whose checkpoint restarts pending baselines returns no floor, so the entry neither
+    ///         ratchets them nor values the pool a second time.
+    function testDepositRestartingPendingBaselinesValuesThePoolOnce() public {
+        CoreMockEngine e = _deployCoreEngine(true);
+        _pinBaselinesAndEmptyPool();
+        e.setFeeValuation(true, false);
+        _deposit(secondUser, 100e6);
+        assertTrue(fees.feeBaselinesPending());
+
+        e.setFeeValuation(true, true);
+        vm.expectCall(address(e), abi.encodeWithSelector(CoreMockEngine.valueOf.selector), 1);
+        _deposit(user, 100e6);
+        assertFalse(fees.feeBaselinesPending());
+    }
+
+    /// @notice A venue-share entry after a checkpoint that returns no floor, as one restarting pending baselines
+    ///         does, neither ratchets the baselines nor values the pool a second time.
+    function testVenueShareDepositWithoutABaselineFloorValuesThePoolOnce() public {
+        _deposit(user, 100 ether);
+        vm.mockCall(address(fees), abi.encodeWithSelector(IEarnFees.accrueFees.selector), abi.encode(0, 0, 0, 0));
+        vm.startPrank(secondUser);
+        asset.approve(address(venue), 10 ether);
+        uint256 venueShares = venue.deposit(10 ether, secondUser);
+        venue.approve(address(engine), venueShares);
+        vm.expectCall(address(engine), abi.encodeWithSelector(ERC4626Engine.valueOf.selector), 1);
+        earnVault.depositVenueShares(venueShares, secondUser, 1);
+        vm.stopPrank();
+        vm.clearMockedCalls();
+    }
+
+    /// @notice An entry that leaves the value per EarnShare, rounded up, exactly at the floor EarnFees returned
+    ///         has nothing to raise, so the baselines are not touched.
+    function testEntryExactlyAtTheBaselineFloorSkipsTheRatchet() public {
+        CoreMockEngine e = _deployCoreEngine(false);
+        _seedBelowOneStep(1e24 - 1, e);
+        vm.expectCall(address(fees), abi.encodeWithSelector(IEarnFees.initializeBaselines.selector), 0);
+        _deposit(secondUser, 1);
+        assertEq(earnVault.anchorEarnShares(), 1e24);
+    }
+
+    /// @notice An entry whose value per EarnShare rounds up to one value unit above the floor ratchets the
+    ///         baselines, though rounded down it is at the floor.
+    function testEntryRoundingUpPastTheBaselineFloorRatchets() public {
+        CoreMockEngine e = _deployCoreEngine(false);
+        _seedBelowOneStep(1e24 - 2, e);
+        vm.expectCall(address(fees), abi.encodeWithSelector(IEarnFees.initializeBaselines.selector), 1);
+        _deposit(secondUser, 1);
+        assertEq(earnVault.anchorEarnShares(), 1e24 - 1);
+    }
+
     function testFixedFeeUsesCombinedYieldAndContributionsAndCanBeClaimed() public {
         _deposit(user, 100 ether);
         asset.mint(address(venue), 20 ether);
@@ -975,6 +1025,30 @@ contract EarnVaultFeesTest is Test {
         share.approve(address(earnVault), type(uint256).max);
         earnVault.deposit(amount, account, 1);
         vm.stopPrank();
+    }
+
+    /// @dev Deploys the six-decimal fixed-fee vault over a CoreMockEngine, which values shares at par plus a set gain.
+    function _deployCoreEngine(bool feeValuation) internal returns (CoreMockEngine e) {
+        asset = new FaultyMockToken("Asset", "AST", 6);
+        share = new FaultyMockToken("Earn Share", "EARN", 6);
+        e = new CoreMockEngine(asset, 6);
+        if (feeValuation) e.setFeeValuation(true, true);
+        earnVault = EarnVaultTestDeployer.deploy(
+            address(e), address(share), address(this), _fixedConfig(fixedRecipient, 1_000)
+        );
+        fees = IEarnFees(earnVault.earnFees());
+        asset.mint(user, 1_000e6);
+        asset.mint(secondUser, 1_000e6);
+    }
+
+    /// @dev Deposits `supply` at par, then adds a gain one value unit per whole EarnShare short of a step for a
+    ///      supply of 1e24, so no checkpoint charges it.
+    function _seedBelowOneStep(uint256 supply, CoreMockEngine e) internal {
+        asset.mint(user, supply);
+        _deposit(user, supply);
+        assertEq(fees.highWaterMark(), 1e6 * VALUE_PRECISION);
+        e.setNavGain(VALUE_PRECISION - 1);
+        assertEq(fees.previewAccruedFees().positiveAccrualAssets, 0);
     }
 
     /// @dev One unit of principal and a 99-unit contribution leave the baselines at 100 times par; the sole holder
