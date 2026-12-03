@@ -184,6 +184,7 @@ contract SendSpenderGuardsTest is EarnRouterTestBase {
     function testRefusesItselfOrTheRouterBeforeAskingTheRegistry() public {
         vm.etch(ADDRESS_REGISTRY_ADDRESS, address(new ZeroRegistry()).code);
         alternate.mint(address(plainSends), ONE);
+        vm.expectCall(ADDRESS_REGISTRY_ADDRESS, bytes(""), 0);
         vm.expectRevert(SendSpender.InvalidRecipient.selector);
         _spend(address(alternate), ONE, _sendTo(address(plainSends), address(alternate), ONE, address(0)));
         vm.expectRevert(SendSpender.InvalidRecipient.selector);
