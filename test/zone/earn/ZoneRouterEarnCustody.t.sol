@@ -62,6 +62,29 @@ contract ZoneRouterEarnCustodyTest is ZoneRouterEarnTestBase {
         );
         assertEq(earnA.balanceOf(address(router)), sharesBefore);
     }
+
+    /// @dev A redemption's vault-asset input must all reach the pool: a pool that pulls less than it is given,
+    ///      while paying the full output, leaves a residue and the callback reverts.
+    function testRedemptionRejectsUnconsumedInput() public {
+        _deposit(2 * ONE, 2 * ONE, 2 * ONE);
+        portalA.release(address(earnA), address(router), ONE);
+        pool.setMode(MisbehavingParPool.Mode.PullShort);
+        uint256 sharesBefore = earnA.balanceOf(address(router));
+        uint256 deposits = portalA.depositCount();
+        vm.prank(ZONE_MESSENGER_ADDRESS);
+        vm.expectRevert(ZoneRouter.ResidualBalance.selector);
+        router.onWithdrawalReceived(
+            ZONE_A,
+            address(portalA),
+            bytes32(0),
+            address(earnA),
+            uint128(ONE),
+            _callback(SingleZoneEarnRouter.Flow.Redeem, uint128(ONE), 0, uint128(ONE))
+        );
+        assertEq(earnA.balanceOf(address(router)), sharesBefore);
+        assertEq(assetA.balanceOf(address(router)), 0);
+        assertEq(portalA.depositCount(), deposits);
+    }
 }
 
 /// @dev The same cases with Spend also enabled.

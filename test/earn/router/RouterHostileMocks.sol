@@ -83,3 +83,35 @@ contract HostileEarnVault {
         (reentryOk, reentryResult) = MessengerRelay(ZONE_MESSENGER_ADDRESS).relay(reentryTarget, reentryCall);
     }
 }
+
+/// @dev A DirectPropAMM stand-in with the calls a converting router makes. Each swap pulls one unit less
+///      than its input and still pays the full output at par, as only a router's input check can catch.
+contract ShortPullPool {
+    address public baseToken;
+    address public quoteToken;
+    address public oracle;
+
+    constructor(address baseToken_, address quoteToken_, address oracle_) {
+        baseToken = baseToken_;
+        quoteToken = quoteToken_;
+        oracle = oracle_;
+    }
+
+    function swapExactInput(
+        bool baseToQuote,
+        uint256 amountIn,
+        uint256,
+        address recipient,
+        bytes32,
+        bytes32,
+        uint256,
+        uint256,
+        uint256,
+        uint256
+    ) external returns (uint256 amountOut) {
+        (address tokenIn, address tokenOut) = baseToQuote ? (baseToken, quoteToken) : (quoteToken, baseToken);
+        MemoMockToken(tokenIn).transferFrom(msg.sender, address(this), amountIn - 1);
+        amountOut = amountIn;
+        MemoMockToken(tokenOut).mint(recipient, amountOut);
+    }
+}

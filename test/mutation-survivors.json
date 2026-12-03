@@ -323,72 +323,6 @@
       "reason": "equivalent: at feeEarnShares == totalReentryEarnShares the cap assigns the same value"
     },
     {
-      "contract": "EarnMerkleRewardDistributor",
-      "function": "EarnMerkleRewardDistributor._fundWithAssets",
-      "mutation": "GDL: if (assetBalanceAfter != assetBalanceBefore) { revert UnexpectedRetainedAssets(assetBalanceBefore, assetBalanceAfter); }",
-      "reason": "untested: no test uses a vault that leaves pulled base asset in the distributor"
-    },
-    {
-      "contract": "EarnMerkleRewardDistributor",
-      "function": "EarnMerkleRewardDistributor._fundWithAssets",
-      "mutation": "GDL: if (assets == 0) revert ZeroAmount();",
-      "reason": "untested: no test funds zero assets; the EarnVault's deposit also refuses them with ZeroAmount"
-    },
-    {
-      "contract": "EarnMerkleRewardDistributor",
-      "function": "EarnMerkleRewardDistributor._fundWithAssets",
-      "mutation": "GDL: if (earnShares != reportedEarnShares) revert UnexpectedEarnShares(reportedEarnShares, earnShares);",
-      "reason": "untested: no test uses a vault reporting a nonzero mint different from the measured one"
-    },
-    {
-      "contract": "EarnMerkleRewardDistributor",
-      "function": "EarnMerkleRewardDistributor._fundWithAssets",
-      "mutation": "GDL: if (funder == address(0)) revert ZeroAddress();",
-      "reason": "untested: no test funds from a zero funder; the pull would then fail with TokenCallFailed"
-    },
-    {
-      "contract": "EarnMerkleRewardDistributor",
-      "function": "EarnMerkleRewardDistributor._fundWithAssets",
-      "mutation": "GDL: if (minEarnShares == 0) revert ZeroMinimumEarnShares();",
-      "reason": "untested: no test funds with a zero minimum; the EarnVault's deposit also refuses it"
-    },
-    {
-      "contract": "EarnMerkleRewardDistributor",
-      "function": "EarnMerkleRewardDistributor._safeApprove",
-      "mutation": "GDL: if (!_successfulReturn(result)) revert TokenCallFalse();",
-      "reason": "untested: no test constructs with an asset whose approve returns false (forceApproveFalse)"
-    },
-    {
-      "contract": "EarnMerkleRewardDistributor",
-      "function": "EarnMerkleRewardDistributor._safeTransferFrom",
-      "mutation": "GDL: if (!_successfulReturn(result)) revert TokenCallFalse();",
-      "reason": "untested: no test funds through an asset whose transferFrom returns false"
-    },
-    {
-      "contract": "EarnMerkleRewardDistributor",
-      "function": "EarnMerkleRewardDistributor._safeTransferFrom",
-      "mutation": "GDL: if (!ok) revert TokenCallFailed();",
-      "reason": "untested: no test funds through a transferFrom that reverts, such as a missing allowance"
-    },
-    {
-      "contract": "EarnMerkleRewardDistributor",
-      "function": "EarnMerkleRewardDistributor.claim",
-      "mutation": "GDL: if (recipient == address(0)) revert ZeroAddress();",
-      "reason": "untested: no test claims a leaf with a zero recipient; pushBatch skips such leaves"
-    },
-    {
-      "contract": "EarnMerkleRewardDistributor",
-      "function": "EarnMerkleRewardDistributor.constructor",
-      "mutation": "GDL: if (asset_.code.length == 0 || earnShare_.code.length == 0) revert InvalidEarnVault();",
-      "reason": "untested: no test constructs against a vault reporting a codeless asset or EarnShare"
-    },
-    {
-      "contract": "EarnMerkleRewardDistributor",
-      "function": "EarnMerkleRewardDistributor.constructor",
-      "mutation": "LCR || -> &&: if (asset_.code.length == 0 || earnShare_.code.length == 0) revert InvalidEarnVault();",
-      "reason": "untested: no test constructs with only one of asset or EarnShare codeless, which this mutant accepts"
-    },
-    {
       "contract": "EarnRewardsFactory",
       "function": "EarnRewardsFactory._installController",
       "mutation": "LCR || -> &&: address(existing.earnVault()) != address(earnVault) || existing.owner() != owner",
@@ -734,61 +668,37 @@
       "contract": "SingleZoneEarnRouter",
       "function": "SingleZoneEarnRouter._decodeRawFlow",
       "mutation": "GDL: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < 32) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: _tupleStart then rejects the same callback data with the same BadFlow error"
     },
     {
       "contract": "SingleZoneEarnRouter",
       "function": "SingleZoneEarnRouter._decodeRawFlow",
       "mutation": "ROR < -> <=: if (callbackData.length < 32) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: one-word callback data never fits the tuple head, so _tupleStart reverts with the same BadFlow error"
     },
     {
       "contract": "SingleZoneEarnRouter",
       "function": "SingleZoneEarnRouter._decodeRawFlow",
       "mutation": "ROR < -> <=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < 32) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: one word after the offset never fits the tuple head, so _tupleStart reverts with the same BadFlow error"
     },
     {
       "contract": "SingleZoneEarnRouter",
       "function": "SingleZoneEarnRouter._decodeRawFlow",
       "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < 32) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: an offset equal to the length leaves no word, which the length check rejects with the same error"
     },
     {
       "contract": "SingleZoneEarnRouter",
       "function": "SingleZoneEarnRouter._swap",
       "mutation": "ROR <= -> <: if (outputBalanceAfter <= outputBalanceBefore) revert InsufficientOutput();",
-      "reason": "untested: no test hits the boundary value"
-    },
-    {
-      "contract": "SingleZoneEarnRouter",
-      "function": "SingleZoneEarnRouter._swap",
-      "mutation": "ROR == -> !=: bool checksInput = tokenIn == vaultAsset;",
-      "reason": "untested: no test fails with the replaced comparison"
-    },
-    {
-      "contract": "SingleZoneEarnRouter",
-      "function": "SingleZoneEarnRouter._tupleStart",
-      "mutation": "GDL: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < CALLBACK_DATA_HEAD) { revert BadFlow(); }",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
-    },
-    {
-      "contract": "SingleZoneEarnRouter",
-      "function": "SingleZoneEarnRouter._tupleStart",
-      "mutation": "LCR || -> &&: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < CALLBACK_DATA_HEAD) {",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
-    },
-    {
-      "contract": "SingleZoneEarnRouter",
-      "function": "SingleZoneEarnRouter._tupleStart",
-      "mutation": "ROR < -> <=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < CALLBACK_DATA_HEAD) {",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: an unchanged balance gives zero output, which the exact-output check rejects with the same error"
     },
     {
       "contract": "SingleZoneEarnRouter",
       "function": "SingleZoneEarnRouter._tupleStart",
       "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < CALLBACK_DATA_HEAD) {",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: an offset equal to the length leaves no head, which the length check rejects with the same error"
     },
     {
       "contract": "SpenderTempoSpend",
@@ -984,99 +894,27 @@
     },
     {
       "contract": "ZoneRouter",
-      "function": "ZoneRouter._approvePortal",
-      "mutation": "ROR < -> <=: if (IERC20Allowance(token).allowance(address(this), portal) < amount) {",
-      "reason": "untested: no test leaves the allowance exactly at the amount; raising it to the maximum one call early changes no payment"
-    },
-    {
-      "contract": "ZoneRouter",
       "function": "ZoneRouter._decodeRawOp",
       "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < 32) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._handleSpend",
-      "mutation": "ROR != -> ==: returnedChange = change != 0;",
-      "reason": "untested: no test fails with the replaced comparison"
+      "reason": "equivalent: an offset equal to the length leaves no room for the op word, so the next check reverts BadFlow anyway"
     },
     {
       "contract": "ZoneRouter",
       "function": "ZoneRouter._swap",
       "mutation": "ROR <= -> <: if (outputBalanceAfter <= outputBalanceBefore) revert InsufficientOutput();",
-      "reason": "untested: no test hits the boundary value"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._swap",
-      "mutation": "ROR == -> !=: bool checksInput = tokenIn == vaultAsset;",
-      "reason": "untested: no test fails with the replaced comparison"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._tupleStart",
-      "mutation": "ROR < -> <=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < headSize) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: an unchanged balance is zero output, which the exact-amount check rejects with the same error since the input is never zero"
     },
     {
       "contract": "ZoneRouter",
       "function": "ZoneRouter._tupleStart",
       "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < headSize) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: an offset equal to the length leaves no room for the nonzero head, so the next check reverts BadFlow anyway"
     },
     {
       "contract": "ZoneRouter",
       "function": "ZoneRouter.constructor",
       "mutation": "ROR > -> >=: _MORE_SPENDERS = mode.spenders.length > _INLINE_SPENDERS;",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.isSpender",
-      "mutation": "LCR && -> ||: || (_MORE_SPENDERS && _moreSpenders[spender]));",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.isSpender",
-      "mutation": "LCR || -> &&: || (_MORE_SPENDERS && _moreSpenders[spender]));",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.isSpender",
-      "mutation": "LCR || -> &&: || spender == _SPENDER_3",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.spenders",
-      "mutation": "ROR == -> !=: : _SPENDER_1 == address(0) ? 1 : _SPENDER_2 == address(0) ? 2 : _SPENDER_3 == address(0) ? 3 : 4; (#2)",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.spenders",
-      "mutation": "ROR == -> !=: : _SPENDER_1 == address(0) ? 1 : _SPENDER_2 == address(0) ? 2 : _SPENDER_3 == address(0) ? 3 : 4; (#3)",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.spenders",
-      "mutation": "ROR > -> >=: if (inlineCount > 0) list[0] = _SPENDER_0;",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.spenders",
-      "mutation": "ROR > -> >=: if (inlineCount > 2) list[2] = _SPENDER_2;",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.spenders",
-      "mutation": "ROR > -> >=: if (inlineCount > 3) list[3] = _SPENDER_3;",
-      "reason": "untested: no test configures enough spenders to reach this case"
+      "reason": "equivalent: with exactly four spenders the flag only adds a lookup in an empty mapping"
     }
   ]
 }
