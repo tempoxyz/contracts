@@ -434,7 +434,7 @@
       "contract": "EarnVault",
       "function": "EarnVault.cancelRedeem",
       "mutation": "GDL: if (receiverEarnShares == 0) revert InsufficientOutput();",
-      "reason": "unreachable: the snapshot rounds its high-water value up to at least one unit, so the fee stays below the returned value and leaves the receiver at least one EarnShare unit"
+      "reason": "untested: no test has fees take the whole re-entry (a later check still reverts, with MinimumEarnSharesNotMet)"
     },
     {
       "contract": "EarnVault",
