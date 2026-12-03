@@ -60,6 +60,40 @@ contract VedaEnginePeripheryTest is VedaEngineTestBase {
         assertEq(unboundRegistry.engine(), address(unboundEngine));
     }
 
+    /// @notice Binding the zero engine is rejected as a zero address before the code check.
+    function testBindEngineRejectsZeroEngine() public {
+        VedaPeripheryRegistry unboundRegistry = new VedaPeripheryRegistry(IBoringVault(address(vault)), address(asset));
+        vm.expectRevert(VedaPeripheryRegistry.ZeroAddress.selector);
+        unboundRegistry.bindEngine(address(0));
+        assertEq(unboundRegistry.engine(), address(0));
+    }
+
+    /// @notice Binding an engine without code is rejected by name, before any wiring read.
+    function testBindEngineRejectsCodelessEngine() public {
+        VedaPeripheryRegistry unboundRegistry = new VedaPeripheryRegistry(IBoringVault(address(vault)), address(asset));
+        address codeless = makeAddr("codeless engine");
+        vm.expectRevert(abi.encodeWithSelector(VedaPeripheryRegistry.InvalidVedaEngine.selector, codeless));
+        unboundRegistry.bindEngine(codeless);
+        assertEq(unboundRegistry.engine(), address(0));
+    }
+
+    /// @notice A zero BoringVault or base asset is rejected as a zero address before the code check.
+    function testRegistryConstructorRejectsZeroVaultOrAsset() public {
+        vm.expectRevert(VedaPeripheryRegistry.ZeroAddress.selector);
+        new VedaPeripheryRegistry(IBoringVault(address(0)), address(asset));
+        vm.expectRevert(VedaPeripheryRegistry.ZeroAddress.selector);
+        new VedaPeripheryRegistry(IBoringVault(address(vault)), address(0));
+    }
+
+    /// @notice A BoringVault or base asset without code is rejected.
+    function testRegistryConstructorRejectsCodelessVaultOrAsset() public {
+        address codeless = makeAddr("codeless periphery");
+        vm.expectRevert(abi.encodeWithSelector(VedaPeripheryRegistry.InvalidVedaPeriphery.selector, codeless));
+        new VedaPeripheryRegistry(IBoringVault(codeless), address(asset));
+        vm.expectRevert(abi.encodeWithSelector(VedaPeripheryRegistry.InvalidVedaPeriphery.selector, codeless));
+        new VedaPeripheryRegistry(IBoringVault(address(vault)), codeless);
+    }
+
     function testPeripheryActivationRejectsStaleAccountant() public {
         (MockAccountant newAccountant, MockTeller newTeller, MockQueue newQueue) = _newPeriphery(2e6);
         registry.setVedaPeriphery(

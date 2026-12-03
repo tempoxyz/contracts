@@ -74,6 +74,20 @@ contract HoldEngineTest is Test {
         new HoldEngine(address(asset), address(this), "Hold", "");
     }
 
+    /// @notice Decimals up to 77 are accepted, with the full power-of-ten share scale.
+    function testConstructorAccepts77Decimals() public {
+        CoreMockToken wide = new CoreMockToken("Wide", "W", 77);
+        HoldEngine wideEngine = new HoldEngine(address(wide), address(this), "Hold", "h");
+        assertEq(wideEngine.shareScale(), 10 ** 77);
+    }
+
+    /// @notice More than 77 decimals is rejected as a configuration error, before the share scale overflows.
+    function testConstructorRejects78Decimals() public {
+        CoreMockToken wide = new CoreMockToken("Wide", "W", 78);
+        vm.expectRevert(HoldEngine.InvalidConfiguration.selector);
+        new HoldEngine(address(wide), address(this), "Hold", "h");
+    }
+
     function testBindsOnceToMatchingVault() public {
         vm.expectRevert(HoldEngine.AlreadyBound.selector);
         engine.initializeEarnVault(address(vault));
@@ -249,6 +263,37 @@ contract HoldEngineTest is Test {
         assertEq(skimEngine.totalShares(), 40e6);
     }
 
+    /// @notice The EarnVault may withdraw exactly the whole holding, leaving the engine empty.
+    function testWithdrawsWholeHolding() public {
+        _deposit(alice, 100e6);
+        vm.prank(address(vault));
+        assertEq(engine.withdraw(100e6, bob), 100e6);
+        assertEq(engine.totalShares(), 0);
+        assertEq(asset.balanceOf(bob), 1_000_000e6 + 100e6);
+    }
+
+    /// @notice A token that takes more than the amount from the engine fails both exits, even though the receiver
+    ///         gets the full amount.
+    function testOverdrawingTokenIsRejected() public {
+        OverdrawToken overdraw = new OverdrawToken();
+        HoldEngine overdrawEngine = new HoldEngine(address(overdraw), address(this), "Hold", "h");
+        address boundVault = address(new AssetOnlyVault(address(overdraw)));
+        overdrawEngine.initializeEarnVault(boundVault);
+        overdraw.mint(boundVault, 100e6);
+        vm.startPrank(boundVault);
+        overdraw.approve(address(overdrawEngine), type(uint256).max);
+        assertEq(overdrawEngine.deposit(50e6), 50e6);
+
+        overdraw.setOverdraw(true);
+        vm.expectRevert(HoldEngine.InexactTransfer.selector);
+        overdrawEngine.withdraw(10e6, alice);
+        vm.expectRevert(HoldEngine.InexactTransfer.selector);
+        overdrawEngine.redeem(10e6, alice, 0);
+        vm.stopPrank();
+        assertEq(overdrawEngine.totalShares(), 50e6);
+        assertEq(overdraw.balanceOf(alice), 0);
+    }
+
     /// Engine surplus is absorbable by any account, not only an operator.
     function testAnyoneCanAbsorbEngineSurplus() public {
         _deposit(alice, 100e6);
@@ -305,6 +350,25 @@ contract SkimToken is CoreMockToken {
         super._transfer(from, to, value);
         if (skimOn && value > 0) {
             balanceOf[to] -= 1;
+            totalSupply -= 1;
+        }
+    }
+}
+
+/// @dev Takes one raw unit more than requested from the sender on every transfer once overdraw is on.
+contract OverdrawToken is CoreMockToken {
+    bool public overdrawOn;
+
+    constructor() CoreMockToken("Overdraw", "OVR", 6) { }
+
+    function setOverdraw(bool on) external {
+        overdrawOn = on;
+    }
+
+    function _transfer(address from, address to, uint256 value) internal override {
+        super._transfer(from, to, value);
+        if (overdrawOn && value > 0) {
+            balanceOf[from] -= 1;
             totalSupply -= 1;
         }
     }

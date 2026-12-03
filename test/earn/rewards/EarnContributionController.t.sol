@@ -224,6 +224,21 @@ contract EarnContributionControllerTest is Test {
         assertEq(emptyEarnVault.engineShares(), 1 ether);
     }
 
+    /// @notice An allowance to the EarnVault that exactly covers the contribution is spent as is, without a
+    ///         re-approval.
+    function testExactAllowanceIsSpentWithoutReapproval() public {
+        vm.prank(address(rewards));
+        asset.approve(address(earnVault), 1.5 ether);
+        uint256 engineSharesBefore = earnVault.engineShares();
+
+        vm.expectCall(address(asset), abi.encodeWithSelector(asset.approve.selector), 0);
+        assertEq(rewards.fund(primaryFunder, 1.5 ether, 1000 ether), 1.5 ether);
+
+        assertEq(asset.allowance(address(rewards), address(earnVault)), 0);
+        assertEq(earnVault.engineShares(), engineSharesBefore + 1.5 ether);
+        assertEq(asset.balanceOf(address(rewards)), 0);
+    }
+
     function testExecuteFundingCanOnlyBeCalledByController() public {
         vm.expectRevert(EarnContributionController.NotSelf.selector);
         rewards.executeFunding(primaryFunder, 1 ether, 100 ether);

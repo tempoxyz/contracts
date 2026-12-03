@@ -8,6 +8,7 @@ import { EarnContributionController } from "../../../src/earn/rewards/EarnContri
 import { EarnMerkleRewardDistributor } from "../../../src/earn/rewards/EarnMerkleRewardDistributor.sol";
 import { EarnRewardsFactory } from "../../../src/earn/rewards/EarnRewardsFactory.sol";
 import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
+import { Ownable2Step } from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import { CoreMockToken, RewardVaultMock } from "../helpers/EarnVaultMocks.sol";
 
 /// @dev Vault surface whose asset can change, to reach the factory's existing-deployment check.
@@ -133,6 +134,16 @@ contract EarnRewardsFactoryTest is Test {
         assertEq(predicted.code.length, 0);
     }
 
+    /// @notice A claim deadline equal to the current time is rejected by the factory itself, before deployment.
+    function testInstallRejectsClaimDeadlineAtCurrentTime() public {
+        uint40 claimDeadline = uint40(block.timestamp);
+        address predicted = factory.predictMerkleDistributor(_vault(), owner, treasury, claimDeadline);
+
+        vm.expectRevert(EarnRewardsFactory.InvalidRewardConfiguration.selector);
+        factory.install(_vault(), owner, treasury, claimDeadline, false, true);
+        assertEq(predicted.code.length, 0);
+    }
+
     function testInstallRejectsVaultWithoutCode() public {
         IEarnVault codeless = IEarnVault(makeAddr("codeless vault"));
 
@@ -202,6 +213,35 @@ contract EarnRewardsFactoryTest is Test {
 
         vm.expectRevert(abi.encodeWithSelector(EarnRewardsFactory.InvalidExistingDeployment.selector, controller));
         factory.install(target, owner, address(0), 0, true, false);
+    }
+
+    /// @notice Once the operator hands a controller to a new owner, reinstalling for the original owner reverts
+    ///         instead of returning a component that owner no longer controls.
+    function testReinstallRejectsControllerAfterOwnerRotation() public {
+        address controller = factory.install(_vault(), owner, address(0), 0, true, false).contributionController;
+        _rotateOwner(controller);
+
+        vm.expectRevert(abi.encodeWithSelector(EarnRewardsFactory.InvalidExistingDeployment.selector, controller));
+        factory.install(_vault(), owner, address(0), 0, true, false);
+    }
+
+    /// @notice Once the operator hands a distributor to a new owner, reinstalling for the original owner reverts
+    ///         instead of returning a component that owner no longer controls.
+    function testReinstallRejectsDistributorAfterOwnerRotation() public {
+        address distributor = factory.install(_vault(), owner, treasury, deadline, false, true).merkleDistributor;
+        _rotateOwner(distributor);
+
+        vm.expectRevert(abi.encodeWithSelector(EarnRewardsFactory.InvalidExistingDeployment.selector, distributor));
+        factory.install(_vault(), owner, treasury, deadline, false, true);
+    }
+
+    function _rotateOwner(address component) private {
+        address nextOwner = makeAddr("next owner");
+        vm.prank(owner);
+        Ownable2Step(component).transferOwnership(nextOwner);
+        vm.prank(nextOwner);
+        Ownable2Step(component).acceptOwnership();
+        assertEq(Ownable(component).owner(), nextOwner);
     }
 
     function _assertController(address component, address expectedOwner) private view {
