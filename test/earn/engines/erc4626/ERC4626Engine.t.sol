@@ -106,6 +106,30 @@ contract ERC4626EngineTest is Test {
         vm.stopPrank();
     }
 
+    /// @notice Before an EarnVault is bound, every fund flow reverts as unbound rather than as a wrong caller.
+    function testUnboundEngineRejectsFundFlows() public {
+        ERC4626Engine fresh = new ERC4626Engine(IERC4626Vault(address(venue)), address(this), "", "");
+        vm.startPrank(STRANGER);
+        vm.expectRevert(ERC4626Engine.EarnVaultNotSet.selector);
+        fresh.deposit(1 ether);
+        vm.expectRevert(ERC4626Engine.EarnVaultNotSet.selector);
+        fresh.depositInKind(1 ether, STRANGER);
+        vm.expectRevert(ERC4626Engine.EarnVaultNotSet.selector);
+        fresh.depositHeld(1 ether);
+        vm.expectRevert(ERC4626Engine.EarnVaultNotSet.selector);
+        fresh.redeem(1 ether, STRANGER, 1 ether);
+        vm.expectRevert(ERC4626Engine.EarnVaultNotSet.selector);
+        fresh.withdraw(1 ether, STRANGER);
+        vm.stopPrank();
+    }
+
+    /// @notice A venue with 77 share decimals is accepted, with the full power-of-ten share scale.
+    function testConstructorAccepts77VenueShareDecimals() public {
+        Simple4626Vault wide = new Simple4626Vault(address(asset), "Wide Venue", "wVEN", 77);
+        ERC4626Engine wideEngine = new ERC4626Engine(IERC4626Vault(address(wide)), address(this), "", "");
+        assertEq(wideEngine.shareScale(), 10 ** 77);
+    }
+
     function testReentryDuringVenueEntryReverts() public {
         ReentrantMockToken hookAsset = new ReentrantMockToken("Asset", "AST", 18);
         Simple4626Vault hookVenue = new Simple4626Vault(address(hookAsset), "Hook Venue", "hVEN", 18);

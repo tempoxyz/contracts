@@ -6,7 +6,7 @@ import { VedaForwardingSolver, IForwardingEngine } from "../../../../src/earn/en
 import { IBoringQueue } from "../../../../src/interfaces/external/veda/IBoringQueue.sol";
 import { IBoringSolver } from "../../../../src/interfaces/external/veda/IBoringSolver.sol";
 import { OnChainWithdraw } from "../../../../src/interfaces/external/veda/VedaTypes.sol";
-import { CoreMockToken } from "../../helpers/EarnVaultMocks.sol";
+import { CoreMockToken, FaultyMockToken } from "../../helpers/EarnVaultMocks.sol";
 
 /// @dev Reproduces the stock BoringSolver's exact deficit behavior: the Teller output is compared
 ///      against the Queue liability and any permitted shortfall is pulled from `solverOrigin`, which
@@ -46,6 +46,10 @@ contract MockTrackingQueue {
     mapping(bytes32 requestId => OnChainWithdraw request) internal requests;
     bool public trackWithdrawsOnChain = true;
 
+    function setTrackWithdrawsOnChain(bool track) external {
+        trackWithdrawsOnChain = track;
+    }
+
     function add(OnChainWithdraw memory request) external returns (bytes32 requestId) {
         requestId = keccak256(abi.encode(request));
         requests[requestId] = request;
@@ -73,6 +77,30 @@ contract MockForwardEngine is IForwardingEngine {
         lastAsset = asset;
         lastDelta = delta;
         lastCount = requestIds.length;
+        return requestIds.length;
+    }
+}
+
+/// @dev Re-enters the forwarder once from inside forwardSolved, recording whether that call succeeded and its
+///      return or revert data.
+contract ReentrantForwardEngine is IForwardingEngine {
+    VedaForwardingSolver public target;
+    bool public reentrySucceeded;
+    bytes public reentryResult;
+
+    function arm(VedaForwardingSolver target_) external {
+        target = target_;
+    }
+
+    function forwardSolved(bytes32[] calldata requestIds, address, uint256) external returns (uint256 claimed) {
+        VedaForwardingSolver forwarder = target;
+        if (address(forwarder) != address(0)) {
+            target = VedaForwardingSolver(address(0));
+            (bool succeeded, bytes memory result) =
+                address(forwarder).call(abi.encodeCall(VedaForwardingSolver.solveAndForward, (requestIds, false)));
+            reentrySucceeded = succeeded;
+            reentryResult = result;
+        }
         return requestIds.length;
     }
 }
@@ -239,6 +267,78 @@ contract VedaForwardingSolverTest is Test {
         vm.prank(solver);
         vm.expectRevert(abi.encodeWithSelector(VedaForwardingSolver.InvalidTrackedRequest.selector, 1, requestIds[1]));
         fs.solveAndForward(requestIds, false);
+    }
+
+    /// @notice A queue that does not track withdraws on chain is rejected at deployment.
+    function testConstructorRejectsQueueWithoutOnChainTracking() public {
+        queue.setTrackWithdrawsOnChain(false);
+        vm.expectRevert(abi.encodeWithSelector(VedaForwardingSolver.QueueTrackingDisabled.selector, address(queue)));
+        new VedaForwardingSolver(
+            IBoringSolver(address(boringSolver)),
+            IBoringQueue(address(queue)),
+            teller,
+            IForwardingEngine(address(engine)),
+            owner,
+            owner
+        );
+    }
+
+    /// @notice An empty batch is rejected by name before any queue or token read.
+    function testSolveAndForwardRejectsEmptyBatch() public {
+        vm.prank(solver);
+        vm.expectRevert(VedaForwardingSolver.NoRequests.selector);
+        fs.solveAndForward(new bytes32[](0), false);
+    }
+
+    /// @notice A call back into solveAndForward from inside the engine's forward step reverts, even from an
+    ///         authorized solver.
+    function testSolveAndForwardRejectsReentryFromEngine() public {
+        ReentrantForwardEngine hooked = new ReentrantForwardEngine();
+        VedaForwardingSolver hookedFs = new VedaForwardingSolver(
+            IBoringSolver(address(boringSolver)),
+            IBoringQueue(address(queue)),
+            teller,
+            IForwardingEngine(address(hooked)),
+            owner,
+            owner
+        );
+        boringSolver.configure(address(hooked), 100);
+        hookedFs.setAuthorizedSolver(solver, true);
+        hookedFs.setAuthorizedSolver(address(hooked), true);
+        OnChainWithdraw memory request = _request(address(asset), 100);
+        request.user = address(hooked);
+        bytes32[] memory requestIds = _singleId(queue.add(request));
+        hooked.arm(hookedFs);
+
+        vm.prank(solver);
+        assertEq(hookedFs.solveAndForward(requestIds, false), 1);
+
+        assertFalse(hooked.reentrySucceeded());
+        assertEq(hooked.reentryResult(), abi.encodeWithSelector(VedaForwardingSolver.ReentrantCall.selector));
+        assertEq(asset.balanceOf(address(hooked)), 100);
+    }
+
+    /// @notice The owner rescues surplus held by the forwarder to the treasury.
+    function testRescueSendsSurplusToTreasury() public {
+        address treasury = makeAddr("treasury");
+        fs.setTreasury(treasury);
+        asset.mint(address(fs), 7);
+
+        fs.rescue(address(asset), 5);
+
+        assertEq(asset.balanceOf(treasury), 5);
+        assertEq(asset.balanceOf(address(fs)), 2);
+    }
+
+    /// @notice A rescue whose token transfer returns false reverts instead of reporting a rescue.
+    function testRescueRejectsFalseReturningTransfer() public {
+        FaultyMockToken faulty = new FaultyMockToken("Faulty", "FLT", 6);
+        faulty.mint(address(fs), 7);
+        faulty.setForceTransferFalse(true);
+
+        vm.expectRevert(VedaForwardingSolver.RescueFailed.selector);
+        fs.rescue(address(faulty), 7);
+        assertEq(faulty.balanceOf(address(fs)), 7);
     }
 
     function _singleId(bytes32 requestId) internal pure returns (bytes32[] memory requestIds) {
