@@ -514,6 +514,34 @@ contract ProportionalEngineAccountingInvariantTest is EarnAccountingInvariantBas
         );
         _target(new ProportionalAccountingHandler(vault, asset));
     }
+
+    /// @dev A redeem whose rounding lifts value past waiting accrual charges its fee to an entrant that arrived
+    ///      with it, which the model allows up to one step per EarnShare.
+    function testRedeemChargingWaitingAccrualStaysWithinTheModel() public {
+        ProportionalAccountingHandler h = ProportionalAccountingHandler(address(handler));
+        h.deposit(1.1e24, 1e18 + 1);
+        h.gain(10_780);
+        h.deposit(3799, 151e18);
+        // Actor seed 662 picks the handler's third actor.
+        address redeemer = makeAddr("actor2");
+        uint256 balance = earnShare.balanceOf(redeemer);
+        h.redeem(662, 2485);
+        assertEq(handler.violation(), "");
+        // The redeem ran and lifted the waiting accrual past one step, so the next checkpoint charges it.
+        assertEq(earnShare.balanceOf(redeemer), balance - 2485);
+        assertGt(fees.previewAccruedFees().totalFeeEarnShares, 0);
+    }
+
+    /// @dev The last holder's full exit leaves no supply, and the handler still checks it.
+    function testLastHolderFullExitIsChecked() public {
+        ProportionalAccountingHandler h = ProportionalAccountingHandler(address(handler));
+        h.deposit(0, 1e18);
+        address holder = makeAddr("actor0");
+        h.redeem(0, earnShare.balanceOf(holder));
+        assertEq(handler.violation(), "");
+        assertEq(earnShare.balanceOf(holder), 0);
+        assertEq(core.totalEarnShares(), 0);
+    }
 }
 
 contract HoldEngineAccountingInvariantTest is EarnAccountingInvariantBase {

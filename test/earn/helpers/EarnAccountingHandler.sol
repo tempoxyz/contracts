@@ -5,7 +5,12 @@ import { Test } from "forge-std/Test.sol";
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { EarnFees } from "../../../src/earn/core/EarnFees.sol";
 import { EarnVault } from "../../../src/earn/core/EarnVault.sol";
-import { ExcessReturnFee, FeeConfig, FixedFeeRecipient } from "../../../src/interfaces/earn/EarnFeeTypes.sol";
+import {
+    ExcessReturnFee,
+    FeeConfig,
+    FeePreview,
+    FixedFeeRecipient
+} from "../../../src/interfaces/earn/EarnFeeTypes.sol";
 import { IEarnEngine } from "../../../src/interfaces/earn/engines/IEarnEngine.sol";
 
 interface IAccountingToken {
@@ -563,13 +568,41 @@ abstract contract EarnAccountingHandler is Test {
     ///      rounding: the quote floors the engine shares and their value, and the value per EarnShare may fall by
     ///      {_checkPrice}'s tolerance across the whole supply.
     function _checkOthers(Holdings memory h, string memory label) internal {
-        uint256 tolerance = 2 * IEarnEngine(engine).valueOf(1) + 3;
+        uint256 pending;
+        try fees.previewAccruedFees() returns (FeePreview memory accrued) {
+            FeeState memory s = _feeState();
+            // An exit to empty supply leaves nothing to charge.
+            if (s.supply != 0) {
+                Model memory m = _model(s);
+                pending = accrued.totalFeeEarnShares == 0 && !m.charges ? 0 : Math.max(m.feeEarnShares, 1);
+            }
+        } catch (bytes memory reason) {
+            // A fee too large to mint refuses every quote, which the exit check covers.
+            if (bytes4(reason) != EarnVault.ExceedsMaxEarnShares.selector) _record(reason);
+            return _checkOthersBeforeFees(h, 0, label);
+        }
+        uint256 rounding = 2 * IEarnEngine(engine).valueOf(1) + 3;
+        if (pending == 0) {
+            for (uint256 i = 0; i < 3; i++) {
+                if (actors[i] == h.actor) continue;
+                uint256 balance = earnShare.balanceOf(actors[i]);
+                if (balance != h.balances[i]) _fail(string.concat(label, " moved another actor's EarnShare"));
+                if (_previewRedeem(balance) + rounding < h.values[i]) {
+                    _fail(string.concat(label, " lowered another actor's redemption value"));
+                }
+            }
+            return;
+        }
+        // An action can lift accrual waiting below one step past it, so the quote now charges a fee the next
+        // checkpoint mints. The value before that fee stays at the quote before, and the live quote is that value
+        // diluted by the modeled fee EarnShare.
+        _checkOthersBeforeFees(h, 0, label);
+        (uint256 a1, uint256 s1,) = _snapshot();
         for (uint256 i = 0; i < 3; i++) {
             if (actors[i] == h.actor) continue;
             uint256 balance = earnShare.balanceOf(actors[i]);
-            if (balance != h.balances[i]) _fail(string.concat(label, " moved another actor's EarnShare"));
-            if (_previewRedeem(balance) + tolerance < h.values[i]) {
-                _fail(string.concat(label, " lowered another actor's redemption value"));
+            if (_previewRedeem(balance) + rounding < Math.mulDiv(balance, a1, s1 + pending)) {
+                _fail(string.concat(label, " quoted another actor below its value after the pending fee"));
             }
         }
     }
