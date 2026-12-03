@@ -80,18 +80,22 @@ contract VedaEnginePeripheryTest is VedaEngineTestBase {
     /// @notice A zero BoringVault or base asset is rejected as a zero address before the code check.
     function testRegistryConstructorRejectsZeroVaultOrAsset() public {
         vm.expectRevert(VedaPeripheryRegistry.ZeroAddress.selector);
-        new VedaPeripheryRegistry(IBoringVault(address(0)), address(asset));
+        this.deployRegistry(address(0), address(asset));
         vm.expectRevert(VedaPeripheryRegistry.ZeroAddress.selector);
-        new VedaPeripheryRegistry(IBoringVault(address(vault)), address(0));
+        this.deployRegistry(address(vault), address(0));
     }
 
     /// @notice A BoringVault or base asset without code is rejected.
     function testRegistryConstructorRejectsCodelessVaultOrAsset() public {
         address codeless = makeAddr("codeless periphery");
         vm.expectRevert(abi.encodeWithSelector(VedaPeripheryRegistry.InvalidVedaPeriphery.selector, codeless));
-        new VedaPeripheryRegistry(IBoringVault(codeless), address(asset));
+        this.deployRegistry(codeless, address(asset));
         vm.expectRevert(abi.encodeWithSelector(VedaPeripheryRegistry.InvalidVedaPeriphery.selector, codeless));
-        new VedaPeripheryRegistry(IBoringVault(address(vault)), codeless);
+        this.deployRegistry(address(vault), codeless);
+    }
+
+    function deployRegistry(address boringVault, address baseAsset) external returns (VedaPeripheryRegistry) {
+        return new VedaPeripheryRegistry(IBoringVault(boringVault), baseAsset);
     }
 
     function testPeripheryActivationRejectsStaleAccountant() public {
