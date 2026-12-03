@@ -399,6 +399,20 @@ contract EarnVaultTest is Test {
         vm.stopPrank();
     }
 
+    /// @dev An entry that cedes exactly one basis point of its engine shares to the unbacked supply still restarts.
+    function testDepositRestartsAtExactlyOneBasisPointOfDilution() public {
+        // 0.01 ether of unbacked supply beside a 99.99 ether entry: the supply's claim is 99.99 ether / 10_000.
+        _strandUnitThenLoseBacking(0.01 ether);
+        asset.mint(victim, 99.99 ether);
+
+        vm.startPrank(victim);
+        asset.approve(address(core), type(uint256).max);
+        assertEq(core.deposit(99.99 ether, victim, 1), 99.99 ether);
+        vm.stopPrank();
+        assertEq(core.totalEarnShares(), 100 ether);
+        assertEq(core.previewRedeem(99.99 ether), 99.99 ether - 99.99 ether / 10_000);
+    }
+
     function testBoundedRedeemRevertsBelowMinimumAndRollsBack() public {
         vm.startPrank(user);
         asset.approve(address(core), type(uint256).max);
