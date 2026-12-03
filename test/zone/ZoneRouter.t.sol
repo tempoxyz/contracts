@@ -537,6 +537,111 @@ contract ZoneRouterTest is EarnRouterTestBase {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // Spender lists
+    // ---------------------------------------------------------------------------------------------
+
+    /// @notice `spenders` lists a mode's spenders in order and `isSpender` accepts exactly them, for every
+    ///         list size: none (no Spend), the four held inline, and those past the fourth.
+    function testSpenderListsOfEverySize() public {
+        address stranger = address(new MockSpender());
+        ZoneRouter earnOnly = _earnRouter(false);
+        assertEq(earnOnly.spenders().length, 0);
+        assertFalse(earnOnly.isSpender(stranger));
+        assertFalse(earnOnly.isSpender(address(0)));
+
+        for (uint256 n = 1; n <= 6; n++) {
+            ZoneRouter.Mode memory mode = _spendMode();
+            mode.spenders = new address[](n);
+            for (uint256 i = 0; i < n; i++) {
+                mode.spenders[i] = address(new MockSpender());
+            }
+            ZoneRouter zr = ZoneRouter(factory.deploy(mode));
+
+            assertEq(zr.spenders(), mode.spenders);
+            for (uint256 i = 0; i < n; i++) {
+                assertTrue(zr.isSpender(mode.spenders[i]), "listed");
+            }
+            assertFalse(zr.isSpender(stranger), "stranger");
+            assertFalse(zr.isSpender(address(0)), "zero");
+        }
+    }
+
+    /// @notice A spender past the fourth, held in storage, settles a spend like an inline one, and an unlisted
+    ///         spender is still refused.
+    function testSpenderPastTheFourthSettlesASpend() public {
+        ZoneRouter.Mode memory mode = _spendMode();
+        mode.spenders = new address[](5);
+        for (uint256 i = 0; i < 4; i++) {
+            mode.spenders[i] = address(new MockSpender());
+        }
+        mode.spenders[4] = address(spender);
+        ZoneRouter zr = ZoneRouter(factory.deploy(mode));
+        spender.configure(MockSpender.Behavior.Pay, ONE, payee);
+        alternate.mint(address(zr), 2 * ONE);
+        _deliverSpend(zr, 2 * ONE, ONE, 0);
+        assertEq(alternate.balanceOf(payee), ONE);
+        assertEq(portalA.lastAmount(), ONE);
+        _assertEmpty(zr);
+
+        MockSpender stranger = new MockSpender();
+        alternate.mint(address(zr), ONE);
+        vm.prank(ZONE_MESSENGER_ADDRESS);
+        vm.expectRevert(ZoneRouter.UnknownSpender.selector);
+        zr.onWithdrawalReceived(
+            ZONE_A, address(portalA), bytes32(0), address(alternate), uint128(ONE), _spend(address(stranger), ONE, 0)
+        );
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Change returns
+    // ---------------------------------------------------------------------------------------------
+
+    /// @notice A Portal allowance that already covers the change is used as it is, not raised to the maximum.
+    function testSpendUsesAPortalAllowanceThatCoversTheChange() public {
+        ZoneRouter zr = _spendRouter();
+        spender.configure(MockSpender.Behavior.Pay, 5 * ONE, payee);
+        alternate.mint(address(zr), 10 * ONE);
+        vm.prank(address(zr));
+        alternate.approve(address(portalA), 5 * ONE);
+
+        _deliverSpend(zr, 10 * ONE, 6 * ONE, 0);
+        assertEq(portalA.lastAmount(), 5 * ONE);
+        assertEq(alternate.allowance(address(zr), address(portalA)), 0);
+        _assertEmpty(zr);
+    }
+
+    /// @notice After returning change the router must hold nothing: a Portal that queues the deposit without
+    ///         taking the change leaves it a balance, and the callback reverts.
+    function testSpendRevertsWhenTheChangeStaysWithTheRouter() public {
+        ZoneRouter zr = _spendRouter();
+        spender.configure(MockSpender.Behavior.Pay, ONE, payee);
+        vm.mockCall(
+            address(portalA),
+            abi.encodeWithSelector(IZonePortal.depositEncrypted.selector),
+            abi.encode(bytes32(uint256(1)))
+        );
+        _expectSpendRevert(zr, 2 * ONE, ONE, abi.encodeWithSelector(ZoneRouter.ResidualBalance.selector));
+        vm.clearMockedCalls();
+    }
+
+    /// @notice The tuple's head may end the callback data: the router requires only that the head fits, and
+    ///         member offsets relative to the tuple may point back to tails placed before it.
+    function testSpendTupleHeadMayEndTheCallbackData() public {
+        ZoneRouter zr = _spendRouter();
+        spender.configure(MockSpender.Behavior.Pay, ONE, payee);
+        alternate.mint(address(zr), 2 * ONE);
+        bytes memory data = _headLast(_spend(address(spender), ONE, 0), 5, 3, 4);
+        assertEq(_word(data, data.length - 5 * 32), uint256(ZoneRouter.Op.Spend));
+
+        vm.prank(ZONE_MESSENGER_ADDRESS);
+        zr.onWithdrawalReceived(ZONE_A, address(portalA), bytes32(0), address(alternate), uint128(2 * ONE), data);
+        assertEq(alternate.balanceOf(payee), ONE);
+        assertEq(portalA.lastAmount(), ONE);
+        assertEq(portalA.lastRefundRecipient(), refundRecipient);
+        _assertEmpty(zr);
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------------------------------
 
@@ -660,5 +765,43 @@ contract ZoneRouterTest is EarnRouterTestBase {
     /// @dev An immutable spender's allowance is either none or a standing maximum, never a leftover amount.
     function _assertStandingOrNone(uint256 allowance) internal pure {
         assertTrue(allowance == 0 || allowance == type(uint256).max, "standing allowance");
+    }
+
+    /// @dev Moves the tuple head of `headWords` words in abi-encoded `data` behind its tails, so the head ends the
+    ///      data, and rebases the two dynamic members' offsets (head words `a` and `b`) onto the moved tails.
+    function _headLast(bytes memory data, uint256 headWords, uint256 a, uint256 b)
+        internal
+        pure
+        returns (bytes memory moved)
+    {
+        uint256 head = headWords * 32;
+        uint256 tails = data.length - 32 - head;
+        moved = new bytes(data.length);
+        _setWord(moved, 0, 32 + tails);
+        for (uint256 i = 0; i < tails; i += 32) {
+            _setWord(moved, 32 + i, _word(data, 32 + head + i));
+        }
+        for (uint256 i = 0; i < headWords; i++) {
+            uint256 value = _word(data, 32 + i * 32);
+            // Offsets run backwards from the moved head, wrapping as two's complement.
+            if (i == a || i == b) {
+                unchecked {
+                    value -= head + tails;
+                }
+            }
+            _setWord(moved, 32 + tails + i * 32, value);
+        }
+    }
+
+    function _word(bytes memory data, uint256 at) internal pure returns (uint256 value) {
+        assembly {
+            value := mload(add(add(data, 32), at))
+        }
+    }
+
+    function _setWord(bytes memory data, uint256 at, uint256 value) internal pure {
+        assembly {
+            mstore(add(add(data, 32), at), value)
+        }
     }
 }

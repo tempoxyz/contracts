@@ -984,99 +984,27 @@
     },
     {
       "contract": "ZoneRouter",
-      "function": "ZoneRouter._approvePortal",
-      "mutation": "ROR < -> <=: if (IERC20Allowance(token).allowance(address(this), portal) < amount) {",
-      "reason": "untested: no test leaves the allowance exactly at the amount; raising it to the maximum one call early changes no payment"
-    },
-    {
-      "contract": "ZoneRouter",
       "function": "ZoneRouter._decodeRawOp",
       "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < 32) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._handleSpend",
-      "mutation": "ROR != -> ==: returnedChange = change != 0;",
-      "reason": "untested: no test fails with the replaced comparison"
+      "reason": "equivalent: an offset equal to the length leaves no room for the op word, so the next check reverts BadFlow anyway"
     },
     {
       "contract": "ZoneRouter",
       "function": "ZoneRouter._swap",
       "mutation": "ROR <= -> <: if (outputBalanceAfter <= outputBalanceBefore) revert InsufficientOutput();",
-      "reason": "untested: no test hits the boundary value"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._swap",
-      "mutation": "ROR == -> !=: bool checksInput = tokenIn == vaultAsset;",
-      "reason": "untested: no test fails with the replaced comparison"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter._tupleStart",
-      "mutation": "ROR < -> <=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < headSize) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: an unchanged balance is zero output, which the exact-amount check rejects with the same error since the input is never zero"
     },
     {
       "contract": "ZoneRouter",
       "function": "ZoneRouter._tupleStart",
       "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < headSize) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: an offset equal to the length leaves no room for the nonzero head, so the next check reverts BadFlow anyway"
     },
     {
       "contract": "ZoneRouter",
       "function": "ZoneRouter.constructor",
       "mutation": "ROR > -> >=: _MORE_SPENDERS = mode.spenders.length > _INLINE_SPENDERS;",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.isSpender",
-      "mutation": "LCR && -> ||: || (_MORE_SPENDERS && _moreSpenders[spender]));",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.isSpender",
-      "mutation": "LCR || -> &&: || (_MORE_SPENDERS && _moreSpenders[spender]));",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.isSpender",
-      "mutation": "LCR || -> &&: || spender == _SPENDER_3",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.spenders",
-      "mutation": "ROR == -> !=: : _SPENDER_1 == address(0) ? 1 : _SPENDER_2 == address(0) ? 2 : _SPENDER_3 == address(0) ? 3 : 4; (#2)",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.spenders",
-      "mutation": "ROR == -> !=: : _SPENDER_1 == address(0) ? 1 : _SPENDER_2 == address(0) ? 2 : _SPENDER_3 == address(0) ? 3 : 4; (#3)",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.spenders",
-      "mutation": "ROR > -> >=: if (inlineCount > 0) list[0] = _SPENDER_0;",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.spenders",
-      "mutation": "ROR > -> >=: if (inlineCount > 2) list[2] = _SPENDER_2;",
-      "reason": "untested: no test configures enough spenders to reach this case"
-    },
-    {
-      "contract": "ZoneRouter",
-      "function": "ZoneRouter.spenders",
-      "mutation": "ROR > -> >=: if (inlineCount > 3) list[3] = _SPENDER_3;",
-      "reason": "untested: no test configures enough spenders to reach this case"
+      "reason": "equivalent: with exactly four spenders the flag only adds a lookup in an empty mapping"
     }
   ]
 }
