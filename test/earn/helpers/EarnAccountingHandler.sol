@@ -5,7 +5,12 @@ import { Test } from "forge-std/Test.sol";
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { EarnFees } from "../../../src/earn/core/EarnFees.sol";
 import { EarnVault } from "../../../src/earn/core/EarnVault.sol";
-import { ExcessReturnFee, FeeConfig, FixedFeeRecipient } from "../../../src/interfaces/earn/EarnFeeTypes.sol";
+import {
+    ExcessReturnFee,
+    FeeConfig,
+    FeePreview,
+    FixedFeeRecipient
+} from "../../../src/interfaces/earn/EarnFeeTypes.sol";
 import { IEarnEngine } from "../../../src/interfaces/earn/engines/IEarnEngine.sol";
 
 interface IAccountingToken {
@@ -563,17 +568,26 @@ abstract contract EarnAccountingHandler is Test {
     ///      rounding: the quote floors the engine shares and their value, and the value per EarnShare may fall by
     ///      {_checkPrice}'s tolerance across the whole supply.
     function _checkOthers(Holdings memory h, string memory label) internal {
+        // An action can lift accrual waiting below one step past it, so the quote now charges a fee the next
+        // checkpoint mints and the model checks. Compare the value before that fee instead.
+        if (_feePending()) return _checkOthersBeforeFees(h, 0, label);
         uint256 rounding = 2 * IEarnEngine(engine).valueOf(1) + 3;
         for (uint256 i = 0; i < 3; i++) {
             if (actors[i] == h.actor) continue;
             uint256 balance = earnShare.balanceOf(actors[i]);
             if (balance != h.balances[i]) _fail(string.concat(label, " moved another actor's EarnShare"));
-            // Accrual waiting below one step is charged once an action lifts value past it, so each holder can
-            // pay a fee on less than one step (one asset unit) per whole EarnShare.
-            uint256 waiting = Math.mulDiv(balance, VALUE_PRECISION, valueScale, Math.Rounding.Ceil);
-            if (_previewRedeem(balance) + rounding + waiting < h.values[i]) {
+            if (_previewRedeem(balance) + rounding < h.values[i]) {
                 _fail(string.concat(label, " lowered another actor's redemption value"));
             }
+        }
+    }
+
+    /// @dev Whether the next checkpoint would charge a fee, including one too large to mint.
+    function _feePending() internal view returns (bool) {
+        try fees.previewAccruedFees() returns (FeePreview memory accrued) {
+            return accrued.totalFeeEarnShares != 0;
+        } catch {
+            return true;
         }
     }
 

@@ -522,8 +522,14 @@ contract ProportionalEngineAccountingInvariantTest is EarnAccountingInvariantBas
         h.deposit(1.1e24, 1e18 + 1);
         h.gain(10_780);
         h.deposit(3799, 151e18);
+        // Actor seed 662 picks the handler's third actor.
+        address redeemer = makeAddr("actor2");
+        uint256 balance = earnShare.balanceOf(redeemer);
         h.redeem(662, 2485);
         assertEq(handler.violation(), "");
+        // The redeem ran and lifted the waiting accrual past one step, so the next checkpoint charges it.
+        assertEq(earnShare.balanceOf(redeemer), balance - 2485);
+        assertGt(fees.previewAccruedFees().totalFeeEarnShares, 0);
     }
 }
 
