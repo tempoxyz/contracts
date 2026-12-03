@@ -229,6 +229,7 @@ contract CoreMockEngine {
     /// @dev Advertised only when set before a vault installs this engine, which reads capabilities then.
     bool public feeValuationSupported;
     bool public isFeeValuationFresh = true;
+    bool public valueless;
     mapping(address => uint256) public balanceOf;
 
     constructor(CoreMockToken asset_, uint8 decimals_) {
@@ -269,6 +270,11 @@ contract CoreMockEngine {
     function setFeeValuation(bool supported, bool fresh) external {
         feeValuationSupported = supported;
         isFeeValuationFresh = fresh;
+    }
+
+    /// @notice Values every share count at zero, as an impaired venue would.
+    function setValueless(bool v) external {
+        valueless = v;
     }
 
     function mintShares(address to, uint256 shares) external {
@@ -325,7 +331,7 @@ contract CoreMockEngine {
     }
 
     function valueOf(uint256 shares) external view returns (uint256) {
-        return shares == 0 ? 0 : shares + navGain;
+        return shares == 0 || valueless ? 0 : shares + navGain;
     }
 
     function supportsInterface(bytes4 interfaceId) external view returns (bool) {
