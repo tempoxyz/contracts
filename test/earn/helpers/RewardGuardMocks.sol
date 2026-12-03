@@ -56,15 +56,18 @@ contract SilentRevertToken {
 
 interface IGuardMockToken {
     function mint(address to, uint256 amount) external;
+    function transfer(address to, uint256 amount) external returns (bool);
     function transferFrom(address from, address to, uint256 amount) external returns (bool);
 }
 
-/// @dev EarnVault surface for the reward distributor that mints and reports EarnShares independently.
+/// @dev EarnVault surface for the reward distributor that mints and reports EarnShares independently and can
+/// send part of the pulled assets back to the depositor.
 contract MisreportingRewardVault {
     address public immutable asset;
     address public immutable earnShare;
     uint256 public mintedShares;
     uint256 public reportedShares;
+    uint256 public returnedAssets;
 
     constructor(address asset_, address earnShare_) {
         asset = asset_;
@@ -76,8 +79,13 @@ contract MisreportingRewardVault {
         reportedShares = reported;
     }
 
+    function setReturnedAssets(uint256 amount) external {
+        returnedAssets = amount;
+    }
+
     function deposit(uint256 assets, address receiver, uint256) external returns (uint256) {
         IGuardMockToken(asset).transferFrom(msg.sender, address(this), assets);
+        if (returnedAssets != 0) IGuardMockToken(asset).transfer(msg.sender, returnedAssets);
         if (mintedShares != 0) IGuardMockToken(earnShare).mint(receiver, mintedShares);
         return reportedShares;
     }

@@ -990,4 +990,124 @@ contract EarnMerkleRewardDistributorTest is Test {
         distributor.publishRoot(1, nextRoot, 160 ether, keccak256("statement-2"));
         assertEq(distributor.rootTotalEntitlement(), 160 ether);
     }
+
+    function testConstructorRejectsVaultReportingCodelessAssetOrEarnShare() public {
+        address codeless = makeAddr("codeless");
+        MisreportingRewardVault codelessAsset = new MisreportingRewardVault(codeless, address(share));
+        MisreportingRewardVault codelessShare = new MisreportingRewardVault(address(asset), codeless);
+        MisreportingRewardVault bothCodeless = new MisreportingRewardVault(codeless, codeless);
+
+        // Either codeless token alone is refused: a call to it would succeed without doing anything.
+        vm.expectRevert(EarnMerkleRewardDistributor.InvalidEarnVault.selector);
+        this.deployDistributor(address(codelessAsset));
+        vm.expectRevert(EarnMerkleRewardDistributor.InvalidEarnVault.selector);
+        this.deployDistributor(address(codelessShare));
+        vm.expectRevert(EarnMerkleRewardDistributor.InvalidEarnVault.selector);
+        this.deployDistributor(address(bothCodeless));
+    }
+
+    function testConstructorRejectsAssetApprovalReturningFalse() public {
+        asset.setForceApproveFalse(true);
+        vm.expectRevert(EarnMerkleRewardDistributor.TokenCallFalse.selector);
+        this.deployDistributor(address(vault));
+    }
+
+    function testFundingRejectsZeroFunderAssetsAndMinimum() public {
+        (bytes32 root,,) = _twoLeafRoot(60 ether, 40 ether);
+        uint256 funderBalance = asset.balanceOf(funder);
+        vm.startPrank(owner);
+
+        vm.expectRevert(EarnMerkleRewardDistributor.ZeroAddress.selector);
+        distributor.fundAndPublishRoot(
+            keccak256("zero-funder"), 0, address(0), 100 ether, 100 ether, root, 100 ether, keccak256("statement")
+        );
+        vm.expectRevert(EarnMerkleRewardDistributor.ZeroAmount.selector);
+        distributor.fundAndPublishRoot(keccak256("zero-assets"), 0, funder, 0, 1, root, 0, keccak256("statement"));
+        // The mock vault would accept a zero minimum, so only the distributor's own check refuses it.
+        vm.expectRevert(EarnMerkleRewardDistributor.ZeroMinimumEarnShares.selector);
+        distributor.fundAndPublishRoot(
+            keccak256("zero-minimum"), 0, funder, 100 ether, 0, root, 100 ether, keccak256("statement")
+        );
+
+        vm.stopPrank();
+        assertEq(asset.balanceOf(funder), funderBalance);
+        assertEq(share.balanceOf(address(distributor)), 0);
+        assertEq(distributor.rootVersion(), 0);
+        assertEq(distributor.lastSettlementId(), bytes32(0));
+    }
+
+    function testFundingRejectsFailedOrFalsePull() public {
+        (bytes32 root,,) = _twoLeafRoot(60 ether, 40 ether);
+        address stranger = makeAddr("stranger");
+        asset.mint(stranger, 100 ether);
+
+        // A funder that granted no allowance makes the pull revert.
+        vm.prank(owner);
+        vm.expectRevert(EarnMerkleRewardDistributor.TokenCallFailed.selector);
+        distributor.fundAndPublishRoot(
+            keccak256("no-allowance"), 0, stranger, 100 ether, 100 ether, root, 100 ether, keccak256("statement")
+        );
+
+        // A pull returning false moved nothing, even though the distributor holds base asset the vault could take.
+        asset.mint(address(distributor), 100 ether);
+        asset.setFailTransferFrom(funder, true);
+        vm.prank(owner);
+        vm.expectRevert(EarnMerkleRewardDistributor.TokenCallFalse.selector);
+        distributor.fundAndPublishRoot(
+            keccak256("false-pull"), 0, funder, 100 ether, 100 ether, root, 100 ether, keccak256("statement")
+        );
+
+        assertEq(asset.balanceOf(stranger), 100 ether);
+        assertEq(asset.balanceOf(address(distributor)), 100 ether);
+        assertEq(share.balanceOf(address(distributor)), 0);
+        assertEq(distributor.rootVersion(), 0);
+    }
+
+    function testFundingRejectsRetainedAssetsAndMisreportedMint() public {
+        MisreportingRewardVault misreporting = new MisreportingRewardVault(address(asset), address(share));
+        EarnMerkleRewardDistributor guarded = this.deployDistributor(address(misreporting));
+        vm.prank(funder);
+        asset.approve(address(guarded), type(uint256).max);
+        uint256 funderBalance = asset.balanceOf(funder);
+
+        // The vault mints and reports in full but sends one unit of the pulled base asset back.
+        misreporting.setShares(100 ether, 100 ether);
+        misreporting.setReturnedAssets(1);
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(EarnMerkleRewardDistributor.UnexpectedRetainedAssets.selector, 0, 1));
+        guarded.fundAndPublishRoot(
+            keccak256("retained"), 0, funder, 100 ether, 100 ether, keccak256("root"), 100 ether, keccak256("statement")
+        );
+
+        // The vault keeps every asset but reports a mint other than the one measured.
+        misreporting.setReturnedAssets(0);
+        misreporting.setShares(100 ether, 99 ether);
+        vm.prank(owner);
+        vm.expectRevert(
+            abi.encodeWithSelector(EarnMerkleRewardDistributor.UnexpectedEarnShares.selector, 99 ether, 100 ether)
+        );
+        guarded.fundAndPublishRoot(
+            keccak256("misreported"), 0, funder, 100 ether, 1, keccak256("root"), 99 ether, keccak256("statement")
+        );
+
+        assertEq(asset.balanceOf(funder), funderBalance);
+        assertEq(share.balanceOf(address(guarded)), 0);
+        assertEq(guarded.rootVersion(), 0);
+    }
+
+    function testClaimRejectsZeroRecipientLeaf() public {
+        _fund(10 ether);
+        bytes32 zeroLeaf = distributor.leaf(aliceIndex, address(0), 10 ether);
+        vm.prank(owner);
+        distributor.publishRoot(0, zeroLeaf, 10 ether, keccak256("statement"));
+
+        vm.expectRevert(EarnMerkleRewardDistributor.ZeroAddress.selector);
+        distributor.claim(aliceIndex, address(0), 10 ether, new bytes32[](0));
+        assertEq(distributor.cumulativePaid(aliceIndex), 0);
+        assertEq(distributor.totalPaid(), 0);
+    }
+
+    function deployDistributor(address vault_) external returns (EarnMerkleRewardDistributor) {
+        return new EarnMerkleRewardDistributor(IEarnVault(vault_), treasury, campaignId, deadline, owner);
+    }
 }
