@@ -668,61 +668,37 @@
       "contract": "SingleZoneEarnRouter",
       "function": "SingleZoneEarnRouter._decodeRawFlow",
       "mutation": "GDL: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < 32) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: _tupleStart then rejects the same callback data with the same BadFlow error"
     },
     {
       "contract": "SingleZoneEarnRouter",
       "function": "SingleZoneEarnRouter._decodeRawFlow",
       "mutation": "ROR < -> <=: if (callbackData.length < 32) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: one-word callback data never fits the tuple head, so _tupleStart reverts with the same BadFlow error"
     },
     {
       "contract": "SingleZoneEarnRouter",
       "function": "SingleZoneEarnRouter._decodeRawFlow",
       "mutation": "ROR < -> <=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < 32) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: one word after the offset never fits the tuple head, so _tupleStart reverts with the same BadFlow error"
     },
     {
       "contract": "SingleZoneEarnRouter",
       "function": "SingleZoneEarnRouter._decodeRawFlow",
       "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < 32) revert BadFlow();",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: an offset equal to the length leaves no word, which the length check rejects with the same error"
     },
     {
       "contract": "SingleZoneEarnRouter",
       "function": "SingleZoneEarnRouter._swap",
       "mutation": "ROR <= -> <: if (outputBalanceAfter <= outputBalanceBefore) revert InsufficientOutput();",
-      "reason": "untested: no test hits the boundary value"
-    },
-    {
-      "contract": "SingleZoneEarnRouter",
-      "function": "SingleZoneEarnRouter._swap",
-      "mutation": "ROR == -> !=: bool checksInput = tokenIn == vaultAsset;",
-      "reason": "untested: no test fails with the replaced comparison"
-    },
-    {
-      "contract": "SingleZoneEarnRouter",
-      "function": "SingleZoneEarnRouter._tupleStart",
-      "mutation": "GDL: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < CALLBACK_DATA_HEAD) { revert BadFlow(); }",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
-    },
-    {
-      "contract": "SingleZoneEarnRouter",
-      "function": "SingleZoneEarnRouter._tupleStart",
-      "mutation": "LCR || -> &&: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < CALLBACK_DATA_HEAD) {",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
-    },
-    {
-      "contract": "SingleZoneEarnRouter",
-      "function": "SingleZoneEarnRouter._tupleStart",
-      "mutation": "ROR < -> <=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < CALLBACK_DATA_HEAD) {",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: an unchanged balance gives zero output, which the exact-output check rejects with the same error"
     },
     {
       "contract": "SingleZoneEarnRouter",
       "function": "SingleZoneEarnRouter._tupleStart",
       "mutation": "ROR > -> >=: if (tupleOffset > callbackData.length || callbackData.length - tupleOffset < CALLBACK_DATA_HEAD) {",
-      "reason": "untested: no test sends callback data with an out-of-range offset or length"
+      "reason": "equivalent: an offset equal to the length leaves no head, which the length check rejects with the same error"
     },
     {
       "contract": "SpenderTempoSpend",

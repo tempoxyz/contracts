@@ -8,7 +8,7 @@ import { ZONE_MESSENGER_ADDRESS } from "../../../src/interfaces/external/tempo/I
 import { SingleZoneEarnRouter } from "../../../src/earn/router/SingleZoneEarnRouter.sol";
 import { EarnRouterTestBase, IRouterPropAMMPool } from "../helpers/EarnRouterTestBase.sol";
 import { MemoMockToken } from "../helpers/PropAMMEngineMocks.sol";
-import { HostileEarnVault, MessengerRelay } from "./RouterHostileMocks.sol";
+import { HostileEarnVault, MessengerRelay, ShortPullPool } from "./RouterHostileMocks.sol";
 
 /// @dev The router's own checks against an EarnVault that ignores the caller's minimums, misreports its output
 ///      or calls back, and against bindings and callback data no honest deployment produces.
@@ -114,6 +114,78 @@ contract SingleZoneEarnRouterGuardsTest is EarnRouterTestBase {
         vm.prank(ZONE_MESSENGER_ADDRESS);
         vm.expectRevert(SingleZoneEarnRouter.BadFlow.selector);
         router.onWithdrawalReceived(ZONE_A, address(portalA), bytes32(0), address(assetA), uint128(ONE), data);
+    }
+
+    /// @dev A tuple head that runs past the callback data is rejected, even when the flow word fits.
+    function testCallbackWithATruncatedTupleHeadIsBadFlow() public {
+        bytes memory full = _callback(SingleZoneEarnRouter.Flow.Deposit, uint128(ONE), uint128(ONE), 0);
+        assetA.mint(address(router), ONE);
+        // The offset word and every whole word of the head short of its sixth member.
+        for (uint256 words = 2; words < 7; words++) {
+            bytes memory data = new bytes(words * 32);
+            for (uint256 i = 0; i < data.length; i++) {
+                data[i] = full[i];
+            }
+            vm.prank(ZONE_MESSENGER_ADDRESS);
+            vm.expectRevert(SingleZoneEarnRouter.BadFlow.selector);
+            router.onWithdrawalReceived(ZONE_A, address(portalA), bytes32(0), address(assetA), uint128(ONE), data);
+        }
+        assertEq(portalA.depositCount(), 0);
+        assertEq(assetA.balanceOf(address(router)), ONE);
+    }
+
+    /// @dev A tuple whose head is exactly the last six words of the callback data is complete: its return
+    ///      data may sit before it, as a negative relative offset that member reads accept.
+    function testCallbackWhoseTupleHeadEndsTheDataSettles() public {
+        bytes memory zoneReturn = _withoutFirstWord(
+            abi.encode(
+                SingleZoneEarnRouter.ZoneReturn({
+                    keyIndex: 1, encrypted: _encrypted(), refundRecipient: refundRecipient
+                })
+            )
+        );
+        bytes memory data = abi.encodePacked(
+            uint256(32 + zoneReturn.length),
+            zoneReturn,
+            uint256(SingleZoneEarnRouter.Flow.Deposit),
+            ONE,
+            ONE,
+            uint256(0),
+            ACTION_ID,
+            type(uint256).max - zoneReturn.length + 1
+        );
+        assetA.mint(address(router), ONE);
+
+        vm.prank(ZONE_MESSENGER_ADDRESS);
+        router.onWithdrawalReceived(ZONE_A, address(portalA), bytes32(0), address(assetA), uint128(ONE), data);
+
+        assertEq(portalA.depositCount(), 1);
+        assertEq(portalA.lastToken(), address(earnA));
+        assertEq(portalA.lastAmount(), ONE);
+        assertEq(portalA.lastRefundRecipient(), refundRecipient);
+        assertEq(assetA.balanceOf(address(router)), 0);
+    }
+
+    /// @dev A pool that leaves part of a redemption's vault-asset input with the router fails the redemption,
+    ///      even though it pays the full output.
+    function testRedeemRejectsAPoolThatLeavesVaultAssetsBehind() public {
+        ShortPullPool pool = new ShortPullPool(address(alternate), address(assetA), address(oracle));
+        router = new SingleZoneEarnRouter(ZONE_A, address(hostile), address(alternate), address(pool), CUSTOMER_ID);
+        earnA.mint(address(router), ONE);
+
+        vm.prank(ZONE_MESSENGER_ADDRESS);
+        vm.expectRevert(SingleZoneEarnRouter.ResidualBalance.selector);
+        router.onWithdrawalReceived(
+            ZONE_A,
+            address(portalA),
+            bytes32(0),
+            address(earnA),
+            uint128(ONE),
+            _callback(SingleZoneEarnRouter.Flow.Redeem, uint128(ONE), 0, uint128(ONE))
+        );
+        assertEq(earnA.balanceOf(address(router)), ONE);
+        assertEq(assetA.balanceOf(address(router)), 0);
+        assertEq(portalA.depositCount(), 0);
     }
 
     function testRejectsAZeroAmountAndAFlowPastRedeem() public {
@@ -242,5 +314,12 @@ contract SingleZoneEarnRouterGuardsTest is EarnRouterTestBase {
         bytes32 customerId
     ) external returns (address) {
         return address(new SingleZoneEarnRouter(zoneId, earnVault, privateAsset, pool, customerId));
+    }
+
+    function _withoutFirstWord(bytes memory data) private pure returns (bytes memory rest) {
+        rest = new bytes(data.length - 32);
+        for (uint256 i = 0; i < rest.length; i++) {
+            rest[i] = data[i + 32];
+        }
     }
 }
