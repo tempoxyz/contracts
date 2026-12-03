@@ -314,8 +314,10 @@ entry into a warning, and `update` drops it. Seed another contract with
 Solidity tests mirror the `src/` domains under `test/`: `core/`, `engines/<kind>/`, `router/`,
 `rewards/`, and the `gas/` benchmarks, with shared mocks in `helpers/` and the PropAMM fixture in
 `fixtures/propamm/`. Fee-enabled and async EarnVault stateful invariants are in
-`test/earn/core/EarnVaultInvariant.t.sol`, and the [core invariant map](../earn/architecture/system.md#enforcing-tests)
-lists the tests that assert each core invariant.
+`test/earn/core/EarnVaultInvariant.t.sol`; `test/earn/core/EarnVaultAccountingInvariant.t.sol` runs the
+shared fee, accounting and fair-value model with several depositors over each engine kind; and the
+[core invariant map](../earn/architecture/system.md#enforcing-tests) lists the tests that assert each
+core invariant.
 
 E2E cases live in [`e2e/modules/`](../../e2e/modules/), with per-engine behavior in `e2e/engines/`;
 `pnpm -s e2e:local -- --list` lists them. Run a local group with

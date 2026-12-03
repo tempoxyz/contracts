@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
-// Accounting invariants with several depositors over real EarnVault and EarnFees, on the proportional test engine,
-// the HoldEngine, the PropAMMEngine against its test venue and the UpshiftEngine against its test vault.
+// Accounting and fair-value invariants with several depositors over real EarnVault and EarnFees, on the proportional
+// test engine, the HoldEngine, the PropAMMEngine against its test venue, the UpshiftEngine against its test vault and
+// the VedaEngine against its test venue, whose queue adds async requests, settlements and cancellations.
 import { Test } from "forge-std/Test.sol";
 import { StdInvariant } from "forge-std/StdInvariant.sol";
 import { EarnFees } from "../../../src/earn/core/EarnFees.sol";
@@ -10,11 +11,22 @@ import { EarnVault } from "../../../src/earn/core/EarnVault.sol";
 import { HoldEngine } from "../../../src/earn/engines/hold/HoldEngine.sol";
 import { PropAMMEngine } from "../../../src/earn/engines/propamm/PropAMMEngine.sol";
 import { UpshiftEngine } from "../../../src/earn/engines/upshift/UpshiftEngine.sol";
+import { VedaEngine } from "../../../src/earn/engines/veda/VedaEngine.sol";
+import { VedaPeripheryRegistry } from "../../../src/earn/engines/veda/VedaPeripheryRegistry.sol";
+import { IEarnEngine } from "../../../src/interfaces/earn/engines/IEarnEngine.sol";
+import { IAccountant } from "../../../src/interfaces/external/veda/IAccountant.sol";
+import { IBoringQueue } from "../../../src/interfaces/external/veda/IBoringQueue.sol";
+import { IBoringVault } from "../../../src/interfaces/external/veda/IBoringVault.sol";
+import { ITeller } from "../../../src/interfaces/external/veda/ITeller.sol";
+import { IVedaPeripheryRegistry } from "../../../src/interfaces/external/veda/IVedaPeripheryRegistry.sol";
+import { VedaRedeemRequest } from "../../../src/interfaces/external/veda/VedaTypes.sol";
+import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { CoreMockToken } from "../helpers/EarnVaultMocks.sol";
 import { EarnVaultTestDeployer } from "../helpers/EarnVaultTestDeployer.sol";
 import { EarnAccountingHandler, IAccountingToken, accountingFeeConfig } from "../helpers/EarnAccountingHandler.sol";
 import { PropAMMTestOracle, PropAMMTestToken, PropAMMTestVenue } from "../helpers/PropAMMEngineMocks.sol";
 import { MockUpshiftShareToken, MockUpshiftVault } from "../helpers/UpshiftEngineMocks.sol";
+import { MockAccountant, MockAsset, MockBoringVault, MockQueue, MockTeller } from "../helpers/VedaEngineMocks.sol";
 import { ProportionalMockEngine } from "./EarnVaultInvariant.t.sol";
 
 address constant ACCOUNTING_OPERATOR = address(0xAD);
@@ -138,6 +150,12 @@ contract PropAMMAccountingHandler is EarnAccountingHandler {
         return 2;
     }
 
+    /// @dev An exit sells base the engine values at the floored oracle price, and the carried credit, below three
+    ///      quote units here, adds to the sale.
+    function _exitSlack() internal pure override returns (uint256) {
+        return 3;
+    }
+
     function _afterWarp() internal override {
         oracle.set(oracle.price(), block.timestamp);
     }
@@ -208,6 +226,208 @@ contract UpshiftAccountingHandler is EarnAccountingHandler {
     }
 }
 
+contract VedaAccountingHandler is EarnAccountingHandler {
+    address internal constant SOLVER = address(0x5017E5);
+
+    MockAsset internal immutable token;
+    MockBoringVault internal immutable venue;
+    MockAccountant internal immutable accountant;
+    MockQueue internal immutable queue;
+    VedaEngine internal immutable veda;
+    address internal immutable engineOwner;
+
+    bytes32[] internal requests;
+    /// @dev Each open request's requester, who is also its receiver, and the venue shares it queued.
+    mapping(bytes32 => address) internal requester;
+    mapping(bytes32 => uint256) internal queued;
+    uint256 public openRequests;
+    uint256 public queuedVenueShares;
+
+    constructor(
+        EarnVault core_,
+        MockAsset asset_,
+        MockBoringVault venue_,
+        MockAccountant accountant_,
+        MockQueue queue_,
+        address engineOwner_
+    )
+        EarnAccountingHandler(
+            core_, IAccountingToken(address(asset_)), ACCOUNTING_FIXED_A, ACCOUNTING_FIXED_B, ACCOUNTING_EXCESS
+        )
+    {
+        token = asset_;
+        venue = venue_;
+        accountant = accountant_;
+        queue = queue_;
+        veda = VedaEngine(core_.engine());
+        engineOwner = engineOwner_;
+    }
+
+    function _maxDeposit() internal pure override returns (uint256) {
+        return 1e15;
+    }
+
+    /// @dev Yield and loss move the reported rate within 0.5 to 3.
+    function _gain(uint256 seed) internal override returns (bool) {
+        uint256 rate = accountant.rate();
+        if (rate >= 3e6) return false;
+        _setRate(bound(seed, rate + 1, 3e6));
+        return true;
+    }
+
+    function _lose(uint256 seed) internal override returns (bool) {
+        uint256 rate = accountant.rate();
+        if (rate <= 5e5) return false;
+        _setRate(bound(seed, 5e5, rate - 1));
+        return true;
+    }
+
+    /// @dev The accountant reports again, as it does on schedule, so deposits and fee valuation stay fresh.
+    function _afterWarp() internal override {
+        accountant.setRate(accountant.rate());
+    }
+
+    /// @dev An amount too small to mint a venue share, or a redemption worth nothing, is refused, and so is a deposit
+    ///      while the rate report is stale.
+    function _engineAllows(bytes memory reason) internal pure override returns (bool) {
+        return bytes4(reason) == VedaEngine.NoVenueSharesReceived.selector
+            || bytes4(reason) == VedaEngine.StaleAccountantRate.selector
+            || keccak256(reason) == keccak256(abi.encodeWithSignature("Error(string)", "MIN_ASSETS"));
+    }
+
+    /// @dev Lets the rate report go stale, so requests record no fee snapshot and cancellations charge nothing until
+    ///      the next report.
+    function goStale() external {
+        vm.warp(block.timestamp + 1 days + 1);
+    }
+
+    /// @dev Files an async request to the requester, or with keepUnit for all but one unit of its EarnShare, which can
+    ///      leave a pool whose value rounds down for a cancellation to re-enter. The queued venue shares are worth at
+    ///      most the burned EarnShare's share of the assets, and the others keep their value.
+    function requestRedeem(uint256 actorSeed, uint256 shares, bool keepUnit) external {
+        address actor = _actor(actorSeed);
+        uint256 balance = earnShare.balanceOf(actor);
+        if (balance == 0 || (keepUnit && balance == 1)) return;
+        shares = keepUnit ? balance - 1 : bound(shares, 1, balance);
+        _modeledCheckpoint();
+        (uint256 a0, uint256 s0, uint256 c0) = _snapshot();
+        Holdings memory h = _holdings(actor);
+        uint256 queuedBefore = venue.balanceOf(address(queue));
+        bytes memory data = abi.encode(
+            VedaRedeemRequest({ assetOut: address(token), discountBps: 0, secondsToDeadline: 3600, minQueuedAssets: 1 })
+        );
+        vm.prank(actor);
+        try core.requestRedeem(shares, data, actor) returns (bytes32 requestId) {
+            uint256 venueShares = venue.balanceOf(address(queue)) - queuedBefore;
+            requests.push(requestId);
+            requester[requestId] = actor;
+            queued[requestId] = venueShares;
+            openRequests += 1;
+            queuedVenueShares += venueShares;
+            if (IEarnEngine(engine).valueOf(venueShares) > Math.mulDiv(a0, shares, s0, Math.Rounding.Ceil)) {
+                _fail("request queued more than the burned EarnShare was worth");
+            }
+        } catch (bytes memory reason) {
+            _expect(reason);
+            return;
+        }
+        _afterPrincipalAction(a0, s0, c0, "requestRedeem");
+        _checkOthers(h, "requestRedeem");
+    }
+
+    /// @dev Cancels an open request. The re-entry, its fee included, is priced at the active pool's value per
+    ///      EarnShare, so the receiver's EarnShare is worth at most the returned venue shares and the others keep their
+    ///      value; and with no yield since, the returned principal leaves nothing for the next checkpoint to charge.
+    function cancelRedeem(uint256 seed) external {
+        bytes32 requestId = _openRequest(seed);
+        if (requestId == bytes32(0)) return;
+        address actor = requester[requestId];
+        _modeledCheckpoint();
+        (uint256 a0, uint256 s0, uint256 c0) = _snapshot();
+        Holdings memory h = _holdings(actor);
+        uint256[3] memory remaindersBefore = _remainders();
+        vm.prank(actor);
+        try core.cancelRedeem(requestId, 1) { }
+        catch (bytes memory reason) {
+            _expect(reason);
+            return;
+        }
+        uint256 returned = queued[requestId];
+        _close(requestId);
+        (uint256 a1, uint256 s1, uint256 c1) = _snapshot();
+        // A charged cancellation shares each slot's carried remainder with active checkpoints, so the ledger
+        // follows the carry it leaves.
+        uint256[3] memory remaindersAfter = _remainders();
+        uint8[3] memory slots = [0, 1, 4];
+        for (uint256 i = 0; i < 3; i++) {
+            owedBps[slots[i]] = owedBps[slots[i]] - remaindersBefore[i] + remaindersAfter[i];
+        }
+        uint256 reentered = earnShare.balanceOf(actor) - h.shares;
+        if (Math.mulDiv(reentered, a1, s1) > IEarnEngine(engine).valueOf(returned)) {
+            _fail("cancellation re-entered more than the returned shares were worth");
+        }
+        _checkPrice(a0, s0, 0, "cancelRedeem");
+        _checkOthers(h, "cancelRedeem");
+        _modeledCheckpoint();
+        if (fees.totalClaimableEarnShares() != c1) _fail("cancellation left returned principal chargeable");
+    }
+
+    /// @dev Settles an open request through the queue and the engine owner's recovery path. The requester receives
+    ///      the queued payout and the active pool is untouched.
+    function settle(uint256 seed) external {
+        bytes32 requestId = _openRequest(seed);
+        if (requestId == bytes32(0)) return;
+        address actor = requester[requestId];
+        (uint256 a0, uint256 s0,) = _snapshot();
+        Holdings memory h = _holdings(actor);
+        uint256 payout = queue.getOnChainWithdraw(requestId).amountOfAssets;
+        queue.solveExternally(requestId, token, SOLVER);
+        bytes32[] memory ids = new bytes32[](1);
+        ids[0] = requestId;
+        vm.prank(engineOwner);
+        try veda.recoverExternalSettlement(ids) { }
+        catch (bytes memory reason) {
+            _record(reason);
+            return;
+        }
+        _close(requestId);
+        if (asset.balanceOf(actor) != h.cash + payout) _fail("settlement paid another amount");
+        (uint256 a1, uint256 s1,) = _snapshot();
+        if (a1 != a0 || s1 != s0) _fail("settlement moved the active pool");
+        _checkOthers(h, "settle");
+    }
+
+    /// @dev Moves the reported rate and tops up the venue so every venue share can exit at it.
+    function _setRate(uint256 rate) private {
+        accountant.setRate(rate);
+        uint256 owed = Math.mulDiv(venue.totalSupply(), rate, 1e6, Math.Rounding.Ceil);
+        uint256 held = token.balanceOf(address(venue));
+        if (owed > held) token.mint(address(venue), owed - held);
+    }
+
+    function _remainders() private view returns (uint256[3] memory remainders) {
+        uint64 configId = fees.currentFeeConfigId();
+        remainders = [fees.feeRemainder(configId, 0), fees.feeRemainder(configId, 1), fees.feeRemainder(configId, 4)];
+    }
+
+    function _close(bytes32 requestId) private {
+        requester[requestId] = address(0);
+        openRequests -= 1;
+        queuedVenueShares -= queued[requestId];
+    }
+
+    function _openRequest(uint256 seed) private view returns (bytes32) {
+        uint256 count = requests.length;
+        if (count == 0) return bytes32(0);
+        uint256 start = seed % count;
+        for (uint256 i = 0; i < count; i++) {
+            bytes32 requestId = requests[(start + i) % count];
+            if (requester[requestId] != address(0)) return requestId;
+        }
+        return bytes32(0);
+    }
+}
+
 abstract contract EarnAccountingInvariantBase is StdInvariant, Test {
     EarnVault internal core;
     EarnFees internal fees;
@@ -220,11 +440,16 @@ abstract contract EarnAccountingInvariantBase is StdInvariant, Test {
 
     /// @param exactWithdraw Whether the engine supports exact withdrawal; without it its actions are left out.
     function _target(EarnAccountingHandler handler_, bool exactWithdraw) internal {
+        _target(handler_, exactWithdraw, new bytes4[](0));
+    }
+
+    /// @param extra The engine handler's own actions.
+    function _target(EarnAccountingHandler handler_, bool exactWithdraw, bytes4[] memory extra) internal {
         handler = handler_;
         core = handler_.core();
         fees = handler_.fees();
         earnShare = handler_.earnShare();
-        bytes4[] memory all = new bytes4[](11);
+        bytes4[] memory all = new bytes4[](12);
         all[0] = EarnAccountingHandler.deposit.selector;
         all[1] = EarnAccountingHandler.redeem.selector;
         all[2] = EarnAccountingHandler.roundTripRedeem.selector;
@@ -234,12 +459,16 @@ abstract contract EarnAccountingInvariantBase is StdInvariant, Test {
         all[6] = EarnAccountingHandler.warp.selector;
         all[7] = EarnAccountingHandler.checkpoint.selector;
         all[8] = EarnAccountingHandler.claim.selector;
-        all[9] = EarnAccountingHandler.withdrawExact.selector;
-        all[10] = EarnAccountingHandler.roundTripWithdraw.selector;
-        uint256 count = exactWithdraw ? 11 : 9;
-        bytes4[] memory selectors = new bytes4[](count);
+        all[9] = EarnAccountingHandler.exitInTurn.selector;
+        all[10] = EarnAccountingHandler.withdrawExact.selector;
+        all[11] = EarnAccountingHandler.roundTripWithdraw.selector;
+        uint256 count = exactWithdraw ? 12 : 10;
+        bytes4[] memory selectors = new bytes4[](count + extra.length);
         for (uint256 i = 0; i < count; i++) {
             selectors[i] = all[i];
+        }
+        for (uint256 i = 0; i < extra.length; i++) {
+            selectors[count + i] = extra[i];
         }
         targetContract(address(handler_));
         targetSelector(FuzzSelector({ addr: address(handler_), selectors: selectors }));
@@ -344,5 +573,49 @@ contract UpshiftEngineAccountingInvariantTest is EarnAccountingInvariantBase {
         // The handler reports NAV after each warp as the vault's operator.
         UpshiftAccountingHandler handler_ = new UpshiftAccountingHandler(vault, asset, upshift);
         _target(handler_, false);
+    }
+}
+
+contract VedaEngineAccountingInvariantTest is EarnAccountingInvariantBase {
+    MockBoringVault private venue;
+    MockQueue private queue;
+    VedaAccountingHandler private vedaHandler;
+
+    function setUp() public {
+        vm.warp(1_800_000_000);
+        MockAsset asset = new MockAsset();
+        venue = new MockBoringVault(address(asset), 6);
+        MockAccountant accountant = new MockAccountant(venue, address(asset));
+        MockTeller teller = new MockTeller(venue, accountant, address(asset));
+        queue = new MockQueue(venue, accountant);
+        VedaPeripheryRegistry registry = new VedaPeripheryRegistry(IBoringVault(address(venue)), address(asset));
+        registry.setVedaPeriphery(
+            ITeller(address(teller)), IBoringQueue(address(queue)), IAccountant(address(accountant))
+        );
+        VedaEngine engine =
+            new VedaEngine(IVedaPeripheryRegistry(address(registry)), address(this), 1 days, "Veda USD", "vUSD");
+        registry.bindEngine(address(engine));
+        CoreMockToken share = new CoreMockToken("Earn USD", "eUSD", 6);
+        EarnVault vault = EarnVaultTestDeployer.deploy(
+            address(engine),
+            address(share),
+            ACCOUNTING_OPERATOR,
+            accountingFeeConfig(ACCOUNTING_FIXED_A, ACCOUNTING_FIXED_B, ACCOUNTING_EXCESS)
+        );
+        engine.initializeEarnVault(address(vault));
+        // The handler settles requests through the engine owner's recovery path.
+        vedaHandler = new VedaAccountingHandler(vault, asset, venue, accountant, queue, address(this));
+        bytes4[] memory extra = new bytes4[](4);
+        extra[0] = VedaAccountingHandler.requestRedeem.selector;
+        extra[1] = VedaAccountingHandler.cancelRedeem.selector;
+        extra[2] = VedaAccountingHandler.settle.selector;
+        extra[3] = VedaAccountingHandler.goStale.selector;
+        _target(vedaHandler, true, extra);
+    }
+
+    /// @dev Open requests stay backed: the queue holds exactly the venue shares they queued.
+    function invariant_queueHoldsOpenRequestShares() public view {
+        assertEq(venue.balanceOf(address(queue)), vedaHandler.queuedVenueShares());
+        assertEq(core.openRedeemRequestCount(), vedaHandler.openRequests());
     }
 }
