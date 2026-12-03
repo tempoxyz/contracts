@@ -663,9 +663,10 @@ contract ZoneRouter is IWithdrawalReceiver {
 
     /// @dev The calldata position of the callback's tuple, once its head of headSize bytes fits.
     function _tupleStart(bytes calldata callbackData, uint256 headSize) private pure returns (uint256 tuple) {
-        // Member reads bound offsets by the end of msg.data. The callback data is the last argument, so it
-        // ends msg.data exactly when its length is whole words, as abi.encode output is; requiring that
-        // keeps every read inside the callback data, as abi.decode does.
+        // Member reads bound offsets only by the end of msg.data. The callback data is the last argument, so it
+        // ends msg.data exactly when its length is whole words, as abi.encode output is; requiring that keeps
+        // every read from running past the callback data. Unlike abi.decode, a member offset may point back
+        // before the tuple, even before the callback data; the sender encodes every member either way.
         uint256 start;
         assembly {
             start := callbackData.offset
