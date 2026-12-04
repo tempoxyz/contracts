@@ -595,7 +595,8 @@ contract EarnVaultAsyncTest is Test {
 
     /// @dev Fees switched on while the engine valued the pool at zero leave a zero high-water mark, so a request
     ///      filed then snapshots a zero high-water value and every unit its shares are worth at cancellation is
-    ///      accrual. A full fixed fee then takes the whole re-entry, and the cancellation reverts before minting.
+    ///      accrual. A full fixed fee then takes the whole re-entry, so the cancellation mints it all to EarnFees,
+    ///      leaves the receiver nothing, and reverts, rolling the fee mint back.
     function testCancellationRevertsWhenFeesTakeTheWholeReentry() public {
         address feeRecipient = address(0xFEE);
         _deposit(10 ether);
