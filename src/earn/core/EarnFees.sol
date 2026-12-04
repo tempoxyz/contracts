@@ -40,13 +40,16 @@ interface IEarnVaultFeeContext {
 /// @custom:invariant totalClaimableEarnShares() == sumClaimable
 /// @custom:invariant _totalClaimableEarnShares == 0 || _totalClaimableEarnShares == sumClaimable + 1
 /// @custom:invariant _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)
+/// @dev Claims exist only after initialization, so the transfer in {claim} is known to run under its lock.
+/// @custom:invariant _totalClaimableEarnShares != 0 ==> initialized
 /// @dev Solvency: recorded fee EarnShare grows only by what the vault mints or re-enters here (`accrueFees`,
 ///      `settleCancelledRedeem`) and shrinks only by what `claim` transfers out.
 ///      Not proved: `totalClaimableEarnShares` is at most this contract's EarnShare balance; it rests on the vault
 ///      minting exactly each checkpoint's `totalFeeEarnShares` and each cancelled request's re-entry EarnShare
 ///      here, which this contract cannot observe.
 ///      Not proved: each recipient's `claimableEarnShares` is at most `totalClaimableEarnShares` (a sum over the
-///      mapping, which only the `sumClaimable` ghost tracks).
+///      mapping, which only the `sumClaimable` ghost tracks). The bound alone is not inductive: one recipient's
+///      claim lowers the total below what it bounds for another.
 /// @custom:invariant !initialized ==> (_currentFeeConfigId == 0 && earnVault == address(0))
 /// @custom:invariant earnVault != address(0) ==> (_currentFeeConfigId >= 1 && initialized)
 /// @custom:invariant _specWithinFeeBounds(_currentFeeConfigId)
@@ -290,6 +293,8 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures (!_specFeesActive() || feeBaselinesPending) ==> EarnFeeMath.chargesNothing(result) && result.activeAssets == 0
     /// @custom:ensures result.totalFeeAssets <= result.positiveAccrualAssets
     /// @custom:ensures result.totalFeeEarnShares == EarnFeeMath.allocatedFeeEarnShares(result)
+    /// @dev Not proved: the verifier does not finish this function within its time limit. At each call to a helper
+    ///      with a contract it asks whether the reentrancy lock is held, and that query runs to the solver timeout.
     function previewAccruedFees() public view returns (FeePreview memory result) {
         if (!_feesActive()) return result;
         if (feeBaselinesPending || !_feeValuationFresh()) return result;
@@ -381,6 +386,7 @@ contract EarnFees is IEarnFees {
     ///      configurations they settle under stay as they were. Not proved: yield earned before the change is
     ///      charged under the old configuration; the paired vault checkpoints (`accrueFees`) in the same call
     ///      before installing a configuration, which this contract cannot observe.
+    ///      Not proved: the verifier does not finish this function within its time limit, as for {previewAccruedFees}.
     function setFeeConfig(FeeConfig calldata config) external onlyEarnVault returns (uint64 configId) {
         _validateFeeConfig(config);
 
@@ -619,9 +625,10 @@ contract EarnFees is IEarnFees {
     /// @notice A recipient claims its own recorded fee EarnShare to any receiver but zero, this contract or the vault.
     /// @custom:ensures to != address(0) && to != address(this) && to != old(earnVault) && earnShares != 0
     /// @custom:ensures !old(_entered) && !_entered
-    /// Not proved: the assert that `totalClaimableEarnShares` drops by exactly `earnShares`. It needs the claim to be
-    /// at most the total, which rests on the per-recipient bound the contract notes leave unproved.
+    /// Not proved: the first assert, that a recipient's claim is at most the total (the per-recipient bound the
+    /// contract notes leave unproved). The asserts after it rest on it.
     function claim(address to, uint256 earnShares) external nonReentrant {
+        /// @custom:assert claimableEarnShares(msg.sender) <= totalClaimableEarnShares()
         if (to == address(0) || to == address(this) || to == earnVault) revert InvalidFeeClaimReceiver();
         if (earnShares == 0) revert ZeroAmount();
         uint256 stored = _claimableEarnShares[msg.sender];

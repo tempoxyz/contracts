@@ -1081,8 +1081,10 @@
           "status": "unsupported"
         },
         "EarnFees.claim": {
-          "messages": [],
-          "status": "timeout"
+          "messages": [
+            "assertion failed: claimableEarnShares(msg.sender) <= totalClaimableEarnShares()"
+          ],
+          "status": "unknown"
         },
         "EarnFees.previewAccruedFees": {
           "messages": [],
@@ -1434,6 +1436,7 @@
           "postcondition not satisfied: slot == 4 ==> _specSlot(result, 4) == remainder"
         ],
         "EarnFees.accrueFees": [
+          "contract invariant not preserved: _totalClaimableEarnShares != 0 ==> initialized",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 || _totalClaimableEarnShares == sumClaimable + 1",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
@@ -1448,12 +1451,14 @@
           "precondition of `_accrueFees` not satisfied: _feeConfigs[_currentFeeConfigId].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS"
         ],
         "EarnFees.claim": [
+          "assertion failed: claimableEarnShares(msg.sender) <= totalClaimableEarnShares()",
           "assertion failed: claimableEarnShares(msg.sender) == old(claimableEarnShares(msg.sender)) - earnShares",
           "assertion failed: earnVault == old(earnVault) && earnShare == old(earnShare) && _currentFeeConfigId == old(_currentFeeConfigId)",
           "assertion failed: forall address a :: a != msg.sender ==> claimableEarnShares(a) == old(claimableEarnShares(a))",
           "assertion failed: totalClaimableEarnShares() == old(totalClaimableEarnShares()) - earnShares",
           "contract invariant must hold before an external call (reentrancy): !initialized ==> (_currentFeeConfigId == 0 && earnVault == address(0))",
           "contract invariant must hold before an external call (reentrancy): _specWithinFeeBounds(_currentFeeConfigId)",
+          "contract invariant must hold before an external call (reentrancy): _totalClaimableEarnShares != 0 ==> initialized",
           "contract invariant must hold before an external call (reentrancy): _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
           "contract invariant must hold before an external call (reentrancy): _totalClaimableEarnShares == 0 || _totalClaimableEarnShares == sumClaimable + 1",
           "contract invariant must hold before an external call (reentrancy): earnVault != address(0) ==> (_currentFeeConfigId >= 1 && initialized)",
@@ -1463,6 +1468,7 @@
           "contract invariant must hold before an external call (reentrancy): totalClaimableEarnShares() == sumClaimable",
           "contract invariant not preserved: !initialized ==> (_currentFeeConfigId == 0 && earnVault == address(0))",
           "contract invariant not preserved: _specWithinFeeBounds(_currentFeeConfigId)",
+          "contract invariant not preserved: _totalClaimableEarnShares != 0 ==> initialized",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 || _totalClaimableEarnShares == sumClaimable + 1",
           "contract invariant not preserved: earnVault != address(0) ==> (_currentFeeConfigId >= 1 && initialized)",
@@ -1496,6 +1502,7 @@
         "EarnFees.constructor": [
           "contract invariant not established by constructor: !initialized ==> (_currentFeeConfigId == 0 && earnVault == address(0))",
           "contract invariant not established by constructor: _specWithinFeeBounds(_currentFeeConfigId)",
+          "contract invariant not established by constructor: _totalClaimableEarnShares != 0 ==> initialized",
           "contract invariant not established by constructor: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
           "contract invariant not established by constructor: _totalClaimableEarnShares == 0 || _totalClaimableEarnShares == sumClaimable + 1",
           "contract invariant not established by constructor: earnVault != address(0) ==> (_currentFeeConfigId >= 1 && initialized)",
@@ -1559,6 +1566,7 @@
         "EarnFees.initialize": [
           "contract invariant not preserved: !initialized ==> (_currentFeeConfigId == 0 && earnVault == address(0))",
           "contract invariant not preserved: _specWithinFeeBounds(_currentFeeConfigId)",
+          "contract invariant not preserved: _totalClaimableEarnShares != 0 ==> initialized",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
           "contract invariant not preserved: earnVault != address(0) ==> (_currentFeeConfigId >= 1 && initialized)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
@@ -1665,6 +1673,7 @@
           "`_previewPendingFees` gets a storage argument and may run outside code, which could change that storage before it is written back (storage parameters are modelled as copies)"
         ],
         "EarnFees.settleFees": [
+          "contract invariant not preserved: _totalClaimableEarnShares != 0 ==> initialized",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 || _totalClaimableEarnShares == sumClaimable + 1",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
@@ -1709,6 +1718,7 @@
           "@custom:ghost uint256 sumClaimable",
           "@custom:invariant !initialized ==> (_currentFeeConfigId == 0 && earnVault == address(0))",
           "@custom:invariant _specWithinFeeBounds(_currentFeeConfigId)",
+          "@custom:invariant _totalClaimableEarnShares != 0 ==> initialized",
           "@custom:invariant _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
           "@custom:invariant _totalClaimableEarnShares == 0 || _totalClaimableEarnShares == sumClaimable + 1",
           "@custom:invariant earnVault != address(0) ==> (_currentFeeConfigId >= 1 && initialized)",
@@ -2220,11 +2230,12 @@
           "@custom:ensures totalClaimableEarnShares() == old(totalClaimableEarnShares()) + feeEarnShares"
         ],
         "EarnFees.claim": [
+          "@custom:assert claimableEarnShares(msg.sender) <= totalClaimableEarnShares()",
           "@custom:assert claimableEarnShares(msg.sender) == old(claimableEarnShares(msg.sender)) - earnShares",
           "@custom:assert earnVault == old(earnVault) && earnShare == old(earnShare) && _currentFeeConfigId == old(_currentFeeConfigId)",
           "@custom:assert forall address a :: a != msg.sender ==> claimableEarnShares(a) == old(claimableEarnShares(a))",
           "@custom:assert totalClaimableEarnShares() == old(totalClaimableEarnShares()) - earnShares",
-          "@custom:ensures !old(_entered) && !_entered Not proved: the assert that `totalClaimableEarnShares` drops by exactly `earnShares`. It needs the claim to be at most the total, which rests on the per-recipient bound the contract notes leave unproved.",
+          "@custom:ensures !old(_entered) && !_entered Not proved: the first assert, that a recipient's claim is at most the total (the per-recipient bound the contract notes leave unproved). The asserts after it rest on it.",
           "@custom:ensures to != address(0) && to != address(this) && to != old(earnVault) && earnShares != 0",
           "@custom:ghost sumClaimable = sumClaimable - earnShares"
         ],
