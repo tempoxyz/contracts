@@ -43,6 +43,8 @@ import { MerkleProof } from "@openzeppelin/contracts/utils/cryptography/MerklePr
 /// @custom:ghost uint256 heldShares
 /// Ghost flag set once returnUnspent ends the campaign and sends the remaining inventory to the treasury.
 /// @custom:ghost bool unspentReturned
+/// Ghost of one pushBatch call: the batch position that last paid each leaf index.
+/// @custom:frame-ghost mapping(uint256 => uint256) pushedAt
 /// Solvency: until the campaign's inventory is returned, the modelled inventory covers everything the
 /// published root still owes (rootTotalEntitlement - totalPaid).
 /// @custom:invariant !unspentReturned ==> _rootTotalEntitlement - _totalPaid <= heldShares
@@ -306,7 +308,8 @@ contract EarnMerkleRewardDistributor is Ownable2Step {
     /// @custom:ensures _totalPaid == old(_totalPaid) + paidEarnShares
     /// cumulativePaid never decreases, and only batch indexes change, each to one of its leaf amounts.
     /// @custom:ensures forall uint256 x :: cumulativePaid(x) >= old(cumulativePaid(x))
-    /// @custom:ensures forall uint256 x :: cumulativePaid(x) != old(cumulativePaid(x)) ==> (exists uint256 j :: j < indexes.length && indexes[j] == x && cumulativeAmounts[j] == cumulativePaid(x))
+    /// Batch entry j = pushedAt[x] paid each changed index, so some j < indexes.length carries x and its new amount.
+    /// @custom:ensures forall uint256 x :: cumulativePaid(x) != old(cumulativePaid(x)) ==> pushedAt[x] < indexes.length && indexes[pushedAt[x]] == x && cumulativeAmounts[pushedAt[x]] == cumulativePaid(x)
     /// Every entry is paid or skipped; a stale version or a paused campaign is refused.
     /// @custom:ensures paidCount + skippedCount == indexes.length && old(rootVersion) == expectedRootVersion
     /// @custom:ensures !old(paused)
@@ -351,7 +354,8 @@ contract EarnMerkleRewardDistributor is Ownable2Step {
         /// @custom:invariant rootVersion == 0 <==> statementHash == bytes32(0)
         /// @custom:invariant rootVersion == 0 ==> _rootTotalEntitlement == 0
         /// @custom:invariant forall uint256 x :: cumulativePaid(x) >= old(cumulativePaid(x))
-        /// @custom:invariant forall uint256 x :: cumulativePaid(x) != old(cumulativePaid(x)) ==> (exists uint256 j :: j < i && indexes[j] == x && cumulativeAmounts[j] == cumulativePaid(x))
+        /// Each changed index names the batch position that paid it, the witness for the postcondition.
+        /// @custom:invariant forall uint256 x :: cumulativePaid(x) != old(cumulativePaid(x)) ==> pushedAt[x] < i && indexes[pushedAt[x]] == x && cumulativeAmounts[pushedAt[x]] == cumulativePaid(x)
         for (uint256 i; i < length; ++i) {
             /// @custom:ghost minTotal = _rootTotalEntitlement
             uint256 index = indexes[i];
@@ -380,6 +384,7 @@ contract EarnMerkleRewardDistributor is Ownable2Step {
                         skip = true;
                     } else {
                         /// @custom:assert paidBefore <= minTotal && minTotal <= _rootTotalEntitlement
+                        /// @custom:ghost pushedAt[index] = i
                         _recordPayout(index, cumulativeAmount, paidBefore + amount);
                         paidCount += 1;
                         paidEarnShares += amount;
@@ -499,6 +504,10 @@ contract EarnMerkleRewardDistributor is Ownable2Step {
     /// @custom:ensures cumulativePaid(index) == cumulativeAmount && _totalPaid == nextTotalPaid
     /// @custom:ensures cumulativeAmount <= _totalPaid
     /// @custom:ensures forall uint256 x :: x != index ==> cumulativePaid(x) == old(cumulativePaid(x))
+    /// The same frame by payout slot, which a quantifier over slots can instantiate without division.
+    /// @custom:ensures forall uint256 k :: k != index / 2 ==> _paid[k].lane0 == old(_paid[k].lane0) && _paid[k].lane1 == old(_paid[k].lane1)
+    /// @custom:ensures index % 2 == 0 ==> _paid[index / 2].lane1 == old(_paid[index / 2].lane1)
+    /// @custom:ensures index % 2 == 1 ==> _paid[index / 2].lane0 == old(_paid[index / 2].lane0)
     /// @custom:ensures sumPaid == old(sumPaid) - old(cumulativePaid(index)) + cumulativeAmount
     /// @custom:ensures heldShares == old(heldShares) - (nextTotalPaid - old(_totalPaid))
     function _recordPayout(uint256 index, uint256 cumulativeAmount, uint256 nextTotalPaid) private {
