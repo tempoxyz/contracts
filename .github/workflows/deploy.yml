@@ -32,7 +32,7 @@ on:
         type: string
         default: ''
       resume-run:
-        description: A Deploy run ID whose profile resume state a broadcast picks up (its latest attempt); a rerun of this run uses its own
+        description: A Deploy run ID whose profile resume state a broadcast picks up, or none to start fresh; empty takes the latest earlier Deploy run that saved some, and a rerun takes its own earlier attempt first
         required: false
         type: string
         default: ''
@@ -102,6 +102,56 @@ jobs:
           workspace: '@tempoxyz/contracts'
           caches: 'false'
 
+      # A profile deploy resumes from its pending state, staging, and Forge receipts, none committed.
+      # Each broadcast attempt uploads them as an artifact. A rerun picks them up from its own latest
+      # earlier attempt; otherwise from the Deploy run that resume-run names, or, when it is empty, the
+      # latest earlier Deploy run that saved some for the network. Only Deploy runs dispatched from
+      # main count, and only JSON objects at the saved paths are copied in. Checked before any
+      # broadcast, so a bad resume-run sends nothing.
+      - name: Find the resume run
+        id: resume
+        if: ${{ inputs.broadcast }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME_RUN: ${{ inputs.resume-run }}
+        run: |
+          set -euo pipefail
+          # How many unexpired resume-state artifacts for this network a run saved.
+          saved() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1/artifacts?per_page=100" \
+              --jq "[.artifacts[] | select((.expired | not) and (.name | startswith(\"resume-state-$NETWORK-\")))] | length"
+          }
+          run=''
+          if [[ "$GITHUB_RUN_ATTEMPT" != '1' && "$(saved "$GITHUB_RUN_ID")" != '0' ]]; then
+            run="$GITHUB_RUN_ID"
+          elif [[ "$RESUME_RUN" == 'none' ]]; then
+            echo 'resume-run is none: starting from the committed records and the chain.'
+            exit 0
+          elif [[ -n "$RESUME_RUN" ]]; then
+            if [[ ! "$RESUME_RUN" =~ ^[0-9]+$ ]]; then
+              echo "::error title=Deploy::resume-run must be a run ID or none, not $RESUME_RUN"
+              exit 1
+            fi
+            run="$RESUME_RUN"
+          else
+            mapfile -t earlier < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=main&event=workflow_dispatch&per_page=30" \
+              --jq ".workflow_runs[] | select(.id < $GITHUB_RUN_ID) | .id")
+            for id in "${earlier[@]}"; do
+              if [[ "$(saved "$id")" != '0' ]]; then run="$id"; break; fi
+            done
+            if [[ -z "$run" ]]; then
+              echo "No earlier Deploy run saved resume state for $NETWORK: starting from the committed records and the chain."
+              exit 0
+            fi
+          fi
+          origin=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.path, .head_branch, .event, .head_repository.full_name] | join(" ")')
+          if [[ "$origin" != ".github/workflows/deploy.yml main workflow_dispatch $GITHUB_REPOSITORY" ]]; then
+            echo "::error title=Deploy::Run $run is not a Deploy run dispatched from main: $origin"
+            exit 1
+          fi
+          echo "Resuming from run $run."
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
       # Every shared contract, at its release address: Earn's factories, the ZoneRouterFactory and
       # SendSpender, and, on a network that declares Bridge's SpenderFactory
       # (deployments/core/releases.ts), the CardFactory and Bridge's "TS" handler.
@@ -129,35 +179,6 @@ jobs:
       - name: List the network's profiles
         id: profiles
         run: pnpm profiles --network "$NETWORK"
-
-      # A profile deploy resumes from its pending state, staging, and Forge receipts, none committed.
-      # Each broadcast attempt uploads them as an artifact; a run picks them up only from the Deploy run
-      # on main that resume-run names, or on a rerun from its own latest earlier attempt, and copies in
-      # only JSON files at the paths it saves.
-      - name: Find the resume run
-        id: resume
-        if: ${{ inputs.broadcast }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RESUME_RUN: ${{ inputs.resume-run }}
-        run: |
-          set -euo pipefail
-          run="$RESUME_RUN"
-          if [[ -z "$run" && "$GITHUB_RUN_ATTEMPT" != '1' ]]; then run="$GITHUB_RUN_ID"; fi
-          if [[ -z "$run" ]]; then
-            echo 'No resume-run: starting from the committed records and the chain.'
-            exit 0
-          fi
-          if [[ ! "$run" =~ ^[0-9]+$ ]]; then
-            echo "::error title=Deploy::resume-run must be a run ID, not $run"
-            exit 1
-          fi
-          origin=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.path, .head_branch, .event, .head_repository.full_name] | join(" ")')
-          if [[ "$origin" != ".github/workflows/deploy.yml main workflow_dispatch $GITHUB_REPOSITORY" ]]; then
-            echo "::error title=Deploy::Run $run is not a Deploy run dispatched from main: $origin"
-            exit 1
-          fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
 
       - name: Download the resume state
         if: ${{ steps.resume.outputs.run }}
@@ -193,7 +214,7 @@ jobs:
               echo "::error title=Deploy::Unexpected file in the resume state: $path"
               exit 1
             fi
-            if ! jq -e 'type == "object"' "$file" > /dev/null 2>&1; then
+            if ! jq -e -s 'length == 1 and (.[0] | type == "object")' "$file" > /dev/null 2>&1; then
               echo "::error title=Deploy::Not a JSON object in the resume state: $path"
               exit 1
             fi
