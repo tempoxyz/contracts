@@ -37,7 +37,10 @@ interface IEarnVaultFeeContext {
 ///      docs/earn/architecture/fees.md. The spec helpers at the end are never executed.
 /// @custom:ghost uint256 sumClaimable
 /// @custom:ghost uint256 checkpointSupply
+/// @custom:ghost mapping(address => uint256) creditedClaims
 /// @custom:invariant totalClaimableEarnShares() == sumClaimable
+/// @custom:invariant sum(creditedClaims) == sumClaimable
+/// @custom:invariant forall address a :: creditedClaims[a] == claimableEarnShares(a)
 /// @custom:invariant _totalClaimableEarnShares == 0 || _totalClaimableEarnShares == sumClaimable + 1
 /// @custom:invariant _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)
 /// @dev Claims exist only after initialization, so the transfer in {claim} is known to run under its lock.
@@ -47,9 +50,8 @@ interface IEarnVaultFeeContext {
 ///      Not proved: `totalClaimableEarnShares` is at most this contract's EarnShare balance; it rests on the vault
 ///      minting exactly each checkpoint's `totalFeeEarnShares` and each cancelled request's re-entry EarnShare
 ///      here, which this contract cannot observe.
-///      Not proved: each recipient's `claimableEarnShares` is at most `totalClaimableEarnShares` (a sum over the
-///      mapping, which only the `sumClaimable` ghost tracks). The bound alone is not inductive: one recipient's
-///      claim lowers the total below what it bounds for another.
+///      Each recipient's `claimableEarnShares` is at most `totalClaimableEarnShares`: the `creditedClaims` ghost
+///      mirrors every claim without the stored offset, and its sum is the total.
 /// @custom:invariant !initialized ==> (_currentFeeConfigId == 0 && earnVault == address(0))
 /// @custom:invariant earnVault != address(0) ==> (_currentFeeConfigId >= 1 && initialized)
 /// @custom:invariant _specWithinFeeBounds(_currentFeeConfigId)
@@ -625,9 +627,8 @@ contract EarnFees is IEarnFees {
     /// @notice A recipient claims its own recorded fee EarnShare to any receiver but zero, this contract or the vault.
     /// @custom:ensures to != address(0) && to != address(this) && to != old(earnVault) && earnShares != 0
     /// @custom:ensures !old(_entered) && !_entered
-    /// Not proved: the first assert, that a recipient's claim is at most the total (the per-recipient bound the
-    /// contract notes leave unproved). The asserts after it rest on it.
     function claim(address to, uint256 earnShares) external nonReentrant {
+        /// @custom:assert creditedClaims[msg.sender] <= sum(creditedClaims)
         /// @custom:assert claimableEarnShares(msg.sender) <= totalClaimableEarnShares()
         if (to == address(0) || to == address(this) || to == earnVault) revert InvalidFeeClaimReceiver();
         if (earnShares == 0) revert ZeroAmount();
@@ -637,6 +638,7 @@ contract EarnFees is IEarnFees {
 
         _claimableEarnShares[msg.sender] = stored - earnShares;
         /// @custom:ghost sumClaimable = sumClaimable - earnShares
+        /// @custom:ghost creditedClaims[msg.sender] = creditedClaims[msg.sender] - earnShares
         _totalClaimableEarnShares -= earnShares;
         /// @custom:assert claimableEarnShares(msg.sender) == old(claimableEarnShares(msg.sender)) - earnShares
         /// @custom:assert forall address a :: a != msg.sender ==> claimableEarnShares(a) == old(claimableEarnShares(a))
@@ -650,6 +652,9 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures totalClaimableEarnShares() == old(totalClaimableEarnShares()) + result.totalFeeEarnShares
     /// @custom:ensures sumClaimable == old(sumClaimable) + result.totalFeeEarnShares
     /// @custom:ensures forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a)) + _specCreditedTo(result, a)
+    /// @custom:requires forall address a :: creditedClaims[a] == claimableEarnShares(a)
+    /// @custom:ensures forall address a :: creditedClaims[a] == claimableEarnShares(a)
+    /// @custom:ensures sum(creditedClaims) == old(sum(creditedClaims)) + result.totalFeeEarnShares
     /// @custom:ensures _totalClaimableEarnShares == 0 ==> old(_totalClaimableEarnShares) == 0 && forall address a :: _claimableEarnShares[a] == old(_claimableEarnShares[a])
     /// @custom:ensures result.totalFeeEarnShares == EarnFeeMath.allocatedFeeEarnShares(result)
     /// @custom:ensures result.totalFeeAssets <= result.positiveAccrualAssets
@@ -912,10 +917,15 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures totalClaimableEarnShares() == old(totalClaimableEarnShares()) + EarnFeeMath.allocatedFeeEarnShares(fees)
     /// @custom:ensures sumClaimable == old(sumClaimable) + EarnFeeMath.allocatedFeeEarnShares(fees)
     /// @custom:ensures forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a)) + _specCreditedTo(fees, a)
+    /// @custom:requires forall address a :: creditedClaims[a] == claimableEarnShares(a)
+    /// @custom:ensures forall address a :: creditedClaims[a] == claimableEarnShares(a)
+    /// @custom:ensures sum(creditedClaims) == old(sum(creditedClaims)) + EarnFeeMath.allocatedFeeEarnShares(fees)
     function _creditCalculatedAllocations(uint64 configId, FeePreview memory fees) internal {
         /// @custom:invariant i <= fees.allocationCount
         /// @custom:invariant totalClaimableEarnShares() == old(totalClaimableEarnShares()) && sumClaimable == old(sumClaimable)
         /// @custom:invariant forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a)) + _specCreditedToFirst(fees, a, i)
+        /// @custom:invariant forall address a :: creditedClaims[a] == claimableEarnShares(a)
+        /// @custom:invariant sum(creditedClaims) == old(sum(creditedClaims)) + EarnFeeMath.sumFeeEarnShares(fees, i)
         for (uint256 i = 0; i < fees.allocationCount; i++) {
             uint256 earnShares = fees.allocations[i].feeEarnShares;
             if (earnShares != 0) {
@@ -932,6 +942,9 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures sumClaimable == old(sumClaimable) + _specCharged(fees, feeEarnShares)
     /// @custom:ensures forall address a :: claimableEarnShares(a) >= old(claimableEarnShares(a))
     /// @custom:ensures forall address a :: !_specIsRecipient(fees, a) ==> claimableEarnShares(a) == old(claimableEarnShares(a))
+    /// @custom:requires forall address a :: creditedClaims[a] == claimableEarnShares(a)
+    /// @custom:ensures forall address a :: creditedClaims[a] == claimableEarnShares(a)
+    /// @custom:ensures sum(creditedClaims) == old(sum(creditedClaims)) + _specCharged(fees, feeEarnShares)
     function _creditAllocatedFeeEarnShares(uint64 configId, FeePreview memory fees, uint256 feeEarnShares) internal {
         if (feeEarnShares == 0 || fees.totalFeeAssets == 0) return;
         uint256 assigned;
@@ -948,6 +961,9 @@ contract EarnFees is IEarnFees {
         /// @custom:invariant totalClaimableEarnShares() == old(totalClaimableEarnShares()) && sumClaimable == old(sumClaimable)
         /// @custom:invariant forall address a :: claimableEarnShares(a) >= old(claimableEarnShares(a))
         /// @custom:invariant forall address a :: !_specIsRecipient(fees, a) ==> claimableEarnShares(a) == old(claimableEarnShares(a))
+        /// @custom:invariant forall address a :: creditedClaims[a] == claimableEarnShares(a)
+        /// @custom:invariant i <= last ==> sum(creditedClaims) == old(sum(creditedClaims)) + assigned
+        /// @custom:invariant i > last ==> sum(creditedClaims) == old(sum(creditedClaims)) + feeEarnShares
         for (uint256 i = 0; i < fees.allocationCount; i++) {
             uint256 earnShares;
             if (i == last) {
@@ -968,8 +984,14 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures claimableEarnShares(account) == old(claimableEarnShares(account)) + earnShares
     /// @custom:ensures forall address a :: a != account ==> claimableEarnShares(a) == old(claimableEarnShares(a))
     /// @custom:ensures totalClaimableEarnShares() == old(totalClaimableEarnShares()) && sumClaimable == old(sumClaimable)
+    /// @custom:ensures creditedClaims[account] == old(creditedClaims[account]) + earnShares
+    /// @custom:ensures forall address a :: a != account ==> creditedClaims[a] == old(creditedClaims[a])
+    /// @custom:ensures sum(creditedClaims) == old(sum(creditedClaims)) + earnShares
+    /// @custom:requires forall address a :: creditedClaims[a] == claimableEarnShares(a)
+    /// @custom:ensures forall address a :: creditedClaims[a] == claimableEarnShares(a)
     function _creditFeeEarnShares(uint64 configId, address account, uint256 feeAssets, uint256 earnShares) internal {
         uint256 stored = _claimableEarnShares[account];
+        /// @custom:ghost creditedClaims[account] = creditedClaims[account] + earnShares
         _claimableEarnShares[account] = (stored == 0 ? 1 : stored) + earnShares;
         emit FeeEarnSharesAllocated(configId, account, feeAssets, earnShares);
     }
@@ -977,6 +999,8 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures totalClaimableEarnShares() == old(totalClaimableEarnShares()) + earnShares
     /// @custom:ensures sumClaimable == old(sumClaimable) + earnShares
     /// @custom:ensures forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a))
+    /// @custom:ensures forall address a :: creditedClaims[a] == old(creditedClaims[a])
+    /// @custom:ensures sum(creditedClaims) == old(sum(creditedClaims))
     function _creditTotalClaimable(uint256 earnShares) internal {
         if (earnShares == 0) return;
         /// @custom:ghost sumClaimable = sumClaimable + earnShares
