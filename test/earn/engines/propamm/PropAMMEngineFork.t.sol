@@ -16,6 +16,12 @@ contract PropAMMEngineLiveForkTest is EarnEngineForkTest {
         return IEarnVault(EARN_VAULT);
     }
 
+    /// @dev The pool pays the rounding credit earlier trades on the engine's route accrued, which the
+    ///      engine's previews omit (docs/earn/modules/propamm.md#pricing-and-rounding-credit).
+    function _roundingCredit() internal pure override returns (uint256) {
+        return 10;
+    }
+
     function test_fork_poolAdmitsTheEngineWithInventory() public onlyFork {
         PropAMMEngine engine = PropAMMEngine(vault.engine());
         assertEq(address(engine.pool()), POOL, "pool");

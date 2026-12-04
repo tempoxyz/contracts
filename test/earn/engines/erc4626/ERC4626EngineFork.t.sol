@@ -5,7 +5,8 @@ import { EarnVault } from "../../../../src/earn/core/EarnVault.sol";
 import { ERC4626Engine, IERC4626Vault } from "../../../../src/earn/engines/erc4626/ERC4626Engine.sol";
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { EarnEngineForkTest, IForkToken, MainnetEarn } from "../../helpers/EarnForkTestBase.sol";
-import { CoreMockToken, earnVaultTestNoFees } from "../../helpers/EarnVaultMocks.sol";
+import { FeeConfig, FixedFeeRecipient } from "../../../../src/interfaces/earn/EarnFeeTypes.sol";
+import { CoreMockToken } from "../../helpers/EarnVaultMocks.sol";
 import { EarnVaultTestDeployer } from "../../helpers/EarnVaultTestDeployer.sol";
 
 /// @dev The Morpho Vault V2 over OUSD on Tempo mainnet, and the live EarnVault whose ERC4626Engine holds it.
@@ -28,6 +29,7 @@ abstract contract ERC4626ForkChecks is EarnEngineForkTest {
         IERC4626Vault venue = IERC4626Vault(MainnetERC4626.VENUE);
         address engine = vault.engine();
         uint256 priceBefore = vault.previewRedeem(probeShares);
+        uint256 venueHeld = venue.balanceOf(user);
 
         vm.startPrank(user);
         IForkToken(asset).approve(address(venue), amount);
@@ -38,7 +40,7 @@ abstract contract ERC4626ForkChecks is EarnEngineForkTest {
 
         uint256 preview = vault.previewRedeem(earnShares);
         assertLe(preview, venue.previewRedeem(venueShares), "entry minted more than the shares redeem for");
-        assertEq(venue.balanceOf(user), 0, "every venue share moved");
+        assertEq(venue.balanceOf(user), venueHeld, "every venue share moved");
         assertTrue(vault.isAccountingAligned(), "aligned after the entry");
 
         vm.prank(user);
@@ -63,8 +65,11 @@ contract ERC4626EngineSourceForkTest is ERC4626ForkChecks {
     function _vault() internal override returns (IEarnVault) {
         ERC4626Engine engine = new ERC4626Engine(IERC4626Vault(MainnetERC4626.VENUE), address(this), "", "");
         CoreMockToken earnShare = new CoreMockToken("Earn Share", "ESH", 18);
-        EarnVault earnVault =
-            EarnVaultTestDeployer.deploy(address(engine), address(earnShare), address(this), earnVaultTestNoFees());
+        // A fee on yield, so the shared checks that entries and exits are not charged as yield can fail.
+        FeeConfig memory fees;
+        fees.fixedFeeCount = 1;
+        fees.fixedFees[0] = FixedFeeRecipient({ account: makeAddr("fork.feeRecipient"), rateBps: 1000 });
+        EarnVault earnVault = EarnVaultTestDeployer.deploy(address(engine), address(earnShare), address(this), fees);
         engine.initializeEarnVault(address(earnVault));
         // Both move OUSD, so they need its transfer policy's admission, as a deployment's members do.
         _admit(MainnetEarn.OUSD, address(engine));

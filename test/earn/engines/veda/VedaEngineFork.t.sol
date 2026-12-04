@@ -39,13 +39,15 @@ abstract contract VedaEngineForkTest is EarnEngineForkTest {
         assertEq(address(engine.peripheryRegistry().vault()), address(engine.vault()), "registry BoringVault");
         assertTrue(address(engine.queue()) != address(0), "queue active");
         assertTrue(engine.authorizedForwarder(_forwarder()), "forwarder authorized");
-        assertEq(engine.unresolvedClaimCount(), 0, "no unresolved claims");
     }
 
     function test_fork_queuedRedeemSettlesThroughTheForwarder() public onlyFork {
         VedaEngine engine = VedaEngine(vault.engine());
         uint256 openBefore = vault.openRedeemRequestCount();
         uint256 supplyBefore = vault.totalEarnShares();
+        // Live requests may be open or earmarked already, so only this test's changes are asserted.
+        uint256 unresolvedBefore = engine.unresolvedClaimCount();
+        uint256 settledBefore = engine.settled(asset);
         uint256 earnShares = _deposit();
 
         (bytes32 requestId, OnChainWithdraw memory request) = _request(engine, earnShares);
@@ -67,13 +69,16 @@ abstract contract VedaEngineForkTest is EarnEngineForkTest {
         (VedaEngine.ClaimStatus status,) = engine.getClaim(requestId);
         assertEq(uint8(status), uint8(VedaEngine.ClaimStatus.Paid), "claim paid");
         assertEq(vault.openRedeemRequestCount(), openBefore, "request closed");
-        assertEq(engine.settled(asset), 0, "nothing left earmarked");
+        assertEq(engine.settled(asset), settledBefore, "nothing left earmarked");
+        assertEq(engine.unresolvedClaimCount(), unresolvedBefore, "claim resolved");
         assertTrue(vault.isAccountingAligned(), "aligned after settlement");
     }
 
     function test_fork_cancelledRequestReturnsNoMoreThanItBurned() public onlyFork {
         VedaEngine engine = VedaEngine(vault.engine());
         uint256 openBefore = vault.openRedeemRequestCount();
+        uint256 unresolvedBefore = engine.unresolvedClaimCount();
+        uint256 heldBefore = IForkToken(share).balanceOf(receiver);
         uint256 earnShares = _deposit();
         (bytes32 requestId,) = _request(engine, earnShares);
 
@@ -81,13 +86,14 @@ abstract contract VedaEngineForkTest is EarnEngineForkTest {
         vault.cancelRedeem(requestId, 1);
 
         // A cancellation re-enters the queued shares for the request's receiver.
-        uint256 returned = IForkToken(share).balanceOf(receiver);
+        uint256 returned = IForkToken(share).balanceOf(receiver) - heldBefore;
         assertGt(returned, 0, "cancellation returned the EarnShare");
         assertLe(returned, earnShares, "cancellation minted more than it burned");
         assertLe(vault.previewRedeem(returned), amount, "cancellation returned more value than deposited");
         (VedaEngine.ClaimStatus status,) = engine.getClaim(requestId);
         assertEq(uint8(status), uint8(VedaEngine.ClaimStatus.Cancelled), "claim cancelled");
         assertEq(vault.openRedeemRequestCount(), openBefore, "request closed");
+        assertEq(engine.unresolvedClaimCount(), unresolvedBefore, "claim resolved");
         assertTrue(vault.isAccountingAligned(), "aligned after cancellation");
     }
 

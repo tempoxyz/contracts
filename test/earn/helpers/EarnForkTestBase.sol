@@ -38,13 +38,20 @@ abstract contract EarnForkTestBase is Test {
         _;
     }
 
-    /// @return Whether a Tempo mainnet fork is selected: the one Forge was started on, or FORK_URL's.
+    /// @return Whether a Tempo mainnet fork is selected: the one Forge was started on, or FORK_URL's at
+    ///         FORK_BLOCK (the latest block when unset).
     function _selectMainnetFork() internal returns (bool) {
         // Read through the cheatcode: the compiler may reuse an earlier `block.chainid` across the fork switch.
         if (vm.getChainId() != MainnetEarn.CHAIN_ID) {
+            // A fork of another network would otherwise skip every test and pass.
+            try vm.activeFork() returns (uint256) {
+                revert("fork is not Tempo mainnet");
+            } catch { }
             string memory url = vm.envOr("FORK_URL", string(""));
             if (bytes(url).length == 0) return false;
-            vm.createSelectFork(url);
+            uint256 blockNumber = vm.envOr("FORK_BLOCK", uint256(0));
+            if (blockNumber == 0) vm.createSelectFork(url);
+            else vm.createSelectFork(url, blockNumber);
             require(vm.getChainId() == MainnetEarn.CHAIN_ID, "FORK_URL is not Tempo mainnet");
         }
         return true;
@@ -155,9 +162,10 @@ abstract contract EarnEngineForkTest is EarnForkTestBase {
         uint256 priceBefore = vault.previewRedeem(probeShares);
         uint256 supplyBefore = vault.totalEarnShares();
         uint256 feesBefore = _claimableFees();
+        uint256 heldBefore = IForkToken(share).balanceOf(user);
 
         uint256 earnShares = _deposit();
-        assertEq(IForkToken(share).balanceOf(user), earnShares, "minted to the depositor");
+        assertEq(IForkToken(share).balanceOf(user) - heldBefore, earnShares, "minted to the depositor");
         assertEq(vault.totalEarnShares(), supplyBefore + earnShares, "only the deposit minted");
         uint256 preview = vault.previewRedeem(earnShares);
         assertLe(preview, amount, "entry minted more value than deposited");
@@ -170,8 +178,8 @@ abstract contract EarnEngineForkTest is EarnForkTestBase {
 
         assertEq(IForkToken(asset).balanceOf(receiver) - before, assets, "measured payout");
         assertGe(assets, preview, "paid below its preview");
-        assertLe(assets, amount, "withdrew more than deposited");
-        assertEq(IForkToken(share).balanceOf(user), 0, "all EarnShare burned");
+        assertLe(assets, amount + _roundingCredit(), "withdrew more than deposited");
+        assertEq(IForkToken(share).balanceOf(user), heldBefore, "all EarnShare burned");
         assertEq(vault.totalEarnShares(), supplyBefore, "supply restored");
         assertGe(vault.previewRedeem(probeShares), priceBefore, "round trip diluted other holders");
         assertEq(_claimableFees(), feesBefore, "an entry or exit was charged as yield");
@@ -182,6 +190,8 @@ abstract contract EarnEngineForkTest is EarnForkTestBase {
     ///         against the caller: what it paid and what the rest still redeems for stay within the deposit.
     function test_fork_withdrawExactPaysExactlyAndRoundsAgainstTheCaller() public onlyFork {
         uint256 priceBefore = vault.previewRedeem(probeShares);
+        uint256 feesBefore = _claimableFees();
+        uint256 heldBefore = IForkToken(share).balanceOf(user);
         uint256 earnShares = _deposit();
         uint256 requested = amount / 2;
         uint256 quoted = vault.previewWithdraw(requested);
@@ -193,20 +203,27 @@ abstract contract EarnEngineForkTest is EarnForkTestBase {
         assertEq(IForkToken(asset).balanceOf(receiver) - before, requested, "paid exactly the request");
         assertLe(burned, quoted, "burned more than previewed");
         uint256 rest = earnShares - burned;
-        assertEq(IForkToken(share).balanceOf(user), rest, "burned only what it reports");
+        assertEq(IForkToken(share).balanceOf(user) - heldBefore, rest, "burned only what it reports");
         assertLe(requested + vault.previewRedeem(rest), amount, "withdrawal rounded in the caller's favour");
         assertTrue(vault.isAccountingAligned(), "aligned after the withdrawal");
 
         vm.prank(user);
         uint256 assets = vault.redeem(rest, receiver, 1);
-        assertLe(requested + assets, amount, "exits paid more than deposited");
+        assertLe(requested + assets, amount + _roundingCredit(), "exits paid more than deposited");
         assertGe(vault.previewRedeem(probeShares), priceBefore, "exits diluted other holders");
+        assertEq(_claimableFees(), feesBefore, "an entry or exit was charged as yield");
         assertTrue(vault.isAccountingAligned(), "aligned after the exits");
     }
 
     function _deposit() internal returns (uint256 earnShares) {
         vm.prank(user);
         earnShares = vault.deposit(amount, user, 1);
+    }
+
+    /// @dev Units an exit may pay above the deposit from rounding remainders the venue banked on earlier
+    ///      trades, which no preview includes. None unless the venue keeps such a credit.
+    function _roundingCredit() internal view virtual returns (uint256) {
+        return 0;
     }
 
     function _entryFloor() internal view returns (uint256) {
