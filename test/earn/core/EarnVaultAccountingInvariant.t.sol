@@ -288,8 +288,8 @@ contract VedaAccountingHandler is EarnAccountingHandler {
     address internal immutable engineOwner;
 
     bytes32[] internal requests;
-    /// @dev Each open request's requester, who is also its receiver, the venue shares it queued, the payout they were
-    ///      quoted at the request-time rate, and whether it recorded a fee snapshot.
+    /// @dev Each open request's requester, who is also its receiver, the venue shares it queued, the payout the queue
+    ///      recorded for the engine's claim, and whether it recorded a fee snapshot.
     mapping(bytes32 => address) internal requester;
     mapping(bytes32 => uint256) internal queued;
     mapping(bytes32 => uint256) internal quoted;
@@ -382,7 +382,6 @@ contract VedaAccountingHandler is EarnAccountingHandler {
         (uint256 a0, uint256 s0, uint256 c0) = _snapshot();
         Holdings memory h = _holdings(actor);
         uint256 queuedBefore = venue.balanceOf(address(queue));
-        uint256 rate = accountant.getRate();
         bytes memory data = abi.encode(
             VedaRedeemRequest({ assetOut: address(token), discountBps: 0, secondsToDeadline: 3600, minQueuedAssets: 1 })
         );
@@ -392,7 +391,9 @@ contract VedaAccountingHandler is EarnAccountingHandler {
             requests.push(requestId);
             requester[requestId] = actor;
             queued[requestId] = venueShares;
-            quoted[requestId] = Math.mulDiv(venueShares, rate, 1e6);
+            // The payout is what the queue recorded for the engine's claim, not a quote of the handler's own.
+            (, OnChainWithdraw memory claim) = veda.getClaim(requestId);
+            quoted[requestId] = claim.amountOfAssets;
             openRequests += 1;
             queuedVenueShares += venueShares;
             _checkRequest(requestId, h, a0, s0, shares);
@@ -417,7 +418,8 @@ contract VedaAccountingHandler is EarnAccountingHandler {
         uint256 managed = core.engineShares();
         Holdings memory h = _holdings(actor);
         IEarnFees.PendingFeeSnapshot memory snapshot = fees.pendingFeeSnapshot(requestId);
-        if (snapshot.open != snapshotted[requestId]) _fail("a request's fee snapshot opened or closed early");
+        if (snapshot.open != snapshotted[requestId]) return _fail("a request's fee snapshot opened or closed early");
+        bool pendingBefore = fees.feeBaselinesPending();
         // Fees stay on under one configuration here, so a recorded snapshot is charged exactly while fresh.
         bool charged = snapshotted[requestId] && core.isFeeValuationFresh();
         vm.prank(actor);
@@ -448,7 +450,7 @@ contract VedaAccountingHandler is EarnAccountingHandler {
         }
         _checkPrice(before.assets, before.supply, 0, "cancelRedeem");
         _checkOthers(h, "cancelRedeem");
-        _checkReturnedPrincipal();
+        _checkReturnedPrincipal(before, pendingBefore);
     }
 
     /// @dev Settles an open request through the queue and the engine owner's recovery path. The requester receives
@@ -532,10 +534,18 @@ contract VedaAccountingHandler is EarnAccountingHandler {
 
     /// @dev With no yield since, the returned principal leaves nothing for the next fresh checkpoint to charge. After
     ///      a fresh cancellation, which restarts the baselines at the pooled value, the next checkpoint moves no fee
-    ///      state. After a stale one the accountant reports again at the same rate, and the fresh checkpoint must
-    ///      match the model; the state is then restored so the report stays stale.
-    function _checkReturnedPrincipal() private {
+    ///      state. A stale one leaves the mark and target as they were before it, and marks the baselines pending only
+    ///      when it reopens an empty pool with fees on; the accountant then reports again at the same rate, and the
+    ///      fresh checkpoint must match the model; the state is then restored so the report stays stale.
+    function _checkReturnedPrincipal(FeeState memory before, bool pendingBefore) private {
         if (!core.isFeeValuationFresh()) {
+            FeeState memory s = _feeState();
+            if (s.mark != before.mark || s.base != before.base || s.startedAt != before.startedAt) {
+                _fail("stale cancellation moved the fee baselines");
+            }
+            if (fees.feeBaselinesPending() != (pendingBefore || (before.supply == 0 && fees.feesActive()))) {
+                _fail("stale cancellation set the pending baselines otherwise than the model");
+            }
             uint256 state = vm.snapshotState();
             string memory prior = violation;
             _report();
