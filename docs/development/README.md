@@ -256,6 +256,33 @@ FOUNDRY_PROFILE=audit forge test --fuzz-seed 20261201
 FOUNDRY_PROFILE=audit forge test --fuzz-seed 20261201 --hardfork tempo:T8 --match-path 'test/spend/**' --no-match-path 'test/earn/**'
 ```
 
+### Mainnet fork
+
+The engine fork tests (`test/earn/engines/<kind>/*Fork.t.sol`) run each engine kind that has a live
+Tempo mainnet EarnVault against its real venue instead of a Tempo-written mock: the ERC-4626 engine
+over a Morpho Vault V2, the Veda engine over three BoringVaults, and the PropAMM engine over a
+DirectPropAMM pool (no Upshift engine runs on mainnet). Each test forks mainnet, mints the asset to a
+fresh account as its issuer, admits the account under the token policies as their administrators
+would, and lifts the vault's deposit pause and managed-assets limit, then enters and exits through
+the live EarnVault. The shared checks
+([`EarnForkTestBase.sol`](../../test/earn/helpers/EarnForkTestBase.sol)) assert what the mock
+suites assert: an entry mints no more value than it deposits and loses at most the EarnVault's
+one-basis-point conversion bound, an immediate redemption pays at least its preview and no more than
+the deposit, an exact withdrawal pays exactly the request and rounds against the caller, neither
+dilutes other holders or is charged as yield, and the vault stays accounting-aligned. The ERC-4626
+suite adds an in-kind entry and runs once more over this checkout's ERC4626Engine and EarnVault;
+the Veda suites settle a queued request through the engine's VedaForwardingSolver and cancel
+another; the PropAMM suite checks the pool's admission and inventory.
+
+The addresses live in the tests. Without `FORK_URL` (or `--fork-url`) every fork test skips, so the
+other suites and CI lanes run them as skipped. The nightly job reads mainnet through its public RPC
+with no key or secret, takes the active hardfork from `tempo_forkSchedule` (TIP-20 and TIP-403 are
+precompiles the plain EVM lacks), and broadcasts nothing: every transaction stays in the fork.
+
+```bash
+FORK_URL=https://rpc.tempo.xyz forge test --match-path 'test/earn/engines/*/*Fork.t.sol' --hardfork tempo:T13
+```
+
 ### Mutation testing
 
 [`pnpm mutation`](../../deployments/mutation/mutation.ts) changes one contract at a time in a
@@ -313,7 +340,8 @@ entry into a warning, and `update` drops it. Seed another contract with
 
 Solidity tests mirror the `src/` domains under `test/`: `core/`, `engines/<kind>/`, `router/`,
 `rewards/`, and the `gas/` benchmarks, with shared mocks in `helpers/` and the PropAMM fixture in
-`fixtures/propamm/`. Fee-enabled and async EarnVault stateful invariants are in
+`fixtures/propamm/`. Each engine kind with a live mainnet EarnVault also has a `*Fork.t.sol` suite
+beside its mock tests, which runs only on a [mainnet fork](#mainnet-fork). Fee-enabled and async EarnVault stateful invariants are in
 `test/earn/core/EarnVaultInvariant.t.sol`; `test/earn/core/EarnVaultAccountingInvariant.t.sol` runs the
 shared fee, accounting and fair-value model with several depositors over each engine kind (ERC-4626,
 Hold, PropAMM, Upshift and Veda) and the proportional test engine; and the
@@ -346,7 +374,7 @@ ruleset also requires `Actions security / Scan GitHub Actions / Scan GitHub Acti
 | `verify.yml`              | Called by Pull Request and Main; manual                                                                                               | Contracts (Earn and the Zone router), PropAMM fixture, Symbolic, TypeScript checks, and TypeScript tests, under `FOUNDRY_PROFILE=ci`                                                                                                                                                                                                                                        |
 | `solar-verify.yml`        | Called by Pull Request and Solar verify (full)                                                                                        | The [proof baseline](#proof-baseline) check, one job per contract: on a pull request, the contracts the change can affect apart from the slow ones (passing when there are none); otherwise every contract. Every run also checks every contract's obligations and spec annotations (`--obligations-only`)                                                                  |
 | `solar-verify-full.yml`   | Push to `main`; nightly; manual                                                                                                       | Solar verify over every contract, the slow ones included; not a required check                                                                                                                                                                                                                                                                                              |
-| `nightly.yml`             | Nightly; manual                                                                                                                       | The [nightly checks](#nightly-checks): Forge tests under the `audit` profile with a daily seed, and mutation testing of the contracts changed since the last successful scheduled run; not a required check                                                                                                                                                                 |
+| `nightly.yml`             | Nightly; manual                                                                                                                       | The [nightly checks](#nightly-checks): Forge tests under the `audit` profile with a daily seed, the engines on a read-only mainnet fork, and mutation testing of the contracts changed since the last successful scheduled run; not a required check                                                                                                                        |
 | `local-zone.yml`          | Pull request; push to `main`                                                                                                          | On a pull request, two shards per engine kind and `Required / Local E2E` over them; on `main`, only a `deploy`-profile build that warms the Forge cache                                                                                                                                                                                                                     |
 | `main.yml`                | Push to `main`                                                                                                                        | Verify                                                                                                                                                                                                                                                                                                                                                                      |
 | `scan-github-actions.yml` | Called by Pull Request; weekly; manual                                                                                                | The shared GitHub Actions scan                                                                                                                                                                                                                                                                                                                                              |

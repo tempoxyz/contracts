@@ -46,7 +46,7 @@ describe('nightly workflow', () => {
 
   test('starts every job on the secure runner and pins every outside action', () => {
     const jobs = workflow.split(/^ {2}(?=[a-z-]+:\n {4}name: )/m).slice(1)
-    expect(jobs.length).toBe(5)
+    expect(jobs.length).toBe(6)
     for (const job of jobs)
       expect(job).toMatch(
         /steps:\n {6}- name: Secure runner\n {8}uses: tempoxyz\/gh-actions\/actions\/secure-runner@[0-9a-f]{40} /,
@@ -83,6 +83,42 @@ describe('nightly workflow', () => {
       expect(run.stdout).toContain(
         'forge test --fuzz-seed 7 --hardfork tempo:T8 --match-path test/spend/** --no-match-path test/earn/**',
       )
+    })
+  })
+
+  describe('mainnet fork', () => {
+    const forge = 'echo "forge $*"'
+    const curl = (body: string) => `echo '${body}'`
+    const run = (schedule: string) =>
+      step(
+        'Test the engines on a mainnet fork',
+        { FORK_URL: 'https://rpc.example' },
+        { curl: curl(schedule), forge },
+      )
+
+    test('reads the public RPC with no secret and writes nothing', () => {
+      const job = workflow.slice(
+        workflow.indexOf('  fork:\n'),
+        workflow.indexOf('  mutation-plan:\n'),
+      )
+      expect(job).toContain('FORK_URL: https://rpc.tempo.xyz')
+      expect(job).not.toMatch(/secrets\.|environment:|PRIVATE_KEY|contents: write/)
+    })
+
+    test("runs the fork tests under mainnet's active hardfork", () => {
+      const { stdout, summary } = run('{"result":{"active":"T13"}}')
+      expect(stdout).toContain(
+        'forge test --match-path test/earn/engines/*/*Fork.t.sol --hardfork tempo:T13\n',
+      )
+      expect(summary).toContain(
+        "--match-path 'test/earn/engines/*/*Fork.t.sol' --hardfork tempo:T13",
+      )
+    })
+
+    test('refuses a schedule without a well-formed active hardfork', () => {
+      expect(() => run('{"result":{}}')).toThrow()
+      expect(() => run('{"result":{"active":"T13; true"}}')).toThrow()
+      expect(() => run('not json')).toThrow()
     })
   })
 

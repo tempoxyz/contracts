@@ -2,8 +2,9 @@ name: Nightly
 
 # Checks too long for a pull request (docs/development/README.md#nightly-checks): the Forge tests
 # under the audit profile's long fuzz and invariant campaigns, with a seed that changes every day,
-# and mutation testing of the contracts changed since the last successful scheduled run. Not a
-# required check: a failure fails this run on main.
+# the Earn engines against live mainnet venues on a read-only fork, and mutation testing of the
+# contracts changed since the last successful scheduled run. Not a required check: a failure fails
+# this run on main.
 on:
   schedule:
     - cron: '17 4 * * *'
@@ -93,6 +94,41 @@ jobs:
           fi
           echo "Reproduce with: FOUNDRY_PROFILE=audit forge test --fuzz-seed $SEED ${args[*]}" | tee -a "$GITHUB_STEP_SUMMARY"
           forge test --fuzz-seed "$SEED" "${args[@]}"
+
+  fork:
+    name: Engines on a mainnet fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup
+        with:
+          forge-cache: nightly-fork
+          node: 'false'
+
+      # Read-only, like the live-state check: the fork reads mainnet through its public RPC, with no key
+      # or secret, and every transaction stays in the fork. TIP-20 and TIP-403 are precompiles, so the
+      # tests run under the hardfork mainnet has active.
+      - name: Test the engines on a mainnet fork
+        env:
+          FORK_URL: https://rpc.tempo.xyz
+        run: |
+          set -euo pipefail
+          schedule=$(curl -fsS --max-time 30 -H 'content-type: application/json' \
+            --data '{"jsonrpc":"2.0","id":1,"method":"tempo_forkSchedule","params":[]}' "$FORK_URL")
+          hardfork=$(jq -r '.result.active // empty' <<< "$schedule")
+          [[ "$hardfork" =~ ^T[0-9]+[A-Z]?$ ]] || { echo "unexpected active hardfork: $hardfork" >&2; exit 1; }
+          echo "Reproduce with: FORK_URL=$FORK_URL forge test --match-path 'test/earn/engines/*/*Fork.t.sol' --hardfork tempo:$hardfork" | tee -a "$GITHUB_STEP_SUMMARY"
+          forge test --match-path 'test/earn/engines/*/*Fork.t.sol' --hardfork "tempo:$hardfork"
 
   mutation-plan:
     name: Select contracts to mutate
