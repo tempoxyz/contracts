@@ -355,12 +355,11 @@ ones, the report is fresh, and the queued E2E case passes. For a queued release 
 
 - Foundry, under [`test/earn/engines/veda/`](../../../test/earn/engines/veda/): accounting, async request,
   cancellation and settlement, fee freshness, periphery rotation, the forwarding solver, and an
-  invariant suite. Rate mutation, periphery rotation, deficit funding, and external-solver recovery
-  are covered only here.
+  invariant suite. Rate mutation, periphery rotation, and deficit funding are covered only here.
 - [`EarnVaultAccountingInvariant.t.sol`](../../../test/earn/core/EarnVaultAccountingInvariant.t.sol)
   runs the shared fee, accounting and fair-value model over a real EarnVault on the engine, with
-  several depositors, rate gains and losses, stale reports, and async requests, settlements and
-  cancellations.
+  several depositors, rate gains and losses, stale reports, and async requests, external-solver
+  settlements and cancellations, with each charged cancellation's fee checked against the model.
 - E2E: the `veda` local variant (`pnpm e2e:local -- --variant veda`) runs every shared case that the
   engine's capabilities allow, and [`veda-async-redeem`](../../../e2e/modules/veda/module.ts) (group
   `veda`, requires `asyncRedeem`) proves a below-floor rejection, cancellation, and a tracked

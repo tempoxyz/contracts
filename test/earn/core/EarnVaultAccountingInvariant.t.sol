@@ -2,24 +2,28 @@
 pragma solidity ^0.8.36;
 
 // Accounting and fair-value invariants with several depositors over real EarnVault and EarnFees, on the proportional
-// test engine, the HoldEngine, the PropAMMEngine against its test venue, the UpshiftEngine against its test vault and
-// the VedaEngine against its test venue, whose queue adds async requests, settlements and cancellations.
+// test engine, the HoldEngine, the ERC4626Engine against the demo ERC-4626 vault, the PropAMMEngine against its test
+// venue, the UpshiftEngine against its test vault and the VedaEngine against its test venue, whose queue adds async
+// requests, settlements and cancellations.
 import { Test } from "forge-std/Test.sol";
 import { StdInvariant } from "forge-std/StdInvariant.sol";
 import { EarnFees } from "../../../src/earn/core/EarnFees.sol";
 import { EarnVault } from "../../../src/earn/core/EarnVault.sol";
+import { Simple4626Vault } from "../../../src/demo/Simple4626Vault.sol";
+import { ERC4626Engine, IERC4626Vault } from "../../../src/earn/engines/erc4626/ERC4626Engine.sol";
 import { HoldEngine } from "../../../src/earn/engines/hold/HoldEngine.sol";
 import { PropAMMEngine } from "../../../src/earn/engines/propamm/PropAMMEngine.sol";
 import { UpshiftEngine } from "../../../src/earn/engines/upshift/UpshiftEngine.sol";
 import { VedaEngine } from "../../../src/earn/engines/veda/VedaEngine.sol";
 import { VedaPeripheryRegistry } from "../../../src/earn/engines/veda/VedaPeripheryRegistry.sol";
+import { IEarnFees } from "../../../src/interfaces/earn/IEarnFees.sol";
 import { IEarnEngine } from "../../../src/interfaces/earn/engines/IEarnEngine.sol";
 import { IAccountant } from "../../../src/interfaces/external/veda/IAccountant.sol";
 import { IBoringQueue } from "../../../src/interfaces/external/veda/IBoringQueue.sol";
 import { IBoringVault } from "../../../src/interfaces/external/veda/IBoringVault.sol";
 import { ITeller } from "../../../src/interfaces/external/veda/ITeller.sol";
 import { IVedaPeripheryRegistry } from "../../../src/interfaces/external/veda/IVedaPeripheryRegistry.sol";
-import { VedaRedeemRequest } from "../../../src/interfaces/external/veda/VedaTypes.sol";
+import { OnChainWithdraw, VedaRedeemRequest } from "../../../src/interfaces/external/veda/VedaTypes.sol";
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { CoreMockToken } from "../helpers/EarnVaultMocks.sol";
 import { EarnVaultTestDeployer } from "../helpers/EarnVaultTestDeployer.sol";
@@ -71,7 +75,7 @@ contract ProportionalAccountingHandler is EarnAccountingHandler {
         return true;
     }
 
-    function _engineAllows(bytes memory reason) internal pure override returns (bool) {
+    function _engineAllows(bytes memory reason, Call) internal pure override returns (bool) {
         return bytes4(reason) == ProportionalMockEngine.MinimumAssetsNotMet.selector;
     }
 }
@@ -108,7 +112,54 @@ contract HoldAccountingHandler is EarnAccountingHandler {
     }
 
     /// @dev The vault never asks the engine for zero or for more than it holds, so no engine error is expected.
-    function _engineAllows(bytes memory) internal pure override returns (bool) {
+    function _engineAllows(bytes memory, Call) internal pure override returns (bool) {
+        return false;
+    }
+}
+
+contract ERC4626AccountingHandler is EarnAccountingHandler {
+    CoreMockToken internal immutable token;
+    Simple4626Vault internal immutable venue;
+
+    constructor(EarnVault core_, CoreMockToken asset_, Simple4626Vault venue_)
+        EarnAccountingHandler(
+            core_, IAccountingToken(address(asset_)), ACCOUNTING_FIXED_A, ACCOUNTING_FIXED_B, ACCOUNTING_EXCESS
+        )
+    {
+        token = asset_;
+        venue = venue_;
+    }
+
+    function _maxDeposit() internal pure override returns (uint256) {
+        return 1e15;
+    }
+
+    /// @dev Yield and loss move the assets the venue holds, which price every venue share the engine holds. Yield
+    ///      accrues only to venue shares someone holds.
+    function _gain(uint256 seed) internal override returns (bool) {
+        if (venue.totalSupply() == 0) return false;
+        token.mint(address(venue), bound(seed, 1, 1e15));
+        return true;
+    }
+
+    /// @dev Loses up to a tenth of the venue's assets, so they never reach zero with venue shares outstanding.
+    function _lose(uint256 seed) internal override returns (bool) {
+        uint256 held = token.balanceOf(address(venue));
+        if (held < 10) return false;
+        vm.prank(address(venue));
+        token.burn(bound(seed, 1, held / 10));
+        return true;
+    }
+
+    /// @dev A venue with no shares outstanding mints its next deposit one to one, so that depositor also receives
+    ///      what rounding left in it.
+    function _roundTripSlack() internal view override returns (uint256) {
+        return venue.totalSupply() == 0 ? token.balanceOf(address(venue)) : 0;
+    }
+
+    /// @dev The venue refuses a deposit minting no share or a redemption paying nothing with the same error the
+    ///      vault uses, so no engine error is expected.
+    function _engineAllows(bytes memory, Call) internal pure override returns (bool) {
         return false;
     }
 }
@@ -168,7 +219,7 @@ contract PropAMMAccountingHandler is EarnAccountingHandler {
 
     /// @dev An amount too small to buy one base unit is refused by the engine's quote check, and a sale paying
     ///      nothing by the venue.
-    function _engineAllows(bytes memory reason) internal pure override returns (bool) {
+    function _engineAllows(bytes memory reason, Call) internal pure override returns (bool) {
         return bytes4(reason) == PropAMMEngine.QuoteMismatch.selector
             || keccak256(reason) == keccak256(abi.encodeWithSignature("Error(string)", "limit"));
     }
@@ -220,7 +271,7 @@ contract UpshiftAccountingHandler is EarnAccountingHandler {
     }
 
     /// @dev An amount too small to mint a receipt token, or a redemption worth nothing, is refused.
-    function _engineAllows(bytes memory reason) internal pure override returns (bool) {
+    function _engineAllows(bytes memory reason, Call) internal pure override returns (bool) {
         return bytes4(reason) == UpshiftEngine.NoVenueSharesReceived.selector
             || bytes4(reason) == MockUpshiftVault.AmountTooLow.selector;
     }
@@ -237,9 +288,12 @@ contract VedaAccountingHandler is EarnAccountingHandler {
     address internal immutable engineOwner;
 
     bytes32[] internal requests;
-    /// @dev Each open request's requester, who is also its receiver, and the venue shares it queued.
+    /// @dev Each open request's requester, who is also its receiver, the venue shares it queued, the payout they were
+    ///      quoted at the request-time rate, and whether it recorded a fee snapshot.
     mapping(bytes32 => address) internal requester;
     mapping(bytes32 => uint256) internal queued;
+    mapping(bytes32 => uint256) internal quoted;
+    mapping(bytes32 => bool) internal snapshotted;
     uint256 public openRequests;
     uint256 public queuedVenueShares;
 
@@ -287,12 +341,25 @@ contract VedaAccountingHandler is EarnAccountingHandler {
         accountant.setRate(accountant.rate());
     }
 
-    /// @dev An amount too small to mint a venue share, or a redemption worth nothing, is refused, and so is a deposit
-    ///      while the rate report is stale.
-    function _engineAllows(bytes memory reason) internal pure override returns (bool) {
-        return bytes4(reason) == VedaEngine.NoVenueSharesReceived.selector
-            || bytes4(reason) == VedaEngine.StaleAccountantRate.selector
-            || keccak256(reason) == keccak256(abi.encodeWithSignature("Error(string)", "MIN_ASSETS"));
+    /// @dev A deposit too small to mint a venue share is refused, and so is any deposit while the rate report is
+    ///      stale; a redemption worth nothing is refused by the venue, and a request quoted no assets by the engine.
+    ///      Exact withdrawals and cancellations take no engine refusal.
+    function _engineAllows(bytes memory reason, Call call) internal pure override returns (bool) {
+        bytes4 selector = bytes4(reason);
+        if (call == Call.Deposit) {
+            return selector == VedaEngine.NoVenueSharesReceived.selector
+                || selector == VedaEngine.StaleAccountantRate.selector;
+        }
+        if (call == Call.Redeem) {
+            return keccak256(reason) == keccak256(abi.encodeWithSignature("Error(string)", "MIN_ASSETS"));
+        }
+        if (call == Call.Request) return selector == VedaEngine.QueuedAssetsBelowMinimum.selector;
+        return false;
+    }
+
+    /// @dev The accountant reports again at the same rate.
+    function _report() internal {
+        accountant.setRate(accountant.rate());
     }
 
     /// @dev Lets the rate report go stale, so requests record no fee snapshot and cancellations charge nothing until
@@ -302,8 +369,10 @@ contract VedaAccountingHandler is EarnAccountingHandler {
     }
 
     /// @dev Files an async request to the requester, or with keepUnit for all but one unit of its EarnShare, which can
-    ///      leave a pool whose value rounds down for a cancellation to re-enter. The queued venue shares are worth at
-    ///      most the burned EarnShare's share of the assets, and the others keep their value.
+    ///      leave a pool whose value rounds down for a cancellation to re-enter. It burns exactly the requested
+    ///      EarnShare from the requester and the supply; the queued venue shares and the payout quoted for them are
+    ///      worth at most the burned EarnShare's share of the assets; a fresh valuation records the fee snapshot; and
+    ///      the others keep their value.
     function requestRedeem(uint256 actorSeed, uint256 shares, bool keepUnit) external {
         address actor = _actor(actorSeed);
         uint256 balance = earnShare.balanceOf(actor);
@@ -313,6 +382,7 @@ contract VedaAccountingHandler is EarnAccountingHandler {
         (uint256 a0, uint256 s0, uint256 c0) = _snapshot();
         Holdings memory h = _holdings(actor);
         uint256 queuedBefore = venue.balanceOf(address(queue));
+        uint256 rate = accountant.getRate();
         bytes memory data = abi.encode(
             VedaRedeemRequest({ assetOut: address(token), discountBps: 0, secondsToDeadline: 3600, minQueuedAssets: 1 })
         );
@@ -322,54 +392,63 @@ contract VedaAccountingHandler is EarnAccountingHandler {
             requests.push(requestId);
             requester[requestId] = actor;
             queued[requestId] = venueShares;
+            quoted[requestId] = Math.mulDiv(venueShares, rate, 1e6);
             openRequests += 1;
             queuedVenueShares += venueShares;
-            if (IEarnEngine(engine).valueOf(venueShares) > Math.mulDiv(a0, shares, s0, Math.Rounding.Ceil)) {
-                _fail("request queued more than the burned EarnShare was worth");
-            }
+            _checkRequest(requestId, h, a0, s0, shares);
         } catch (bytes memory reason) {
-            _expect(reason);
+            _expect(reason, Call.Request);
             return;
         }
         _afterPrincipalAction(a0, s0, c0, "requestRedeem");
         _checkOthers(h, "requestRedeem");
     }
 
-    /// @dev Cancels an open request. The re-entry, its fee included, is priced at the active pool's value per
-    ///      EarnShare, so the receiver's EarnShare is worth at most the returned venue shares and the others keep their
-    ///      value; and with no yield since, the returned principal leaves nothing for the next checkpoint to charge.
+    /// @dev Cancels an open request. A cancellation is charged exactly when its request recorded a snapshot and the
+    ///      valuation is fresh, and its fee matches the model. The whole re-entry, its fee included, is worth at most
+    ///      the returned venue shares and represents at least their share of the active pool, less rounding, so the
+    ///      returned principal never becomes the pool's yield, fresh or stale; the others keep their value.
     function cancelRedeem(uint256 seed) external {
         bytes32 requestId = _openRequest(seed);
         if (requestId == bytes32(0)) return;
         address actor = requester[requestId];
         _modeledCheckpoint();
-        (uint256 a0, uint256 s0, uint256 c0) = _snapshot();
+        FeeState memory before = _feeState();
+        uint256 managed = core.engineShares();
         Holdings memory h = _holdings(actor);
-        uint256[3] memory remaindersBefore = _remainders();
+        IEarnFees.PendingFeeSnapshot memory snapshot = fees.pendingFeeSnapshot(requestId);
+        if (snapshot.open != snapshotted[requestId]) _fail("a request's fee snapshot opened or closed early");
+        // Fees stay on under one configuration here, so a recorded snapshot is charged exactly while fresh.
+        bool charged = snapshotted[requestId] && core.isFeeValuationFresh();
         vm.prank(actor);
         try core.cancelRedeem(requestId, 1) { }
         catch (bytes memory reason) {
-            _expect(reason);
+            _expect(reason, Call.Cancel);
             return;
         }
         uint256 returned = queued[requestId];
         _close(requestId);
         (uint256 a1, uint256 s1, uint256 c1) = _snapshot();
-        // A charged cancellation shares each slot's carried remainder with active checkpoints, so the ledger
-        // follows the carry it leaves.
-        uint256[3] memory remaindersAfter = _remainders();
-        uint8[3] memory slots = [0, 1, 4];
-        for (uint256 i = 0; i < 3; i++) {
-            owedBps[slots[i]] = owedBps[slots[i]] - remaindersBefore[i] + remaindersAfter[i];
+        uint256 balance = earnShare.balanceOf(actor);
+        if (balance < h.shares || c1 < before.totalClaimable) return _fail("cancellation took EarnShare");
+        uint256 feeEarnShares = c1 - before.totalClaimable;
+        uint256 reentry = balance - h.shares + feeEarnShares;
+        if (s1 != before.supply + reentry) _fail("cancellation minted EarnShare beyond its re-entry");
+        uint256 returnedValue = IEarnEngine(engine).valueOf(returned);
+        _checkCancellationFee(snapshot, charged, before, returnedValue, reentry);
+        if (before.supply != 0) {
+            if (Math.mulDiv(reentry, a1, s1) > returnedValue) {
+                _fail("cancellation re-entered more than the returned shares were worth");
+            }
+            // The re-entry rounds down to whole EarnShare, and a charged one is priced at the floored values of the
+            // pool and the returned shares, which costs at most a few engine shares more.
+            if ((managed + returned) * before.supply > (s1 + 1) * managed + 4 * before.supply) {
+                _fail("cancellation re-entered less than the returned shares represent");
+            }
         }
-        uint256 reentered = earnShare.balanceOf(actor) - h.shares;
-        if (Math.mulDiv(reentered, a1, s1) > IEarnEngine(engine).valueOf(returned)) {
-            _fail("cancellation re-entered more than the returned shares were worth");
-        }
-        _checkPrice(a0, s0, 0, "cancelRedeem");
+        _checkPrice(before.assets, before.supply, 0, "cancelRedeem");
         _checkOthers(h, "cancelRedeem");
-        _modeledCheckpoint();
-        if (fees.totalClaimableEarnShares() != c1) _fail("cancellation left returned principal chargeable");
+        _checkReturnedPrincipal();
     }
 
     /// @dev Settles an open request through the queue and the engine owner's recovery path. The requester receives
@@ -380,7 +459,7 @@ contract VedaAccountingHandler is EarnAccountingHandler {
         address actor = requester[requestId];
         (uint256 a0, uint256 s0,) = _snapshot();
         Holdings memory h = _holdings(actor);
-        uint256 payout = queue.getOnChainWithdraw(requestId).amountOfAssets;
+        uint256 payout = quoted[requestId];
         queue.solveExternally(requestId, token, SOLVER);
         bytes32[] memory ids = new bytes32[](1);
         ids[0] = requestId;
@@ -395,6 +474,85 @@ contract VedaAccountingHandler is EarnAccountingHandler {
         (uint256 a1, uint256 s1,) = _snapshot();
         if (a1 != a0 || s1 != s0) _fail("settlement moved the active pool");
         _checkOthers(h, "settle");
+    }
+
+    /// @dev The request burned exactly `shares` from the requester and the supply. Its queued venue shares and the
+    ///      payout quoted for them are worth at most that EarnShare's share of the assets before it. A fresh valuation
+    ///      records a snapshot of the mark and the grown target for the burned EarnShare, rounded up; a stale one none.
+    function _checkRequest(bytes32 requestId, Holdings memory h, uint256 a0, uint256 s0, uint256 shares) private {
+        uint256 balance = earnShare.balanceOf(h.actor);
+        if (balance > h.shares || h.shares - balance != shares) _fail("request burned another amount of EarnShare");
+        if (core.totalEarnShares() != s0 - shares) _fail("request lowered the supply by another amount");
+        uint256 worth = Math.mulDiv(a0, shares, s0, Math.Rounding.Ceil);
+        if (IEarnEngine(engine).valueOf(queued[requestId]) > worth || quoted[requestId] > worth) {
+            _fail("request queued more than the burned EarnShare was worth");
+        }
+        bool fresh = core.isFeeValuationFresh();
+        snapshotted[requestId] = fresh;
+        IEarnFees.PendingFeeSnapshot memory snapshot = fees.pendingFeeSnapshot(requestId);
+        if (snapshot.open != fresh) return _fail("request recorded a fee snapshot otherwise than its valuation");
+        if (!fresh) return;
+        FeeState memory s = _feeState();
+        if (
+            snapshot.burnedEarnShares != shares || snapshot.requestedAt != block.timestamp
+                || snapshot.highWaterValue != Math.mulDiv(s.mark, shares, valueScale, Math.Rounding.Ceil)
+                || snapshot.targetValue
+                    != Math.mulDiv(_targetAt(s.base, s.startedAt), shares, valueScale, Math.Rounding.Ceil)
+        ) {
+            _fail("request's fee snapshot differs from the model");
+        }
+    }
+
+    /// @dev A charged cancellation mints the modeled fee share of the re-entry to each recipient and carries each
+    ///      slot's remainder as the model does, which the fee ledger records. One that is uncharged, or charged on no
+    ///      growth, credits nothing and leaves every remainder as it was.
+    function _checkCancellationFee(
+        IEarnFees.PendingFeeSnapshot memory snapshot,
+        bool charged,
+        FeeState memory before,
+        uint256 returnedValue,
+        uint256 reentry
+    ) private {
+        Model memory m;
+        if (charged) m = _cancellationModel(snapshot, returnedValue, reentry, before.remainders);
+        if (fees.totalClaimableEarnShares() != before.totalClaimable + m.feeEarnShares) {
+            _fail("cancellation fee EarnShare differs from the model");
+        }
+        for (uint256 i = 0; i < 3; i++) {
+            if (fees.claimableEarnShares(recipients[i]) != before.claimable[i] + m.earnShares[i]) {
+                _fail("a recipient's cancellation fee EarnShare differs from the model");
+            }
+        }
+        if (m.charges) return _ledger(m, before);
+        uint256[3] memory remainders = _remainders();
+        for (uint256 i = 0; i < 3; i++) {
+            if (remainders[i] != before.remainders[i]) _fail("cancellation moved a fee remainder it did not charge");
+        }
+    }
+
+    /// @dev With no yield since, the returned principal leaves nothing for the next fresh checkpoint to charge. After
+    ///      a fresh cancellation, which restarts the baselines at the pooled value, the next checkpoint moves no fee
+    ///      state. After a stale one the accountant reports again at the same rate, and the fresh checkpoint must
+    ///      match the model; the state is then restored so the report stays stale.
+    function _checkReturnedPrincipal() private {
+        if (!core.isFeeValuationFresh()) {
+            uint256 state = vm.snapshotState();
+            string memory prior = violation;
+            _report();
+            _modeledCheckpoint();
+            string memory found = bytes(prior).length == 0 ? violation : "";
+            vm.revertToStateAndDelete(state);
+            if (bytes(found).length != 0) _fail(string.concat("after a stale cancellation, ", found));
+            return;
+        }
+        FeeState memory s = _feeState();
+        _modeledCheckpoint();
+        FeeState memory t = _feeState();
+        bool moved = t.mark != s.mark || t.totalClaimable != s.totalClaimable;
+        for (uint256 i = 0; i < 3; i++) {
+            moved = moved || t.remainders[i] != s.remainders[i] || t.claimable[i] != s.claimable[i];
+        }
+        if (moved) _fail("cancellation left returned principal chargeable");
     }
 
     /// @dev Moves the reported rate and tops up the venue so every venue share can exit at it.
@@ -425,6 +583,29 @@ contract VedaAccountingHandler is EarnAccountingHandler {
             if (requester[requestId] != address(0)) return requestId;
         }
         return bytes32(0);
+    }
+}
+
+/// @dev Records each request's payout at the accountant's rate, as Veda's queue does with no discount, rather than one
+///      asset per share, so a payout of the share count shows.
+contract RatedMockQueue is MockQueue {
+    constructor(MockBoringVault vault_, MockAccountant accountant_) MockQueue(vault_, accountant_) { }
+
+    function requestOnChainWithdraw(address assetOut, uint128 shares, uint16 discountBps, uint24 secondsToDeadline)
+        public
+        override
+        returns (bytes32 requestId)
+    {
+        bytes32 filed = super.requestOnChainWithdraw(assetOut, shares, discountBps, secondsToDeadline);
+        OnChainWithdraw memory r = _built[filed];
+        delete _built[filed];
+        isActive[filed] = false;
+        // At most three assets per share here, so the quote fits.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        r.amountOfAssets = uint128(uint256(shares) * accountant.getRate() / 10 ** boringVault.decimals());
+        requestId = keccak256(abi.encode(r));
+        _built[requestId] = r;
+        isActive[requestId] = true;
     }
 }
 
@@ -560,6 +741,23 @@ contract HoldEngineAccountingInvariantTest is EarnAccountingInvariantBase {
     }
 }
 
+contract ERC4626EngineAccountingInvariantTest is EarnAccountingInvariantBase {
+    function setUp() public {
+        CoreMockToken asset = new CoreMockToken("USD", "USD", 6);
+        CoreMockToken share = new CoreMockToken("Earn USD", "eUSD", 6);
+        Simple4626Vault venue = new Simple4626Vault(address(asset), "Venue USD", "vUSD", 6);
+        ERC4626Engine engine = new ERC4626Engine(IERC4626Vault(address(venue)), address(this), "", "");
+        EarnVault vault = EarnVaultTestDeployer.deploy(
+            address(engine),
+            address(share),
+            ACCOUNTING_OPERATOR,
+            accountingFeeConfig(ACCOUNTING_FIXED_A, ACCOUNTING_FIXED_B, ACCOUNTING_EXCESS)
+        );
+        engine.initializeEarnVault(address(vault));
+        _target(new ERC4626AccountingHandler(vault, asset, venue));
+    }
+}
+
 contract PropAMMEngineAccountingInvariantTest is EarnAccountingInvariantBase {
     function setUp() public {
         vm.warp(1_800_000_000);
@@ -615,7 +813,7 @@ contract VedaEngineAccountingInvariantTest is EarnAccountingInvariantBase {
         venue = new MockBoringVault(address(asset), 6);
         MockAccountant accountant = new MockAccountant(venue, address(asset));
         MockTeller teller = new MockTeller(venue, accountant, address(asset));
-        queue = new MockQueue(venue, accountant);
+        queue = new RatedMockQueue(venue, accountant);
         VedaPeripheryRegistry registry = new VedaPeripheryRegistry(IBoringVault(address(venue)), address(asset));
         registry.setVedaPeriphery(
             ITeller(address(teller)), IBoringQueue(address(queue)), IAccountant(address(accountant))
