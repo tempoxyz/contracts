@@ -394,9 +394,10 @@ describe('deploy resume', () => {
     withDir((root) => {
       const find = script('Find the resume run')
       const repository = 'tempoxyz/contracts'
-      const deploy = `.github/workflows/deploy.yml main workflow_dispatch ${repository}`
+      const deploy = `.github/workflows/deploy.yml main workflow_dispatch ${repository} abc123`
       // A stand-in gh: SAVED_<id> lists a run's saved attempts, EARLIER and EARLIER_<page> the
-      // dispatch runs on each page, ORIGIN a run lookup, and FAIL_<kind> makes that lookup fail.
+      // dispatch runs on each page (OLD_<id> dates one past retention), ORIGIN a run lookup, COMPARE
+      // where its commit stands against main, and FAIL_<kind> makes that lookup fail.
       write(
         join(root, 'bin/gh'),
         [
@@ -405,7 +406,9 @@ describe('deploy resume', () => {
           '  */artifacts*) [[ -z "$FAIL_ARTIFACTS" ]] || exit 1; id=${2#*runs/}; id=${id%%/*}; v="SAVED_$id"',
           '    for attempt in ${!v}; do echo "resume-state-moderato-$attempt"; done ;;',
           '  */workflows/deploy.yml/runs*) [[ -z "$FAIL_LIST" ]] || exit 1; page=${2##*page=}',
-          '    v=EARLIER; [[ "$page" == 1 ]] || v="EARLIER_$page"; printf "%s\\n" ${!v} ;;',
+          '    v=EARLIER; [[ "$page" == 1 ]] || v="EARLIER_$page"',
+          '    for id in ${!v}; do o="OLD_$id"; d=2999-01-01T00:00:00Z; [[ -z "${!o}" ]] || d=2000-01-01T00:00:00Z; echo "$id $d"; done ;;',
+          '  */compare/abc123...refs/heads/main) [[ -z "$FAIL_COMPARE" ]] || exit 1; echo "${COMPARE:-ahead}" ;;',
           '  *) [[ -z "$FAIL_ORIGIN" ]] || exit 1; echo "$ORIGIN" ;;',
           'esac',
           '',
@@ -451,6 +454,14 @@ describe('deploy resume', () => {
       expect(run({ EARLIER: '190 180', EARLIER_2: '170 160', SAVED_160: '1' })).toMatchObject(
         resumes(160, 1),
       )
+      // Runs past artifact retention are not searched.
+      expect(run({ EARLIER: '190 180', OLD_180: '1', SAVED_180: '1' })).toMatchObject({
+        status: 0,
+        output: '',
+      })
+      expect(
+        run({ EARLIER: '190', EARLIER_2: '170 160', OLD_170: '1', SAVED_160: '1' }),
+      ).toMatchObject({ status: 0, output: '' })
       const fresh = run({ EARLIER: '190 180' })
       expect(fresh).toMatchObject({ status: 0, output: '' })
       expect(fresh.stdout).toContain('No earlier Deploy run saved resume state for moderato')
@@ -496,6 +507,10 @@ describe('deploy resume', () => {
           'Could not list the artifacts of run 100',
         ],
         [{ RESUME_RUN: '100', SAVED_100: '1', FAIL_ORIGIN: '1' }, 'Could not look up run 100'],
+        [
+          { RESUME_RUN: '100', SAVED_100: '1', FAIL_COMPARE: '1' },
+          'Could not check that run 100 built a commit on main',
+        ],
       ] as [Record<string, string>, string][]) {
         const failed = run(variables)
         expect(failed, message).toMatchObject({ status: 1, output: '' })
@@ -503,9 +518,9 @@ describe('deploy resume', () => {
       }
 
       for (const origin of [
-        `.github/workflows/pull-request.yml main pull_request ${repository}`,
-        `.github/workflows/deploy.yml feature workflow_dispatch ${repository}`,
-        '.github/workflows/deploy.yml main workflow_dispatch someone/contracts',
+        `.github/workflows/pull-request.yml main pull_request ${repository} abc123`,
+        `.github/workflows/deploy.yml feature workflow_dispatch ${repository} abc123`,
+        '.github/workflows/deploy.yml main workflow_dispatch someone/contracts abc123',
       ]) {
         for (const variables of [
           { RESUME_RUN: '100', SAVED_100: '1' },
@@ -516,6 +531,20 @@ describe('deploy resume', () => {
           expect(refused.stdout).toContain('is not a Deploy run dispatched from main')
         }
       }
+      // A run on a tag named main whose commit is not on the main branch is refused.
+      for (const status of ['diverged', 'behind']) {
+        for (const variables of [
+          { RESUME_RUN: '100', SAVED_100: '1' },
+          { EARLIER: '180', SAVED_180: '1' },
+        ] as Record<string, string>[]) {
+          const refused = run({ ...variables, COMPARE: status })
+          expect(refused, status).toMatchObject({ status: 1, output: '' })
+          expect(refused.stdout).toContain('which is not on main')
+        }
+      }
+      expect(run({ RESUME_RUN: '100', SAVED_100: '1', COMPARE: 'identical' })).toMatchObject(
+        resumes(100, 1),
+      )
       const malformed = run({ RESUME_RUN: '100 --method DELETE' })
       expect(malformed).toMatchObject({ status: 1, output: '' })
       expect(malformed.stdout).toContain('resume-run must be a run ID or none')
@@ -527,6 +556,13 @@ describe('deploy resume', () => {
     expect(find).toBeGreaterThan(-1)
     expect(find).toBeLessThan(workflow.indexOf('- name: Deploy the releases'))
     expect(find).toBeLessThan(workflow.indexOf('- name: Download the resume state'))
+  })
+
+  test('saves no state from an attempt that stopped before restoring its resume run', () => {
+    expect(workflow).toContain(
+      "if: ${{ always() && inputs.broadcast && (!steps.resume.outputs.run || steps.restore.outcome == 'success') }}",
+    )
+    expect(workflow).toContain("if: ${{ always() && steps.collect.outcome == 'success' }}")
   })
 
   test('saves the resume state and restores only JSON objects at its paths', () => {

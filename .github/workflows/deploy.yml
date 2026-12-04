@@ -145,28 +145,37 @@ jobs:
             fi
             run="$RESUME_RUN"
           else
-            # Every earlier Deploy dispatch from main, newest first, page by page until one saved state.
+            # Earlier Deploy dispatches from main, newest first, page by page until one saved state. A
+            # public repository keeps artifacts at most 90 days, so older runs are not searched.
+            cutoff=$(date -u -d '90 days ago' +%Y-%m-%dT%H:%M:%SZ)
             page=1
-            while [[ -z "$run" ]]; do
-              ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=main&event=workflow_dispatch&per_page=100&page=$page" \
-                --jq '.workflow_runs[].id') || fail 'Could not list the earlier Deploy runs'
-              if [[ -z "$ids" ]]; then break; fi
-              for id in $ids; do
+            while [[ -z "$run" && -n "$page" ]]; do
+              runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=main&event=workflow_dispatch&per_page=100&page=$page" \
+                --jq '.workflow_runs[] | "\(.id) \(.created_at)"') || fail 'Could not list the earlier Deploy runs'
+              if [[ -z "$runs" ]]; then break; fi
+              page=$((page + 1))
+              while read -r id created; do
+                if [[ "$created" < "$cutoff" ]]; then page=''; break; fi
                 if (( id >= GITHUB_RUN_ID )); then continue; fi
                 newest "$id"
                 if [[ -n "$artifact" ]]; then run="$id"; break; fi
-              done
-              page=$((page + 1))
+              done <<<"$runs"
             done
             if [[ -z "$run" ]]; then
               echo "No earlier Deploy run saved resume state for $NETWORK: starting from the committed records and the chain."
               exit 0
             fi
           fi
-          origin=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.path, .head_branch, .event, .head_repository.full_name] | join(" ")') \
+          origin=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.path, .head_branch, .event, .head_repository.full_name, .head_sha] | join(" ")') \
             || fail "Could not look up run $run"
-          if [[ "$origin" != ".github/workflows/deploy.yml main workflow_dispatch $GITHUB_REPOSITORY" ]]; then
+          if [[ "$origin" != ".github/workflows/deploy.yml main workflow_dispatch $GITHUB_REPOSITORY "* ]]; then
             fail "Run $run is not a Deploy run dispatched from main: $origin"
+          fi
+          # A tag can be named main too: the run's commit must be on the main branch.
+          on_main=$(gh api "repos/$GITHUB_REPOSITORY/compare/${origin##* }...refs/heads/main" --jq '.status') \
+            || fail "Could not check that run $run built a commit on main"
+          if [[ "$on_main" != 'ahead' && "$on_main" != 'identical' ]]; then
+            fail "Run $run built ${origin##* }, which is not on main"
           fi
           if [[ -z "$artifact" ]]; then
             newest "$run"
@@ -217,6 +226,7 @@ jobs:
           path: ${{ runner.temp }}/resume
 
       - name: Restore profile resume state
+        id: restore
         if: ${{ steps.resume.outputs.run }}
         env:
           RESUME_RUN: ${{ steps.resume.outputs.run }}
@@ -300,8 +310,11 @@ jobs:
           exit "$incomplete"
 
       # Copied under one directory so the artifact keeps the repository paths the restore expects.
+      # An attempt that stopped before restoring its resume run saves nothing, so its rerun still
+      # resumes from that run rather than from this attempt's partial state.
       - name: Collect profile resume state
-        if: ${{ always() && inputs.broadcast }}
+        id: collect
+        if: ${{ always() && inputs.broadcast && (!steps.resume.outputs.run || steps.restore.outcome == 'success') }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/resume-state"
@@ -311,7 +324,7 @@ jobs:
           done
 
       - name: Save profile resume state
-        if: ${{ always() && inputs.broadcast }}
+        if: ${{ always() && steps.collect.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # One artifact per attempt; a rerun or a later dispatch picks up the latest (see Find the resume run).
