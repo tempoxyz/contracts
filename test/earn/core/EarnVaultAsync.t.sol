@@ -593,6 +593,43 @@ contract EarnVaultAsyncTest is Test {
         assertTrue(feeCore.isAccountingAligned());
     }
 
+    /// @dev Fees switched on while the engine valued the pool at zero leave a zero high-water mark, so a request
+    ///      filed then snapshots a zero high-water value and every unit its shares are worth at cancellation is
+    ///      accrual. A full fixed fee then takes the whole re-entry, and the cancellation reverts before minting.
+    function testCancellationRevertsWhenFeesTakeTheWholeReentry() public {
+        address feeRecipient = address(0xFEE);
+        _deposit(10 ether);
+
+        engine.setRate(0);
+        FeeConfig memory config;
+        config.fixedFeeCount = 1;
+        config.fixedFees[0] = FixedFeeRecipient(feeRecipient, 10_000);
+        vm.prank(operator);
+        core.setFeeConfig(config);
+        IEarnFees fees = IEarnFees(core.earnFees());
+        assertEq(fees.highWaterMark(), 0);
+
+        vm.startPrank(user);
+        share.approve(address(core), type(uint256).max);
+        bytes32 requestId = core.requestRedeem(4 ether, "", receiver);
+        vm.stopPrank();
+        assertEq(fees.pendingFeeSnapshot(requestId).highWaterValue, 0);
+        assertTrue(fees.shouldChargeRedeem(requestId));
+
+        engine.setRate(1 ether);
+        vm.prank(user);
+        vm.expectRevert(EarnVault.InsufficientOutput.selector);
+        core.cancelRedeem(requestId, 1);
+
+        assertTrue(core.pendingRedeem(requestId).open);
+        assertTrue(fees.pendingFeeSnapshot(requestId).open);
+        assertEq(engine.requestShares(requestId), 4 ether);
+        assertEq(share.balanceOf(receiver), 0);
+        assertEq(fees.claimableEarnShares(feeRecipient), 0);
+        assertEq(core.totalEarnShares(), 6 ether);
+        assertEq(core.openRedeemRequestCount(), 1);
+    }
+
     function testFeeMintedSharesDoNotMakeCancellationUnderflow() public {
         address feeRecipient = address(0xFEE);
         (CoreMockToken feeAsset, CoreMockToken feeShare, CoreMockAsyncEngine feeEngine, EarnVault feeCore) =

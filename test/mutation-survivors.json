@@ -319,12 +319,6 @@
     {
       "contract": "EarnVault",
       "function": "EarnVault.cancelRedeem",
-      "mutation": "GDL: if (receiverEarnShares == 0) revert InsufficientOutput();",
-      "reason": "untested: no test has fees take the whole re-entry (a later check still reverts, with MinimumEarnSharesNotMet)"
-    },
-    {
-      "contract": "EarnVault",
-      "function": "EarnVault.cancelRedeem",
       "mutation": "ROR < -> <=: totalReentryEarnShares = valueBasedReentry < shareBasedReentry ? valueBasedReentry : shareBasedReentry;",
       "reason": "equivalent: the minimum of two equal values is the same either way"
     },
