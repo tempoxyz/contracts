@@ -89,6 +89,9 @@ venue must be dedicated or gated and reviewed against the
 
 - Foundry, under [`test/earn/engines/erc4626/`](../../../test/earn/engines/erc4626/): the engine, the factory,
   and a composition invariant suite.
+- Fork: [`ERC4626EngineFork.t.sol`](../../../test/earn/engines/erc4626/ERC4626EngineFork.t.sol) runs the
+  live mainnet EarnVault, and this checkout's engine and EarnVault, over the real Morpho Vault V2,
+  including an in-kind entry ([mainnet fork](../../development/README.md#mainnet-fork)).
 - E2E: `erc4626` is the default local variant (`pnpm e2e:local`), so every shared case runs over it.
   `public-deposit-existing-venue-shares` (requires `inKindDeposit`) covers in-kind entry, and the
   local fixture adds a fee wrapper over the venue for

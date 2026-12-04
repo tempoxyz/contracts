@@ -356,6 +356,10 @@ ones, the report is fresh, and the queued E2E case passes. For a queued release 
 - Foundry, under [`test/earn/engines/veda/`](../../../test/earn/engines/veda/): accounting, async request,
   cancellation and settlement, fee freshness, periphery rotation, the forwarding solver, and an
   invariant suite. Rate mutation, periphery rotation, and deficit funding are covered only here.
+- Fork: [`VedaEngineFork.t.sol`](../../../test/earn/engines/veda/VedaEngineFork.t.sol) runs three live
+  mainnet EarnVaults over their real BoringVaults: immediate exits from the buffer the test's deposit
+  fills, a queued request solved through the engine's VedaForwardingSolver once mature, and a
+  cancellation ([mainnet fork](../../development/README.md#mainnet-fork)).
 - [`EarnVaultAccountingInvariant.t.sol`](../../../test/earn/core/EarnVaultAccountingInvariant.t.sol)
   runs the shared fee, accounting and fair-value model over a real EarnVault on the engine, with
   several depositors, rate gains and losses, stale reports, and async requests, external-solver

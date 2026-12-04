@@ -133,6 +133,9 @@ future and zero prices, oracle replacement, fee-on-transfer tokens, reentrancy a
 decimal configurations, the two freshness windows, rounding credit, donations and quarantined
 surplus, illiquidity, revoked admission, pause and recipient blocks,
 price-anchor discontinuity, and repeated tiny round trips.
+[`PropAMMEngineFork.t.sol`](../../../test/earn/engines/propamm/PropAMMEngineFork.t.sol) runs the live
+mainnet EarnVault through its real pool, after checking the pool admits the engine and holds
+inventory for the test's trades ([mainnet fork](../../development/README.md#mainnet-fork)).
 
 The `propamm` local variant runs every shared E2E case its capabilities allow over the pinned pool,
 a disposable 6-decimal base token, an always-fresh oracle, and a recipient registry

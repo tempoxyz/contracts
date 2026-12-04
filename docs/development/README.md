@@ -309,11 +309,49 @@ entry into a warning, and `update` drops it. Seed another contract with
 `pnpm mutation update --contract <name>` (every mutant, a few seconds each, and up to
 `--verify-seconds` per proof for those the tests miss) and write a reason for each entry it adds.
 
+## Mainnet fork
+
+[`mainnet-fork.yml`](../../.github/workflows/mainnet-fork.yml) runs every night and on demand from
+`main`, and is not a required check. It has its own workflow so that a change at a live venue fails
+only this run and never holds back the nightly mutation baseline.
+
+The engine fork tests (`test/earn/engines/<kind>/*Fork.t.sol`) run each engine kind that has a live
+Tempo mainnet EarnVault against its real venue instead of a Tempo-written mock: the ERC-4626 engine
+over a Morpho Vault V2, the Veda engine over three BoringVaults, and the PropAMM engine over a
+DirectPropAMM pool (no Upshift engine runs on mainnet). Each test forks mainnet, mints the asset to a
+fresh account as its issuer, admits the account under the token policies as their administrators
+would, and lifts the vault's deposit pause and managed-assets limit, then enters and exits through
+the live EarnVault. The shared checks
+([`EarnForkTestBase.sol`](../../test/earn/helpers/EarnForkTestBase.sol)) assert what the mock
+suites assert, as changes across each call so that live balances and queues never enter them: an
+entry mints no more value than it deposits and loses at most the EarnVault's one-basis-point
+conversion bound, an immediate redemption pays at least its preview and no more than the deposit, an
+exact withdrawal pays exactly the request and rounds against the caller, neither dilutes other
+holders or is charged as yield, and the vault stays accounting-aligned. The PropAMM suite allows the
+pool's [rounding credit](../earn/modules/propamm.md#pricing-and-rounding-credit) on the
+no-more-than-deposited bounds. The ERC-4626 suite adds an in-kind entry and runs once more over this
+checkout's ERC4626Engine and EarnVault; the Veda suites settle a queued request through the engine's
+VedaForwardingSolver and cancel another, leaving other users' queued requests untouched; the PropAMM
+suite checks the pool's admission and inventory.
+
+The addresses live in the tests. Without `FORK_URL` (or `--fork-url`) every fork test skips, so the
+other suites and CI lanes run them as skipped; a fork of any chain other than Tempo mainnet reverts.
+`FORK_BLOCK` pins the fork to one block. The workflow reads mainnet through its public RPC with no
+key or secret, takes the active hardfork from `tempo_forkSchedule` (TIP-20 and TIP-403 are
+precompiles the plain EVM lacks) and the latest block from `eth_blockNumber`, fails with a pointer to
+the pinned Foundry version if that Foundry does not know the hardfork, and broadcasts nothing: every
+transaction stays in the fork. The job summary prints the command that reproduces the run:
+
+```bash
+FORK_URL=https://rpc.tempo.xyz FORK_BLOCK=52137962 forge test --match-path 'test/earn/engines/*/*Fork.t.sol' --hardfork tempo:T13
+```
+
 ## Test map
 
 Solidity tests mirror the `src/` domains under `test/`: `core/`, `engines/<kind>/`, `router/`,
 `rewards/`, and the `gas/` benchmarks, with shared mocks in `helpers/` and the PropAMM fixture in
-`fixtures/propamm/`. Fee-enabled and async EarnVault stateful invariants are in
+`fixtures/propamm/`. Each engine kind with a live mainnet EarnVault also has a `*Fork.t.sol` suite
+beside its mock tests, which runs only on a [mainnet fork](#mainnet-fork). Fee-enabled and async EarnVault stateful invariants are in
 `test/earn/core/EarnVaultInvariant.t.sol`; `test/earn/core/EarnVaultAccountingInvariant.t.sol` runs the
 shared fee, accounting and fair-value model with several depositors over each engine kind (ERC-4626,
 Hold, PropAMM, Upshift and Veda) and the proportional test engine; and the
@@ -355,6 +393,7 @@ ruleset also requires `Actions security / Scan GitHub Actions / Scan GitHub Acti
 | `hosted-e2e.yml`          | Manual (`main` only)                                                                                                                  | The [hosted E2E cases](../deployment/e2e-environments.md#profile-acceptance) against one committed profile, or only its read-only validation, plus the testnet Bridge card E2E                                                                                                                                                                                              |
 | `e2e-benchmarks.yml`      | Daily; manual (`main` only)                                                                                                           | Hosted [user-perceived latency benchmarks](../deployment/benchmarks.md#ci)                                                                                                                                                                                                                                                                                                  |
 | `live-state.yml`          | Nightly; manual (`main` only)                                                                                                         | The read-only [live-state check](../deployment/deployment.md#live-state-check) on each hosted network, with no key or secret                                                                                                                                                                                                                                                |
+| `mainnet-fork.yml`        | Nightly; manual (`main` only)                                                                                                         | The read-only [mainnet fork](#mainnet-fork) tests of the Earn engines against live venues, with no key or secret; not a required check                                                                                                                                                                                                                                      |
 | `spend.yml`               | Pull request; push to `main`                                                                                                          | When the change touches card spend or its inputs (`src/`, `vendor/`, `test/spend/`, `snapshots/`, `e2e/spend/`, `localnet/`), [Card spend](../spend/README.md)'s build with sizes, tests, Rain fixture and Bridge matrix checks, Rain E2E, Bridge Zone E2E, and Bridge smoke run; on a pull request, `Required / Spend` over them always reports, passing when out of scope |
 
 - **Verify jobs.** Contracts runs the same steps as `verify:contracts`, except that its Forge test
