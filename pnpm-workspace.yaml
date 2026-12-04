@@ -10,11 +10,11 @@ allowBuilds:
   ssh2: false
 
 catalog:
-  '@types/node': ^26.6.6
+  '@types/node': ^26.6.11
   tsx: ^4.23.15
   typescript: 7.0.2
-  viem: ^2.58.4
-  vitest: ^5.1.1
+  viem: ^2.58.8
+  vitest: ^5.1.2
   vp: npm:vite-plus@~1.5.1
 
 # Require releases to be at least one day old for manual resolutions.
