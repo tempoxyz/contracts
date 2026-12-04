@@ -1570,7 +1570,7 @@ contract EarnFees is IEarnFees {
     }
 
     /// @custom:spec The snapshot's high-water mark per EarnShare, rounded up.
-    function _specSnapshotHighWater(StoredFeeSnapshot storage pending, uint256 burnedEarnShares)
+    function _specSnapshotHighWater(StoredFeeSnapshot memory pending, uint256 burnedEarnShares)
         internal
         view
         returns (uint256)
@@ -1579,7 +1579,7 @@ contract EarnFees is IEarnFees {
     }
 
     /// @custom:spec The snapshot's target per EarnShare, grown from the request time to now.
-    function _specSnapshotTargetNow(StoredFeeSnapshot storage pending, uint256 burnedEarnShares)
+    function _specSnapshotTargetNow(StoredFeeSnapshot memory pending, uint256 burnedEarnShares)
         internal
         view
         returns (uint256)

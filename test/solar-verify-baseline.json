@@ -1073,13 +1073,6 @@
           ],
           "status": "unsupported"
         },
-        "EarnFees._restoreReopenedBaselines": {
-          "messages": [
-            "`_specSnapshotHighWater` reaches storage it also gets as a storage argument (storage parameters are modelled as copies)",
-            "postcondition not satisfied: normalization == 0 ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))"
-          ],
-          "status": "unsupported"
-        },
         "EarnFees.claim": {
           "messages": [
             "assertion failed: claimableEarnShares(msg.sender) <= totalClaimableEarnShares()"
@@ -1243,7 +1236,10 @@
           "postcondition not satisfied: remainders[MAX_FIXED_FEE_RECIPIENTS] == (config.excess.enabled ? _specRemainder(configId, 4) : 0)"
         ],
         "EarnFees._restoreReopenedBaselines": [
-          "`_specSnapshotHighWater` reaches storage it also gets as a storage argument (storage parameters are modelled as copies)",
+          "postcondition not satisfied: !_feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == old(targetBase()) && targetStartedAt == old(targetStartedAt)",
+          "postcondition not satisfied: (normalization != 0 && _feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetBase() >= _specSnapshotTargetNow(pending, burnedEarnShares)",
+          "postcondition not satisfied: (normalization != 0 && _feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetStartedAt == uint40(block.timestamp)",
+          "postcondition not satisfied: normalization != 0 ==> highWaterMark() >= _specSnapshotHighWater(pending, burnedEarnShares)",
           "postcondition not satisfied: normalization == 0 ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))"
         ],
         "EarnFees._setBaselines": [
@@ -2367,6 +2363,7 @@
         "EarnFees._previewPendingFees",
         "EarnFees._remainderAt",
         "EarnFees._remainders",
+        "EarnFees._restoreReopenedBaselines",
         "EarnFees._setBaselines",
         "EarnFees._setHighWaterMark",
         "EarnFees._setTargetBase",
