@@ -182,6 +182,9 @@ abstract contract EarnEngineForkTest is EarnForkTestBase {
         assertEq(IForkToken(share).balanceOf(user), heldBefore, "all EarnShare burned");
         assertEq(vault.totalEarnShares(), supplyBefore, "supply restored");
         assertGe(vault.previewRedeem(probeShares), priceBefore, "round trip diluted other holders");
+        // The redemption checkpoints before it burns and exits, so checkpoint again to charge anything the
+        // exit itself left behind as a gain.
+        vault.accrueFees();
         assertEq(_claimableFees(), feesBefore, "an entry or exit was charged as yield");
         assertTrue(vault.isAccountingAligned(), "aligned after the redemption");
     }
@@ -211,6 +214,7 @@ abstract contract EarnEngineForkTest is EarnForkTestBase {
         uint256 assets = vault.redeem(rest, receiver, 1);
         assertLe(requested + assets, amount + _roundingCredit(), "exits paid more than deposited");
         assertGe(vault.previewRedeem(probeShares), priceBefore, "exits diluted other holders");
+        vault.accrueFees();
         assertEq(_claimableFees(), feesBefore, "an entry or exit was charged as yield");
         assertTrue(vault.isAccountingAligned(), "aligned after the exits");
     }

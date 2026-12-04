@@ -47,7 +47,8 @@ jobs:
           hardfork=$(rpc tempo_forkSchedule | jq -r '.result.active // empty')
           [[ "$hardfork" =~ ^T[0-9]+[A-Z]?$ ]] || { echo "unexpected active hardfork: $hardfork" >&2; exit 1; }
           block=$(rpc eth_blockNumber | jq -r '.result // empty')
-          [[ "$block" =~ ^0x[0-9a-f]+$ ]] || { echo "unexpected block number: $block" >&2; exit 1; }
+          # Nonzero and at most 15 hex digits, so shell arithmetic cannot wrap and FORK_BLOCK=0 never means latest.
+          [[ "$block" =~ ^0x[1-9a-f][0-9a-f]{0,14}$ ]] || { echo "unexpected block number: $block" >&2; exit 1; }
           export FORK_BLOCK=$((block))
           if ! forge test --hardfork "tempo:$hardfork" --help > /dev/null 2>&1; then
             echo "The pinned Foundry does not know mainnet's active hardfork $hardfork; update the version in .github/actions/setup/action.yml" >&2

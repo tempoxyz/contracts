@@ -62,6 +62,20 @@ contract ERC4626EngineLiveForkTest is ERC4626ForkChecks {
 /// @notice This checkout's ERC4626Engine and EarnVault over the same Morpho Vault V2, so a source change is
 ///         checked against the real venue before any release.
 contract ERC4626EngineSourceForkTest is ERC4626ForkChecks {
+    /// @dev Seeds a holder besides the one under test, so the dilution checks compare a nonzero supply's price.
+    function setUp() public override {
+        super.setUp();
+        if (!forked) return;
+        address holder = makeAddr("fork.holder");
+        _fund(asset, holder, amount);
+        vm.startPrank(holder);
+        IForkToken(asset).approve(address(vault), amount);
+        vault.deposit(amount, holder, 1);
+        vm.stopPrank();
+        vault.accrueFees();
+        require(vault.totalEarnShares() != 0, "no other holder");
+    }
+
     function _vault() internal override returns (IEarnVault) {
         ERC4626Engine engine = new ERC4626Engine(IERC4626Vault(MainnetERC4626.VENUE), address(this), "", "");
         CoreMockToken earnShare = new CoreMockToken("Earn Share", "ESH", 18);
