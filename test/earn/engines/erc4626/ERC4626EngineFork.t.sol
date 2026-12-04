@@ -28,7 +28,8 @@ abstract contract ERC4626ForkChecks is EarnEngineForkTest {
     function test_fork_venueShareEntryMintsNoMoreThanTheSharesRedeemFor() public onlyFork {
         IERC4626Vault venue = IERC4626Vault(MainnetERC4626.VENUE);
         address engine = vault.engine();
-        uint256 priceBefore = vault.previewRedeem(probeShares);
+        uint256 supplyBefore = vault.totalEarnShares();
+        uint256 othersBefore = vault.previewRedeem(supplyBefore);
         uint256 venueHeld = venue.balanceOf(user);
 
         vm.startPrank(user);
@@ -46,7 +47,7 @@ abstract contract ERC4626ForkChecks is EarnEngineForkTest {
         vm.prank(user);
         uint256 assets = vault.redeem(earnShares, receiver, preview);
         assertLe(assets, amount, "withdrew more than deposited");
-        assertGe(vault.previewRedeem(probeShares), priceBefore, "round trip diluted other holders");
+        assertGe(vault.previewRedeem(supplyBefore), othersBefore, "round trip diluted other holders");
         assertTrue(vault.isAccountingAligned(), "aligned after the redemption");
     }
 }

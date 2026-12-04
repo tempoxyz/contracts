@@ -120,8 +120,6 @@ abstract contract EarnEngineForkTest is EarnForkTestBase {
     address internal asset;
     address internal share;
     uint256 internal amount;
-    /// @dev EarnShare units whose preview tracks the value of one share for the holders not under test.
-    uint256 internal probeShares;
 
     address internal user = makeAddr("fork.user");
     address internal receiver = makeAddr("fork.receiver");
@@ -136,7 +134,6 @@ abstract contract EarnEngineForkTest is EarnForkTestBase {
         asset = vault.asset();
         share = vault.earnShare();
         amount = UNITS * 10 ** IForkToken(asset).decimals();
-        probeShares = 10 ** IForkToken(share).decimals();
 
         _openDeposits(vault, amount);
         _admit(share, user);
@@ -159,9 +156,9 @@ abstract contract EarnEngineForkTest is EarnForkTestBase {
     ///         pays at least its preview and no more than the deposit, without diluting other holders or
     ///         charging a fee.
     function test_fork_depositThenRedeemReturnsNoMoreThanDeposited() public onlyFork {
-        uint256 priceBefore = vault.previewRedeem(probeShares);
         uint256 supplyBefore = vault.totalEarnShares();
-        uint256 feesBefore = _claimableFees();
+        uint256 othersBefore = vault.previewRedeem(supplyBefore);
+        FeeState memory feesBefore = _feeState();
         uint256 heldBefore = IForkToken(share).balanceOf(user);
 
         uint256 earnShares = _deposit();
@@ -181,19 +178,22 @@ abstract contract EarnEngineForkTest is EarnForkTestBase {
         assertLe(assets, amount + _roundingCredit(), "withdrew more than deposited");
         assertEq(IForkToken(share).balanceOf(user), heldBefore, "all EarnShare burned");
         assertEq(vault.totalEarnShares(), supplyBefore, "supply restored");
-        assertGe(vault.previewRedeem(probeShares), priceBefore, "round trip diluted other holders");
+        assertTrue(vault.isAccountingAligned(), "aligned after the redemption");
+        // Value the other holders' whole supply: one share's preview floors away losses below a base unit.
+        assertGe(vault.previewRedeem(supplyBefore), othersBefore, "round trip diluted other holders");
         // The redemption checkpoints before it burns and exits, so checkpoint again to charge anything the
         // exit itself left behind as a gain.
         vault.accrueFees();
-        assertEq(_claimableFees(), feesBefore, "an entry or exit was charged as yield");
-        assertTrue(vault.isAccountingAligned(), "aligned after the redemption");
+        _assertNoFeeCharged(feesBefore);
+        assertTrue(vault.isAccountingAligned(), "aligned after the fee checkpoint");
     }
 
     /// @notice An exact withdrawal pays exactly the requested assets, burns what it previewed, and rounds
     ///         against the caller: what it paid and what the rest still redeems for stay within the deposit.
     function test_fork_withdrawExactPaysExactlyAndRoundsAgainstTheCaller() public onlyFork {
-        uint256 priceBefore = vault.previewRedeem(probeShares);
-        uint256 feesBefore = _claimableFees();
+        uint256 supplyBefore = vault.totalEarnShares();
+        uint256 othersBefore = vault.previewRedeem(supplyBefore);
+        FeeState memory feesBefore = _feeState();
         uint256 heldBefore = IForkToken(share).balanceOf(user);
         uint256 earnShares = _deposit();
         uint256 requested = amount / 2;
@@ -213,10 +213,11 @@ abstract contract EarnEngineForkTest is EarnForkTestBase {
         vm.prank(user);
         uint256 assets = vault.redeem(rest, receiver, 1);
         assertLe(requested + assets, amount + _roundingCredit(), "exits paid more than deposited");
-        assertGe(vault.previewRedeem(probeShares), priceBefore, "exits diluted other holders");
-        vault.accrueFees();
-        assertEq(_claimableFees(), feesBefore, "an entry or exit was charged as yield");
         assertTrue(vault.isAccountingAligned(), "aligned after the exits");
+        assertGe(vault.previewRedeem(supplyBefore), othersBefore, "exits diluted other holders");
+        vault.accrueFees();
+        _assertNoFeeCharged(feesBefore);
+        assertTrue(vault.isAccountingAligned(), "aligned after the fee checkpoint");
     }
 
     function _deposit() internal returns (uint256 earnShares) {
@@ -236,8 +237,28 @@ abstract contract EarnEngineForkTest is EarnForkTestBase {
         return amount > loss ? amount - loss : 0;
     }
 
-    function _claimableFees() internal view returns (uint256) {
-        return IEarnFees(vault.earnFees()).totalClaimableEarnShares();
+    /// @dev What a fee charge changes: the claimable EarnShare, and the fractional remainders a charge too
+    ///      small to mint a whole fee unit still books against the active configuration.
+    struct FeeState {
+        uint256 claimable;
+        uint256[5] remainders;
+    }
+
+    function _feeState() internal view returns (FeeState memory state) {
+        IEarnFees fees = IEarnFees(vault.earnFees());
+        uint64 configId = fees.currentFeeConfigId();
+        state.claimable = fees.totalClaimableEarnShares();
+        for (uint8 slot; slot < 5; ++slot) {
+            state.remainders[slot] = fees.feeRemainder(configId, slot);
+        }
+    }
+
+    function _assertNoFeeCharged(FeeState memory before) internal view {
+        FeeState memory current = _feeState();
+        assertEq(current.claimable, before.claimable, "an entry or exit was charged as yield");
+        for (uint256 slot; slot < 5; ++slot) {
+            assertEq(current.remainders[slot], before.remainders[slot], "an entry or exit booked a fee remainder");
+        }
     }
 
     function _labelStack() internal {
