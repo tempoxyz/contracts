@@ -738,8 +738,11 @@ dispatch again with its SHA.
 
 Every step reconciles: existing release contracts are reused, and a profile deploy keeps what its
 record and the chain already hold, so a run on an unchanged `main` sends nothing and a rerun after a
-failure resumes. Each network's profile resume state (`deployment.pending.json`, `.earn/external/`,
-and Forge's `broadcast/` receipts) is kept in the Actions cache between runs for that. A profile
+failure resumes. Each broadcast attempt uploads its network's profile resume state
+(`deployment.pending.json`, `.earn/external/`, and Forge's `broadcast/` receipts) as a
+`resume-state-<network>-<attempt>` artifact. To resume a failed broadcast in a new dispatch, pass that
+run's ID as `resume-run`; a rerun of the same run resumes from its own latest attempt. The run must be
+a Deploy run dispatched from `main`, and only JSON objects at those paths are copied in. A profile
 short of `complete` (a handoff to an outside authority, or source verification still pending) fails
 the job after the others run, naming what it waits on; rerun once that is done.
 

@@ -1,7 +1,18 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, test } from 'vitest'
 
@@ -337,6 +348,187 @@ describe('profiles --network', () => {
   test('refuses an unknown network and --matrix with --network', { timeout: 30_000 }, () => {
     expect(() => profiles('--network', 'devnet')).toThrow('--network must be one of')
     expect(() => profiles('--matrix', '--network', 'moderato')).toThrow('separate modes')
+  })
+})
+
+describe('deploy resume', () => {
+  const script = (name: string) => {
+    const step = new RegExp(
+      `^ {6}- name: ${name}\\n[\\s\\S]*?(?=^ {6}- |^ {2}\\S|(?![\\s\\S]))`,
+      'm',
+    ).exec(workflow)?.[0]
+    if (!step) throw new Error(`No step named ${name}`)
+    return step.split('run: |\n')[1]!.replace(/^ {10}/gm, '')
+  }
+  const bash = (cwd: string, body: string, variables: Record<string, string>) =>
+    spawnSync('bash', ['-c', body], {
+      cwd,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, ...variables },
+    })
+  const withDir = (body: (root: string) => void) => {
+    const root = mkdtempSync(join(tmpdir(), 'deploy resume '))
+    try {
+      body(root)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+  const write = (path: string, content: string) => {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, content)
+  }
+
+  test('keeps resume state in run artifacts, never the Actions cache', () => {
+    expect(workflow).not.toContain('actions/cache')
+    expect(workflow).not.toContain('restore-keys')
+    expect(workflow).toContain('name: resume-state-${{ matrix.network }}-${{ github.run_attempt }}')
+    expect(workflow).toContain('pattern: resume-state-${{ matrix.network }}-*')
+    expect(workflow).toContain('run-id: ${{ steps.resume.outputs.run }}')
+    // The record job's download takes only the deploy artifacts, not the resume state.
+    expect('resume-state-moderato-1'.startsWith('deploy-')).toBe(false)
+    expect(workflow).toContain('pattern: deploy-*')
+  })
+
+  test('resumes only from a Deploy run dispatched from main', () => {
+    withDir((root) => {
+      const find = script('Find the resume run')
+      const repository = 'tempoxyz/contracts'
+      const run = (variables: Record<string, string>, origin: string) => {
+        // A stand-in gh that answers the run lookup with origin.
+        write(join(root, 'bin/gh'), `#!/usr/bin/env bash\necho '${origin}'\n`)
+        chmodSync(join(root, 'bin/gh'), 0o755)
+        const output = join(root, 'output')
+        writeFileSync(output, '')
+        const result = spawnSync('bash', ['-c', find], {
+          cwd: root,
+          encoding: 'utf8',
+          env: {
+            PATH: `${join(root, 'bin')}:${process.env.PATH}`,
+            GITHUB_REPOSITORY: repository,
+            GITHUB_RUN_ID: '200',
+            GITHUB_RUN_ATTEMPT: '1',
+            GITHUB_OUTPUT: output,
+            RESUME_RUN: '',
+            ...variables,
+          },
+        })
+        return {
+          status: result.status,
+          stdout: result.stdout,
+          output: readFileSync(output, 'utf8'),
+        }
+      }
+      const deploy = `.github/workflows/deploy.yml main workflow_dispatch ${repository}`
+      expect(run({}, deploy)).toMatchObject({ status: 0, output: '' })
+      expect(run({ GITHUB_RUN_ATTEMPT: '2' }, deploy)).toMatchObject({
+        status: 0,
+        output: 'run=200\n',
+      })
+      expect(run({ RESUME_RUN: '100' }, deploy)).toMatchObject({ status: 0, output: 'run=100\n' })
+      for (const origin of [
+        `.github/workflows/pull-request.yml main pull_request ${repository}`,
+        `.github/workflows/deploy.yml feature workflow_dispatch ${repository}`,
+        '.github/workflows/deploy.yml main workflow_dispatch someone/contracts',
+      ]) {
+        const refused = run({ RESUME_RUN: '100' }, origin)
+        expect(refused, origin).toMatchObject({ status: 1, output: '' })
+        expect(refused.stdout).toContain('is not a Deploy run dispatched from main')
+      }
+      const malformed = run({ RESUME_RUN: '100 --method DELETE' }, deploy)
+      expect(malformed).toMatchObject({ status: 1, output: '' })
+      expect(malformed.stdout).toContain('resume-run must be a run ID')
+    })
+  })
+
+  test('saves the resume state and restores only JSON objects at its paths', () => {
+    const collect = script('Collect profile resume state')
+    const restore = script('Restore profile resume state')
+    const pending = '{"profileId":"veda-moderato"}\n'
+    const receipt = '{"transactions":[]}\n'
+    const stage = (root: string) => {
+      const source = join(root, 'source')
+      write(join(source, 'profiles/veda-moderato/deployment.pending.json'), pending)
+      write(join(source, 'profiles/veda-moderato/deployment.json'), '{}\n')
+      write(join(source, '.earn/external/x-1/deployment.pending.json'), pending)
+      write(join(source, 'broadcast/x-1/Deploy.s.sol/42431/run-latest.json'), receipt)
+      write(join(source, 'src/Earn.sol'), 'contract Earn {}\n')
+      const temp = join(root, 'temp')
+      expect(bash(source, collect, { RUNNER_TEMP: temp }).status).toBe(0)
+      // The artifact download nests each attempt's artifact in a directory named for it.
+      const artifact = join(temp, 'resume/resume-state-moderato-10')
+      cpSync(join(temp, 'resume-state'), artifact, { recursive: true })
+      return { temp, artifact }
+    }
+    const restoreInto = (root: string, temp: string) => {
+      const workspace = join(root, 'workspace')
+      mkdirSync(workspace, { recursive: true })
+      const result = bash(workspace, restore, {
+        RUNNER_TEMP: temp,
+        GITHUB_WORKSPACE: workspace,
+        NETWORK: 'moderato',
+      })
+      return { workspace, ...result }
+    }
+
+    withDir((root) => {
+      const { temp } = stage(root)
+      // An older attempt sorts before attempt 10 and is ignored.
+      write(
+        join(temp, 'resume/resume-state-moderato-9/profiles/veda-moderato/deployment.pending.json'),
+        '{"old":true}\n',
+      )
+      const { workspace, status, stdout } = restoreInto(root, temp)
+      expect(status, stdout).toBe(0)
+      expect(
+        readFileSync(join(workspace, 'profiles/veda-moderato/deployment.pending.json'), 'utf8'),
+      ).toBe(pending)
+      expect(
+        readFileSync(join(workspace, '.earn/external/x-1/deployment.pending.json'), 'utf8'),
+      ).toBe(pending)
+      expect(
+        readFileSync(join(workspace, 'broadcast/x-1/Deploy.s.sol/42431/run-latest.json'), 'utf8'),
+      ).toBe(receipt)
+      expect(existsSync(join(workspace, 'profiles/veda-moderato/deployment.json'))).toBe(false)
+      expect(existsSync(join(workspace, 'src'))).toBe(false)
+    })
+
+    const refuses = (change: (artifact: string) => void, message: string) =>
+      withDir((root) => {
+        const { temp, artifact } = stage(root)
+        change(artifact)
+        const { workspace, status, stdout } = restoreInto(root, temp)
+        expect(status, message).toBe(1)
+        expect(stdout).toContain(message)
+        expect(readdirSync(workspace)).toEqual([])
+      })
+    refuses(
+      (artifact) => write(join(artifact, 'profiles/veda-moderato/deployment.json'), '{}\n'),
+      'Unexpected file in the resume state: profiles/veda-moderato/deployment.json',
+    )
+    refuses(
+      (artifact) => write(join(artifact, 'broadcast/x-1/run.sh'), 'echo\n'),
+      'Unexpected file in the resume state: broadcast/x-1/run.sh',
+    )
+    refuses(
+      (artifact) => write(join(artifact, '.earn/external/x-1/deployment.pending.json'), 'not json'),
+      'Not a JSON object in the resume state: .earn/external/x-1/deployment.pending.json',
+    )
+    refuses(
+      (artifact) => write(join(artifact, 'broadcast/x-1/run-latest.json'), '[]'),
+      'Not a JSON object in the resume state: broadcast/x-1/run-latest.json',
+    )
+    refuses(
+      (artifact) => symlinkSync('/etc/passwd', join(artifact, 'broadcast/x-1/link.json')),
+      'holds something other than files and directories',
+    )
+
+    withDir((root) => {
+      const { workspace, status, stdout } = restoreInto(root, join(root, 'temp'))
+      expect(status).toBe(0)
+      expect(stdout).toContain('saved no state for moderato')
+      expect(readdirSync(workspace)).toEqual([])
+    })
   })
 })
 

@@ -31,6 +31,11 @@ on:
         required: false
         type: string
         default: ''
+      resume-run:
+        description: A Deploy run ID whose profile resume state a broadcast picks up (its latest attempt); a rerun of this run uses its own
+        required: false
+        type: string
+        default: ''
 
 permissions: {}
 
@@ -58,6 +63,8 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      # Reads the resume state artifact of the run named by resume-run.
+      actions: read
     env:
       NETWORK: ${{ matrix.network }}
       BROADCAST: ${{ inputs.broadcast }}
@@ -123,18 +130,80 @@ jobs:
         id: profiles
         run: pnpm profiles --network "$NETWORK"
 
-      # A profile deploy resumes from its pending state, staging, and Forge receipts, none committed;
-      # keep them per network across runs so a rerun picks up where a failed run stopped.
-      - name: Restore profile resume state
+      # A profile deploy resumes from its pending state, staging, and Forge receipts, none committed.
+      # Each broadcast attempt uploads them as an artifact; a run picks them up only from the Deploy run
+      # on main that resume-run names, or on a rerun from its own latest earlier attempt, and copies in
+      # only JSON files at the paths it saves.
+      - name: Find the resume run
+        id: resume
         if: ${{ inputs.broadcast }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME_RUN: ${{ inputs.resume-run }}
+        run: |
+          set -euo pipefail
+          run="$RESUME_RUN"
+          if [[ -z "$run" && "$GITHUB_RUN_ATTEMPT" != '1' ]]; then run="$GITHUB_RUN_ID"; fi
+          if [[ -z "$run" ]]; then
+            echo 'No resume-run: starting from the committed records and the chain.'
+            exit 0
+          fi
+          if [[ ! "$run" =~ ^[0-9]+$ ]]; then
+            echo "::error title=Deploy::resume-run must be a run ID, not $run"
+            exit 1
+          fi
+          origin=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.path, .head_branch, .event, .head_repository.full_name] | join(" ")')
+          if [[ "$origin" != ".github/workflows/deploy.yml main workflow_dispatch $GITHUB_REPOSITORY" ]]; then
+            echo "::error title=Deploy::Run $run is not a Deploy run dispatched from main: $origin"
+            exit 1
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+      - name: Download the resume state
+        if: ${{ steps.resume.outputs.run }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: |
-            profiles/*/deployment.pending.json
-            .earn/external
-            broadcast
-          key: deploy-resume-${{ matrix.network }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: deploy-resume-${{ matrix.network }}-
+          run-id: ${{ steps.resume.outputs.run }}
+          github-token: ${{ github.token }}
+          pattern: resume-state-${{ matrix.network }}-*
+          path: ${{ runner.temp }}/resume
+
+      - name: Restore profile resume state
+        if: ${{ steps.resume.outputs.run }}
+        run: |
+          set -euo pipefail
+          # One artifact per attempt, each in its own directory: the latest attempt's state is current.
+          latest=''
+          if [[ -d "$RUNNER_TEMP/resume" ]]; then
+            latest=$(find "$RUNNER_TEMP/resume" -mindepth 1 -maxdepth 1 -type d -name "resume-state-$NETWORK-*" | sort -V | tail -n 1)
+          fi
+          if [[ -z "$latest" ]]; then
+            echo "::warning title=Deploy::The resume run saved no state for $NETWORK; starting without it"
+            exit 0
+          fi
+          cd "$latest"
+          if [[ -n "$(find . -mindepth 1 ! -type f ! -type d -print -quit)" ]]; then
+            echo '::error title=Deploy::The resume state holds something other than files and directories'
+            exit 1
+          fi
+          mapfile -d '' files < <(find . -type f -print0 | sort -z)
+          for file in "${files[@]}"; do
+            path="${file#./}"
+            if [[ ! "$path" =~ ^(profiles/[^/]+/deployment\.pending\.json|\.earn/external/.+\.json|broadcast/.+\.json)$ || "/$path/" == */../* || "/$path/" == */./* ]]; then
+              echo "::error title=Deploy::Unexpected file in the resume state: $path"
+              exit 1
+            fi
+            if ! jq -e 'type == "object"' "$file" > /dev/null 2>&1; then
+              echo "::error title=Deploy::Not a JSON object in the resume state: $path"
+              exit 1
+            fi
+          done
+          for file in "${files[@]}"; do
+            path="${file#./}"
+            mkdir -p "$GITHUB_WORKSPACE/$(dirname "$path")"
+            cp -- "$file" "$GITHUB_WORKSPACE/$path"
+          done
+          echo "Restored ${#files[@]} files from $(basename "$latest")."
 
       # A broadcast reconciles every profile, then fails the job if any is short of complete: a
       # handoff names the outside authority's action, and its published record is still kept. A dry
@@ -184,15 +253,26 @@ jobs:
           done
           exit "$incomplete"
 
+      # Copied under one directory so the artifact keeps the repository paths the restore expects.
+      - name: Collect profile resume state
+        if: ${{ always() && inputs.broadcast }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/resume-state"
+          shopt -s nullglob
+          for path in profiles/*/deployment.pending.json .earn/external broadcast; do
+            if [[ -e "$path" ]]; then cp -R --parents -- "$path" "$RUNNER_TEMP/resume-state/"; fi
+          done
+
       - name: Save profile resume state
         if: ${{ always() && inputs.broadcast }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: |
-            profiles/*/deployment.pending.json
-            .earn/external
-            broadcast
-          key: deploy-resume-${{ matrix.network }}-${{ github.run_id }}-${{ github.run_attempt }}
+          # One artifact per attempt; a later run picks it up only when resume-run names this run.
+          name: resume-state-${{ matrix.network }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/resume-state/
+          include-hidden-files: true
+          if-no-files-found: ignore
 
       # The registry and record changes this network made, for the record job to apply. Networks change
       # separate releases.ts entries and profiles; one line of context keeps the last key of one
