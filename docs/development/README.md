@@ -207,8 +207,7 @@ fails an obligation the baseline does not list, or when a function's obligations
 annotations differ from the baseline's, naming each line removed or added; with `--function`, the
 annotations of the contract, its modifiers and its inlined helpers are compared too. It warns when a result
 improves, so the baseline can be tightened. It allows each function twice the baseline's limit, so a slower machine does not fail
-proofs that pass. EarnFees and EarnMerkleRewardDistributor take hours as a whole and run only
-in the full check.
+proofs that pass. EarnFees takes hours as a whole and runs only in the full check.
 
 After a change that improves or deliberately gives up a result, rewrite that contract's entry and
 commit it with the change; `--function` rewrites only the functions named, which keeps the slow
