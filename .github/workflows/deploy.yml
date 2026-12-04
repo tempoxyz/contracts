@@ -146,8 +146,10 @@ jobs:
             run="$RESUME_RUN"
           else
             # Earlier Deploy dispatches from main, newest first, page by page until one saved state. A
-            # public repository keeps artifacts at most 90 days, so older runs are not searched.
-            cutoff=$(date -u -d '90 days ago' +%Y-%m-%dT%H:%M:%SZ)
+            # public repository keeps artifacts at most 90 days, and a run can be rerun up to 30 days
+            # after it started, so a run's latest attempt can hold state up to 120 days after the run
+            # was created; older runs are not searched.
+            cutoff=$(date -u -d '120 days ago' +%Y-%m-%dT%H:%M:%SZ)
             page=1
             while [[ -z "$run" && -n "$page" ]]; do
               runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=main&event=workflow_dispatch&per_page=100&page=$page" \
