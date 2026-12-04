@@ -1080,33 +1080,6 @@
           ],
           "status": "unsupported"
         },
-        "EarnFees._specLemmaAccrualWithinGrowth": {
-          "messages": [
-            "argument `x` of lemma `_specLemmaFloor` is out of its type's range"
-          ],
-          "status": "failed"
-        },
-        "EarnFees._specLemmaCadence": {
-          "messages": [
-            "argument `d` of lemma `_specLemmaFloor` is out of its type's range",
-            "argument `supply` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
-            "argument `x` of lemma `_specLemmaFloor` is out of its type's range"
-          ],
-          "status": "failed"
-        },
-        "EarnFees._specLemmaFeeEarnShares": {
-          "messages": [
-            "argument `d` of lemma `_specLemmaFloor` is out of its type's range",
-            "argument `x` of lemma `_specLemmaFloor` is out of its type's range"
-          ],
-          "status": "failed"
-        },
-        "EarnFees._specLemmaTargetRoundsDown": {
-          "messages": [
-            "argument `x` of lemma `_specLemmaFloor` is out of its type's range"
-          ],
-          "status": "failed"
-        },
         "EarnFees.claim": {
           "messages": [],
           "status": "timeout"
@@ -1298,19 +1271,15 @@
         "EarnFees._specIsRecipient": [],
         "EarnFees._specLeavesUncharged": [],
         "EarnFees._specLemmaAccrualWithinGrowth": [
-          "argument `d` of lemma `_specLemmaFloor` is out of its type's range",
-          "argument `x` of lemma `_specLemmaFloor` is out of its type's range",
+          "assertion failed: (supply != 0 && scale != 0 && assets * scale / supply > highWater) ==> ((assets * scale / supply - highWater) * supply / scale) * scale <= (assets * scale / supply - highWater) * supply && (assets * scale / supply - highWater) * supply < ((assets * scale / supply - highWater) * supply / scale + 1) * scale",
+          "assertion failed: supply != 0 ==> (assets * scale / supply) * supply <= assets * scale && assets * scale < (assets * scale / supply + 1) * supply",
           "ghost function may revert: what `@custom:use` runs must return wherever its requires hold",
           "postcondition not satisfied: (supply != 0 && scale != 0 && assets * scale / supply > highWater) ==> _specAccrualOf(assets, supply, scale, highWater) * scale + highWater * supply <= assets * scale",
           "postcondition not satisfied: (supply != 0 && scale != 0) ==> _specAccrualOf(assets, supply, scale, highWater) <= assets"
         ],
         "EarnFees._specLemmaCadence": [
-          "argument `assets` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
-          "argument `d` of lemma `_specLemmaFloor` is out of its type's range",
-          "argument `highWater` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
-          "argument `scale` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
-          "argument `supply` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
-          "argument `x` of lemma `_specLemmaFloor` is out of its type's range",
+          "assertion failed: ((secondAssets * scale / (supply + firstFeeEarnShares) - firstMark) * (supply + firstFeeEarnShares) / scale) * scale <= (secondAssets * scale / (supply + firstFeeEarnShares) - firstMark) * (supply + firstFeeEarnShares) && (secondAssets * scale / (supply + firstFeeEarnShares) - firstMark) * (supply + firstFeeEarnShares) < ((secondAssets * scale / (supply + firstFeeEarnShares) - firstMark) * (supply + firstFeeEarnShares) / scale + 1) * scale",
+          "assertion failed: (secondAssets * scale / (supply + firstFeeEarnShares)) * (supply + firstFeeEarnShares) <= secondAssets * scale && secondAssets * scale < (secondAssets * scale / (supply + firstFeeEarnShares) + 1) * (supply + firstFeeEarnShares)",
           "postcondition not satisfied: (firstAccrual + secondAccrual) * scale + highWater * supply <= secondAssets * scale",
           "postcondition not satisfied: secondAssets * scale < (firstAccrual + secondAccrual + 1) * scale + highWater * supply + 3 * (supply + firstFeeEarnShares)"
         ],
@@ -1319,16 +1288,11 @@
           "postcondition not satisfied: EarnFeeMath.ceilDiv(x, d) * d >= x"
         ],
         "EarnFees._specLemmaFeeEarnShares": [
-          "argument `d` of lemma `_specLemmaFloor` is out of its type's range",
-          "argument `x` of lemma `_specLemmaFloor` is out of its type's range",
+          "assertion failed: (feeAssets != 0 && feeAssets < assets) ==> (feeAssets * supply / (assets - feeAssets)) * (assets - feeAssets) <= feeAssets * supply && feeAssets * supply < (feeAssets * supply / (assets - feeAssets) + 1) * (assets - feeAssets)",
           "ghost function may revert: what `@custom:use` runs must return wherever its requires hold",
           "postcondition not satisfied: _specLemmaFeeEarnSharesHolds(feeAssets, assets, supply)"
         ],
         "EarnFees._specLemmaFeeEarnSharesHolds": [],
-        "EarnFees._specLemmaFloor": [
-          "ghost function may revert: what `@custom:use` runs must return wherever its requires hold",
-          "postcondition not satisfied: d != 0 ==> (x / d) * d <= x && x < (x / d + 1) * d"
-        ],
         "EarnFees._specLemmaMarkerKeepsRemainders": [
           "ghost function may revert: what `@custom:use` runs must return wherever its requires hold",
           "postcondition not satisfied: _specSlot(packed | REMAINDERS_MARKER, 0) == _specSlot(packed, 0)",
@@ -1338,8 +1302,8 @@
           "postcondition not satisfied: _specSlot(packed | REMAINDERS_MARKER, 4) == _specSlot(packed, 4)"
         ],
         "EarnFees._specLemmaTargetRoundsDown": [
-          "argument `d` of lemma `_specLemmaFloor` is out of its type's range",
-          "argument `x` of lemma `_specLemmaFloor` is out of its type's range",
+          "assertion failed: (EarnFeeMath.yearlyGrowth(base, annualRateBps) * (timestamp - startedAt) / EarnFeeMath.YEAR) * EarnFeeMath.YEAR <= EarnFeeMath.yearlyGrowth(base, annualRateBps) * (timestamp - startedAt) && EarnFeeMath.yearlyGrowth(base, annualRateBps) * (timestamp - startedAt) < (EarnFeeMath.yearlyGrowth(base, annualRateBps) * (timestamp - startedAt) / EarnFeeMath.YEAR + 1) * EarnFeeMath.YEAR",
+          "assertion failed: (base * annualRateBps / BPS_DENOMINATOR) * BPS_DENOMINATOR <= base * annualRateBps && base * annualRateBps < (base * annualRateBps / BPS_DENOMINATOR + 1) * BPS_DENOMINATOR",
           "postcondition not satisfied: (EarnFeeMath.targetFrom(base, annualRateBps, startedAt, timestamp) + 1) * BPS_DENOMINATOR * EarnFeeMath.YEAR + BPS_DENOMINATOR * (timestamp - startedAt) > base * BPS_DENOMINATOR * EarnFeeMath.YEAR + base * annualRateBps * (timestamp - startedAt)",
           "postcondition not satisfied: EarnFeeMath.targetFrom(base, annualRateBps, startedAt, timestamp) * BPS_DENOMINATOR * EarnFeeMath.YEAR <= base * BPS_DENOMINATOR * EarnFeeMath.YEAR + base * annualRateBps * (timestamp - startedAt)"
         ],
@@ -2012,12 +1976,14 @@
           "body sha256:c12c0c2c2193e6c6"
         ],
         "EarnFees._specLemmaAccrualWithinGrowth": [
+          "@custom:assert (supply != 0 && scale != 0 && assets * scale / supply > highWater) ==> ((assets * scale / supply - highWater) * supply / scale) * scale <= (assets * scale / supply - highWater) * supply && (assets * scale / supply - highWater) * supply < ((assets * scale / supply - highWater) * supply / scale + 1) * scale",
+          "@custom:assert supply != 0 ==> (assets * scale / supply) * supply <= assets * scale && assets * scale < (assets * scale / supply + 1) * supply",
           "@custom:ensures (supply != 0 && scale != 0 && assets * scale / supply > highWater) ==> _specAccrualOf(assets, supply, scale, highWater) * scale + highWater * supply <= assets * scale",
-          "@custom:ensures (supply != 0 && scale != 0) ==> _specAccrualOf(assets, supply, scale, highWater) <= assets",
-          "@custom:use _specLemmaFloor((assets * scale / supply - highWater) * supply, scale)",
-          "@custom:use _specLemmaFloor(assets * scale, supply)"
+          "@custom:ensures (supply != 0 && scale != 0) ==> _specAccrualOf(assets, supply, scale, highWater) <= assets"
         ],
         "EarnFees._specLemmaCadence": [
+          "@custom:assert ((secondAssets * scale / (supply + firstFeeEarnShares) - firstMark) * (supply + firstFeeEarnShares) / scale) * scale <= (secondAssets * scale / (supply + firstFeeEarnShares) - firstMark) * (supply + firstFeeEarnShares) && (secondAssets * scale / (supply + firstFeeEarnShares) - firstMark) * (supply + firstFeeEarnShares) < ((secondAssets * scale / (supply + firstFeeEarnShares) - firstMark) * (supply + firstFeeEarnShares) / scale + 1) * scale",
+          "@custom:assert (secondAssets * scale / (supply + firstFeeEarnShares)) * (supply + firstFeeEarnShares) <= secondAssets * scale && secondAssets * scale < (secondAssets * scale / (supply + firstFeeEarnShares) + 1) * (supply + firstFeeEarnShares)",
           "@custom:ensures (firstAccrual + secondAccrual) * scale + highWater * supply <= secondAssets * scale",
           "@custom:ensures secondAssets * scale < (firstAccrual + secondAccrual + 1) * scale + highWater * supply + 3 * (supply + firstFeeEarnShares)",
           "@custom:requires firstAccrual * scale + highWater * supply <= firstAssets * scale",
@@ -2025,25 +1991,19 @@
           "@custom:requires firstMark * (supply + firstFeeEarnShares) >= highWater * supply + firstAccrual * scale",
           "@custom:requires secondAccrual == _specAccrualOf(secondAssets, supply + firstFeeEarnShares, scale, firstMark)",
           "@custom:requires secondAssets * scale / (supply + firstFeeEarnShares) > firstMark",
-          "@custom:requires supply != 0 && scale != 0",
-          "@custom:use _specLemmaAccrualWithinGrowth(secondAssets, supply + firstFeeEarnShares, scale, firstMark)",
-          "@custom:use _specLemmaFloor((secondAssets * scale / (supply + firstFeeEarnShares) - firstMark) * (supply + firstFeeEarnShares), scale)",
-          "@custom:use _specLemmaFloor(secondAssets * scale, supply + firstFeeEarnShares)"
+          "@custom:requires supply != 0 && scale != 0"
         ],
         "EarnFees._specLemmaCeilCovers": [
           "@custom:ensures EarnFeeMath.ceilDiv(x, d) * d >= x",
           "@custom:requires d != 0"
         ],
         "EarnFees._specLemmaFeeEarnShares": [
-          "@custom:ensures _specLemmaFeeEarnSharesHolds(feeAssets, assets, supply)",
-          "@custom:use _specLemmaFloor(feeAssets * supply, assets - feeAssets)"
+          "@custom:assert (feeAssets != 0 && feeAssets < assets) ==> (feeAssets * supply / (assets - feeAssets)) * (assets - feeAssets) <= feeAssets * supply && feeAssets * supply < (feeAssets * supply / (assets - feeAssets) + 1) * (assets - feeAssets)",
+          "@custom:ensures _specLemmaFeeEarnSharesHolds(feeAssets, assets, supply)"
         ],
         "EarnFees._specLemmaFeeEarnSharesHolds": [
           "@custom:spec The fee EarnShare minted for `feeAssets` out of `assets` at `supply` are worth at most the fee after the mint, and less than one EarnShare's value below it.",
           "body sha256:e0d91004e66f04ea"
-        ],
-        "EarnFees._specLemmaFloor": [
-          "@custom:ensures d != 0 ==> (x / d) * d <= x && x < (x / d + 1) * d"
         ],
         "EarnFees._specLemmaMarkerKeepsRemainders": [
           "@custom:ensures _specSlot(packed | REMAINDERS_MARKER, 0) == _specSlot(packed, 0)",
@@ -2063,11 +2023,11 @@
           "@custom:reveal _specSlot(packed, 4)"
         ],
         "EarnFees._specLemmaTargetRoundsDown": [
+          "@custom:assert (EarnFeeMath.yearlyGrowth(base, annualRateBps) * (timestamp - startedAt) / EarnFeeMath.YEAR) * EarnFeeMath.YEAR <= EarnFeeMath.yearlyGrowth(base, annualRateBps) * (timestamp - startedAt) && EarnFeeMath.yearlyGrowth(base, annualRateBps) * (timestamp - startedAt) < (EarnFeeMath.yearlyGrowth(base, annualRateBps) * (timestamp - startedAt) / EarnFeeMath.YEAR + 1) * EarnFeeMath.YEAR",
+          "@custom:assert (base * annualRateBps / BPS_DENOMINATOR) * BPS_DENOMINATOR <= base * annualRateBps && base * annualRateBps < (base * annualRateBps / BPS_DENOMINATOR + 1) * BPS_DENOMINATOR",
           "@custom:ensures (EarnFeeMath.targetFrom(base, annualRateBps, startedAt, timestamp) + 1) * BPS_DENOMINATOR * EarnFeeMath.YEAR + BPS_DENOMINATOR * (timestamp - startedAt) > base * BPS_DENOMINATOR * EarnFeeMath.YEAR + base * annualRateBps * (timestamp - startedAt)",
           "@custom:ensures EarnFeeMath.targetFrom(base, annualRateBps, startedAt, timestamp) * BPS_DENOMINATOR * EarnFeeMath.YEAR <= base * BPS_DENOMINATOR * EarnFeeMath.YEAR + base * annualRateBps * (timestamp - startedAt)",
-          "@custom:requires startedAt <= timestamp",
-          "@custom:use _specLemmaFloor(EarnFeeMath.yearlyGrowth(base, annualRateBps) * (timestamp - startedAt), EarnFeeMath.YEAR)",
-          "@custom:use _specLemmaFloor(base * annualRateBps, BPS_DENOMINATOR)"
+          "@custom:requires startedAt <= timestamp"
         ],
         "EarnFees._specPostFeeValue": [
           "@custom:spec Value per EarnShare of the checkpointed assets over `supply` plus the fee mint, rounded up.",
@@ -2414,10 +2374,13 @@
         "EarnFees._specInstalled",
         "EarnFees._specIsRecipient",
         "EarnFees._specLeavesUncharged",
+        "EarnFees._specLemmaAccrualWithinGrowth",
+        "EarnFees._specLemmaCadence",
         "EarnFees._specLemmaCeilCovers",
+        "EarnFees._specLemmaFeeEarnShares",
         "EarnFees._specLemmaFeeEarnSharesHolds",
-        "EarnFees._specLemmaFloor",
         "EarnFees._specLemmaMarkerKeepsRemainders",
+        "EarnFees._specLemmaTargetRoundsDown",
         "EarnFees._specPostFeeValue",
         "EarnFees._specRecorded",
         "EarnFees._specRemainder",
