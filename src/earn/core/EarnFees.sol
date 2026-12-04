@@ -1753,13 +1753,6 @@ contract EarnFees is IEarnFees {
         packed;
     }
 
-    /// @notice A floor is within one divisor: `floor(x / d) * d <= x < (floor(x / d) + 1) * d`.
-    /// @custom:ensures d != 0 ==> (x / d) * d <= x && x < (x / d + 1) * d
-    function _specLemmaFloor(uint256 x, uint256 d) internal pure {
-        x;
-        d;
-    }
-
     /// @notice A checkpoint's fee base is at most its assets above the old high-water mark's value.
     /// @custom:ensures (supply != 0 && scale != 0 && assets * scale / supply > highWater) ==> _specAccrualOf(assets, supply, scale, highWater) * scale + highWater * supply <= assets * scale
     /// @custom:ensures (supply != 0 && scale != 0) ==> _specAccrualOf(assets, supply, scale, highWater) <= assets
@@ -1767,9 +1760,9 @@ contract EarnFees is IEarnFees {
         internal
         pure
     {
-        /// @custom:use _specLemmaFloor(assets * scale, supply)
+        /// @custom:assert supply != 0 ==> (assets * scale / supply) * supply <= assets * scale && assets * scale < (assets * scale / supply + 1) * supply
         assets;
-        /// @custom:use _specLemmaFloor((assets * scale / supply - highWater) * supply, scale)
+        /// @custom:assert (supply != 0 && scale != 0 && assets * scale / supply > highWater) ==> ((assets * scale / supply - highWater) * supply / scale) * scale <= (assets * scale / supply - highWater) * supply && (assets * scale / supply - highWater) * supply < ((assets * scale / supply - highWater) * supply / scale + 1) * scale
         highWater;
         supply;
         scale;
@@ -1778,7 +1771,7 @@ contract EarnFees is IEarnFees {
     /// @notice The fee EarnShare minted for a fee are worth it within one EarnShare's value.
     /// @custom:ensures _specLemmaFeeEarnSharesHolds(feeAssets, assets, supply)
     function _specLemmaFeeEarnShares(uint256 feeAssets, uint256 assets, uint256 supply) internal pure {
-        /// @custom:use _specLemmaFloor(feeAssets * supply, assets - feeAssets)
+        /// @custom:assert (feeAssets != 0 && feeAssets < assets) ==> (feeAssets * supply / (assets - feeAssets)) * (assets - feeAssets) <= feeAssets * supply && feeAssets * supply < (feeAssets * supply / (assets - feeAssets) + 1) * (assets - feeAssets)
         feeAssets;
         assets;
         supply;
@@ -1808,12 +1801,11 @@ contract EarnFees is IEarnFees {
         uint256 secondAssets,
         uint256 secondAccrual
     ) internal pure {
-        /// @custom:use _specLemmaAccrualWithinGrowth(secondAssets, supply + firstFeeEarnShares, scale, firstMark)
-        firstAccrual;
-        /// @custom:use _specLemmaFloor(secondAssets * scale, supply + firstFeeEarnShares)
+        /// @custom:assert (secondAssets * scale / (supply + firstFeeEarnShares)) * (supply + firstFeeEarnShares) <= secondAssets * scale && secondAssets * scale < (secondAssets * scale / (supply + firstFeeEarnShares) + 1) * (supply + firstFeeEarnShares)
         secondAccrual;
-        /// @custom:use _specLemmaFloor((secondAssets * scale / (supply + firstFeeEarnShares) - firstMark) * (supply + firstFeeEarnShares), scale)
+        /// @custom:assert ((secondAssets * scale / (supply + firstFeeEarnShares) - firstMark) * (supply + firstFeeEarnShares) / scale) * scale <= (secondAssets * scale / (supply + firstFeeEarnShares) - firstMark) * (supply + firstFeeEarnShares) && (secondAssets * scale / (supply + firstFeeEarnShares) - firstMark) * (supply + firstFeeEarnShares) < ((secondAssets * scale / (supply + firstFeeEarnShares) - firstMark) * (supply + firstFeeEarnShares) / scale + 1) * scale
         highWater;
+        firstAccrual;
         firstFeeEarnShares;
         firstMark;
         scale;
@@ -1831,9 +1823,9 @@ contract EarnFees is IEarnFees {
         internal
         pure
     {
-        /// @custom:use _specLemmaFloor(base * annualRateBps, BPS_DENOMINATOR)
+        /// @custom:assert (base * annualRateBps / BPS_DENOMINATOR) * BPS_DENOMINATOR <= base * annualRateBps && base * annualRateBps < (base * annualRateBps / BPS_DENOMINATOR + 1) * BPS_DENOMINATOR
         base;
-        /// @custom:use _specLemmaFloor(EarnFeeMath.yearlyGrowth(base, annualRateBps) * (timestamp - startedAt), EarnFeeMath.YEAR)
+        /// @custom:assert (EarnFeeMath.yearlyGrowth(base, annualRateBps) * (timestamp - startedAt) / EarnFeeMath.YEAR) * EarnFeeMath.YEAR <= EarnFeeMath.yearlyGrowth(base, annualRateBps) * (timestamp - startedAt) && EarnFeeMath.yearlyGrowth(base, annualRateBps) * (timestamp - startedAt) < (EarnFeeMath.yearlyGrowth(base, annualRateBps) * (timestamp - startedAt) / EarnFeeMath.YEAR + 1) * EarnFeeMath.YEAR
         annualRateBps;
         startedAt;
         timestamp;
