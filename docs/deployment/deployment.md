@@ -742,9 +742,10 @@ failure resumes. Each broadcast attempt uploads its network's profile resume sta
 (`deployment.pending.json`, `.earn/external/`, and Forge's `broadcast/` receipts) as a
 `resume-state-<network>-<attempt>` artifact. A rerun resumes from its own latest earlier attempt. A
 new dispatch resumes from the latest earlier Deploy run that saved state for the network, or from the
-run whose ID `resume-run` names; `resume-run: none` starts from the committed records and the chain.
-The run must be a Deploy run dispatched from `main`, it is checked before anything is broadcast, and
-only files at those paths holding a single JSON object are copied in. A profile
+run whose ID `resume-run` names, which must have saved state; `resume-run: none` starts from the
+committed records and the chain. The run must be a Deploy run dispatched from `main`, it is checked
+before anything is broadcast, a failed GitHub lookup stops the job, and only that run's latest
+attempt's files at those paths holding a single JSON object are copied in. A profile
 short of `complete` (a handoff to an outside authority, or source verification still pending) fails
 the job after the others run, naming what it waits on; rerun once that is done.
 
