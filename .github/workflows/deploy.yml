@@ -106,8 +106,8 @@ jobs:
       # Each broadcast attempt uploads them as an artifact. A rerun picks them up from its own latest
       # earlier attempt; otherwise from the Deploy run that resume-run names, or, when it is empty, the
       # latest earlier Deploy run that saved some for the network. Only Deploy runs dispatched from
-      # main count, and only JSON objects at the saved paths are copied in. Checked before any
-      # broadcast, so a bad resume-run sends nothing.
+      # main count, a failed lookup stops the job, and only JSON objects at the saved paths are copied
+      # in. Checked before any broadcast, so a bad resume-run or lookup sends nothing.
       - name: Find the resume run
         id: resume
         if: ${{ inputs.broadcast }}
@@ -116,41 +116,67 @@ jobs:
           RESUME_RUN: ${{ inputs.resume-run }}
         run: |
           set -euo pipefail
-          # How many unexpired resume-state artifacts for this network a run saved.
-          saved() {
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1/artifacts?per_page=100" \
-              --jq "[.artifacts[] | select((.expired | not) and (.name | startswith(\"resume-state-$NETWORK-\")))] | length"
+          fail() {
+            echo "::error title=Deploy::$1"
+            exit 1
+          }
+          # The latest attempt's unexpired resume-state artifact for this network that a run saved, if any.
+          newest() {
+            local names
+            names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1/artifacts?per_page=100" --paginate \
+              --jq ".artifacts[] | select((.expired | not) and (.name | startswith(\"resume-state-$NETWORK-\"))) | .name") \
+              || fail "Could not list the artifacts of run $1"
+            artifact=$(grep -E "^resume-state-$NETWORK-[0-9]+\$" <<<"$names" | sort -V | tail -n 1 || true)
           }
           run=''
-          if [[ "$GITHUB_RUN_ATTEMPT" != '1' && "$(saved "$GITHUB_RUN_ID")" != '0' ]]; then
-            run="$GITHUB_RUN_ID"
+          artifact=''
+          if [[ "$GITHUB_RUN_ATTEMPT" != '1' ]]; then
+            newest "$GITHUB_RUN_ID"
+            if [[ -n "$artifact" ]]; then run="$GITHUB_RUN_ID"; fi
+          fi
+          if [[ -n "$run" ]]; then
+            :
           elif [[ "$RESUME_RUN" == 'none' ]]; then
             echo 'resume-run is none: starting from the committed records and the chain.'
             exit 0
           elif [[ -n "$RESUME_RUN" ]]; then
             if [[ ! "$RESUME_RUN" =~ ^[0-9]+$ ]]; then
-              echo "::error title=Deploy::resume-run must be a run ID or none, not $RESUME_RUN"
-              exit 1
+              fail "resume-run must be a run ID or none, not $RESUME_RUN"
             fi
             run="$RESUME_RUN"
           else
-            mapfile -t earlier < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=main&event=workflow_dispatch&per_page=30" \
-              --jq ".workflow_runs[] | select(.id < $GITHUB_RUN_ID) | .id")
-            for id in "${earlier[@]}"; do
-              if [[ "$(saved "$id")" != '0' ]]; then run="$id"; break; fi
+            # Every earlier Deploy dispatch from main, newest first, page by page until one saved state.
+            page=1
+            while [[ -z "$run" ]]; do
+              ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=main&event=workflow_dispatch&per_page=100&page=$page" \
+                --jq '.workflow_runs[].id') || fail 'Could not list the earlier Deploy runs'
+              if [[ -z "$ids" ]]; then break; fi
+              for id in $ids; do
+                if (( id >= GITHUB_RUN_ID )); then continue; fi
+                newest "$id"
+                if [[ -n "$artifact" ]]; then run="$id"; break; fi
+              done
+              page=$((page + 1))
             done
             if [[ -z "$run" ]]; then
               echo "No earlier Deploy run saved resume state for $NETWORK: starting from the committed records and the chain."
               exit 0
             fi
           fi
-          origin=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.path, .head_branch, .event, .head_repository.full_name] | join(" ")')
+          origin=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.path, .head_branch, .event, .head_repository.full_name] | join(" ")') \
+            || fail "Could not look up run $run"
           if [[ "$origin" != ".github/workflows/deploy.yml main workflow_dispatch $GITHUB_REPOSITORY" ]]; then
-            echo "::error title=Deploy::Run $run is not a Deploy run dispatched from main: $origin"
-            exit 1
+            fail "Run $run is not a Deploy run dispatched from main: $origin"
           fi
-          echo "Resuming from run $run."
+          if [[ -z "$artifact" ]]; then
+            newest "$run"
+            if [[ -z "$artifact" ]]; then
+              fail "Run $run saved no resume state for $NETWORK; name another run, or none to start fresh"
+            fi
+          fi
+          echo "Resuming from $artifact of run $run."
           echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
 
       # Every shared contract, at its release address: Earn's factories, the ZoneRouterFactory and
       # SendSpender, and, on a network that declares Bridge's SpenderFactory
@@ -186,23 +212,22 @@ jobs:
         with:
           run-id: ${{ steps.resume.outputs.run }}
           github-token: ${{ github.token }}
-          pattern: resume-state-${{ matrix.network }}-*
+          # By name, so it extracts straight into the path.
+          name: ${{ steps.resume.outputs.artifact }}
           path: ${{ runner.temp }}/resume
 
       - name: Restore profile resume state
         if: ${{ steps.resume.outputs.run }}
+        env:
+          RESUME_RUN: ${{ steps.resume.outputs.run }}
+          ARTIFACT: ${{ steps.resume.outputs.artifact }}
         run: |
           set -euo pipefail
-          # One artifact per attempt, each in its own directory: the latest attempt's state is current.
-          latest=''
-          if [[ -d "$RUNNER_TEMP/resume" ]]; then
-            latest=$(find "$RUNNER_TEMP/resume" -mindepth 1 -maxdepth 1 -type d -name "resume-state-$NETWORK-*" | sort -V | tail -n 1)
+          if [[ ! -d "$RUNNER_TEMP/resume" ]]; then
+            echo "::error title=Deploy::The resume state of run $RESUME_RUN did not download"
+            exit 1
           fi
-          if [[ -z "$latest" ]]; then
-            echo "::warning title=Deploy::The resume run saved no state for $NETWORK; starting without it"
-            exit 0
-          fi
-          cd "$latest"
+          cd "$RUNNER_TEMP/resume"
           if [[ -n "$(find . -mindepth 1 ! -type f ! -type d -print -quit)" ]]; then
             echo '::error title=Deploy::The resume state holds something other than files and directories'
             exit 1
@@ -224,7 +249,7 @@ jobs:
             mkdir -p "$GITHUB_WORKSPACE/$(dirname "$path")"
             cp -- "$file" "$GITHUB_WORKSPACE/$path"
           done
-          echo "Restored ${#files[@]} files from $(basename "$latest")."
+          echo "Restored ${#files[@]} files from $ARTIFACT of run $RESUME_RUN."
 
       # A broadcast reconciles every profile, then fails the job if any is short of complete: a
       # handoff names the outside authority's action, and its published record is still kept. A dry
@@ -289,7 +314,7 @@ jobs:
         if: ${{ always() && inputs.broadcast }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # One artifact per attempt; a later run picks it up only when resume-run names this run.
+          # One artifact per attempt; a rerun or a later dispatch picks up the latest (see Find the resume run).
           name: resume-state-${{ matrix.network }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/resume-state/
           include-hidden-files: true

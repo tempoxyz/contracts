@@ -383,7 +383,7 @@ describe('deploy resume', () => {
     expect(workflow).not.toContain('actions/cache')
     expect(workflow).not.toContain('restore-keys')
     expect(workflow).toContain('name: resume-state-${{ matrix.network }}-${{ github.run_attempt }}')
-    expect(workflow).toContain('pattern: resume-state-${{ matrix.network }}-*')
+    expect(workflow).toContain('name: ${{ steps.resume.outputs.artifact }}')
     expect(workflow).toContain('run-id: ${{ steps.resume.outputs.run }}')
     // The record job's download takes only the deploy artifacts, not the resume state.
     expect('resume-state-moderato-1'.startsWith('deploy-')).toBe(false)
@@ -395,15 +395,18 @@ describe('deploy resume', () => {
       const find = script('Find the resume run')
       const repository = 'tempoxyz/contracts'
       const deploy = `.github/workflows/deploy.yml main workflow_dispatch ${repository}`
-      // A stand-in gh: SAVED_<id> artifact counts, EARLIER dispatch runs, and ORIGIN for a run lookup.
+      // A stand-in gh: SAVED_<id> lists a run's saved attempts, EARLIER and EARLIER_<page> the
+      // dispatch runs on each page, ORIGIN a run lookup, and FAIL_<kind> makes that lookup fail.
       write(
         join(root, 'bin/gh'),
         [
           '#!/usr/bin/env bash',
           'case "$2" in',
-          '  */artifacts*) id=${2#*runs/}; id=${id%%/*}; v="SAVED_$id"; echo "${!v:-0}" ;;',
-          '  */workflows/deploy.yml/runs*) printf "%s\\n" $EARLIER ;;',
-          '  *) echo "$ORIGIN" ;;',
+          '  */artifacts*) [[ -z "$FAIL_ARTIFACTS" ]] || exit 1; id=${2#*runs/}; id=${id%%/*}; v="SAVED_$id"',
+          '    for attempt in ${!v}; do echo "resume-state-moderato-$attempt"; done ;;',
+          '  */workflows/deploy.yml/runs*) [[ -z "$FAIL_LIST" ]] || exit 1; page=${2##*page=}',
+          '    v=EARLIER; [[ "$page" == 1 ]] || v="EARLIER_$page"; printf "%s\\n" ${!v} ;;',
+          '  *) [[ -z "$FAIL_ORIGIN" ]] || exit 1; echo "$ORIGIN" ;;',
           'esac',
           '',
         ].join('\n'),
@@ -434,38 +437,70 @@ describe('deploy resume', () => {
           output: readFileSync(output, 'utf8'),
         }
       }
-
-      // A new dispatch takes the latest earlier run that saved state, skipping those that did not.
-      expect(run({ EARLIER: '190 180 170', SAVED_180: '2' })).toMatchObject({
+      const resumes = (id: number, attempt: number) => ({
         status: 0,
-        output: 'run=180\n',
+        output: `run=${id}\nartifact=resume-state-moderato-${attempt}\n`,
       })
+
+      // A new dispatch takes the latest attempt of the latest earlier run that saved state,
+      // skipping those that did not and runs not earlier than itself.
+      expect(run({ EARLIER: '210 190 180 170', SAVED_210: '1', SAVED_180: '2 10' })).toMatchObject(
+        resumes(180, 10),
+      )
+      // It reads every page of earlier runs, not just the first.
+      expect(run({ EARLIER: '190 180', EARLIER_2: '170 160', SAVED_160: '1' })).toMatchObject(
+        resumes(160, 1),
+      )
       const fresh = run({ EARLIER: '190 180' })
       expect(fresh).toMatchObject({ status: 0, output: '' })
       expect(fresh.stdout).toContain('No earlier Deploy run saved resume state for moderato')
-      // none starts fresh; a named run wins over the latest.
+      // none starts fresh; a named run wins over the latest, and must have saved state.
       expect(run({ RESUME_RUN: 'none', EARLIER: '180', SAVED_180: '1' })).toMatchObject({
         status: 0,
         output: '',
       })
-      expect(run({ RESUME_RUN: '100', EARLIER: '180', SAVED_180: '1' })).toMatchObject({
-        status: 0,
-        output: 'run=100\n',
-      })
+      expect(
+        run({ RESUME_RUN: '100', SAVED_100: '3', EARLIER: '180', SAVED_180: '1' }),
+      ).toMatchObject(resumes(100, 3))
+      const empty = run({ RESUME_RUN: '100', EARLIER: '180', SAVED_180: '1' })
+      expect(empty).toMatchObject({ status: 1, output: '' })
+      expect(empty.stdout).toContain('Run 100 saved no resume state for moderato')
       // A rerun takes its own earlier attempt first, even when dispatched with resume-run.
-      expect(run({ GITHUB_RUN_ATTEMPT: '2', SAVED_200: '1', RESUME_RUN: '100' })).toMatchObject({
-        status: 0,
-        output: 'run=200\n',
-      })
+      expect(
+        run({ GITHUB_RUN_ATTEMPT: '2', SAVED_200: '1', SAVED_100: '1', RESUME_RUN: '100' }),
+      ).toMatchObject(resumes(200, 1))
       // A rerun whose earlier attempts saved nothing falls back like a new dispatch.
-      expect(run({ GITHUB_RUN_ATTEMPT: '2', RESUME_RUN: '100' })).toMatchObject({
-        status: 0,
-        output: 'run=100\n',
-      })
-      expect(run({ GITHUB_RUN_ATTEMPT: '2', EARLIER: '180', SAVED_180: '1' })).toMatchObject({
-        status: 0,
-        output: 'run=180\n',
-      })
+      expect(run({ GITHUB_RUN_ATTEMPT: '2', RESUME_RUN: '100', SAVED_100: '1' })).toMatchObject(
+        resumes(100, 1),
+      )
+      expect(run({ GITHUB_RUN_ATTEMPT: '2', EARLIER: '180', SAVED_180: '1' })).toMatchObject(
+        resumes(180, 1),
+      )
+
+      // A failed lookup stops the job rather than starting without state or picking the wrong run.
+      for (const [variables, message] of [
+        [
+          { EARLIER: '180', SAVED_180: '1', FAIL_LIST: '1' },
+          'Could not list the earlier Deploy runs',
+        ],
+        [
+          { EARLIER: '190 180', SAVED_180: '1', FAIL_ARTIFACTS: '1' },
+          'Could not list the artifacts of run 190',
+        ],
+        [
+          { GITHUB_RUN_ATTEMPT: '2', SAVED_200: '1', FAIL_ARTIFACTS: '1' },
+          'Could not list the artifacts of run 200',
+        ],
+        [
+          { RESUME_RUN: '100', SAVED_100: '1', FAIL_ARTIFACTS: '1' },
+          'Could not list the artifacts of run 100',
+        ],
+        [{ RESUME_RUN: '100', SAVED_100: '1', FAIL_ORIGIN: '1' }, 'Could not look up run 100'],
+      ] as [Record<string, string>, string][]) {
+        const failed = run(variables)
+        expect(failed, message).toMatchObject({ status: 1, output: '' })
+        expect(failed.stdout).toContain(message)
+      }
 
       for (const origin of [
         `.github/workflows/pull-request.yml main pull_request ${repository}`,
@@ -473,7 +508,7 @@ describe('deploy resume', () => {
         '.github/workflows/deploy.yml main workflow_dispatch someone/contracts',
       ]) {
         for (const variables of [
-          { RESUME_RUN: '100' },
+          { RESUME_RUN: '100', SAVED_100: '1' },
           { EARLIER: '180', SAVED_180: '1' },
         ] as Record<string, string>[]) {
           const refused = run({ ...variables, ORIGIN: origin })
@@ -508,8 +543,8 @@ describe('deploy resume', () => {
       write(join(source, 'src/Earn.sol'), 'contract Earn {}\n')
       const temp = join(root, 'temp')
       expect(bash(source, collect, { RUNNER_TEMP: temp }).status).toBe(0)
-      // The artifact download nests each attempt's artifact in a directory named for it.
-      const artifact = join(temp, 'resume/resume-state-moderato-10')
+      // The download takes the one artifact by name, which extracts straight into its path.
+      const artifact = join(temp, 'resume')
       cpSync(join(temp, 'resume-state'), artifact, { recursive: true })
       return { temp, artifact }
     }
@@ -519,20 +554,17 @@ describe('deploy resume', () => {
       const result = bash(workspace, restore, {
         RUNNER_TEMP: temp,
         GITHUB_WORKSPACE: workspace,
-        NETWORK: 'moderato',
+        RESUME_RUN: '180',
+        ARTIFACT: 'resume-state-moderato-10',
       })
       return { workspace, ...result }
     }
 
     withDir((root) => {
       const { temp } = stage(root)
-      // An older attempt sorts before attempt 10 and is ignored.
-      write(
-        join(temp, 'resume/resume-state-moderato-9/profiles/veda-moderato/deployment.pending.json'),
-        '{"old":true}\n',
-      )
       const { workspace, status, stdout } = restoreInto(root, temp)
       expect(status, stdout).toBe(0)
+      expect(stdout).toContain('Restored 3 files from resume-state-moderato-10 of run 180.')
       expect(
         readFileSync(join(workspace, 'profiles/veda-moderato/deployment.pending.json'), 'utf8'),
       ).toBe(pending)
@@ -586,8 +618,8 @@ describe('deploy resume', () => {
 
     withDir((root) => {
       const { workspace, status, stdout } = restoreInto(root, join(root, 'temp'))
-      expect(status).toBe(0)
-      expect(stdout).toContain('saved no state for moderato')
+      expect(status).toBe(1)
+      expect(stdout).toContain('The resume state of run 180 did not download')
       expect(readdirSync(workspace)).toEqual([])
     })
   })
