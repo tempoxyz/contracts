@@ -11,6 +11,7 @@ import {
     FeePreview,
     FixedFeeRecipient
 } from "../../../src/interfaces/earn/EarnFeeTypes.sol";
+import { IEarnFees } from "../../../src/interfaces/earn/IEarnFees.sol";
 import { IEarnEngine } from "../../../src/interfaces/earn/engines/IEarnEngine.sol";
 
 interface IAccountingToken {
@@ -55,7 +56,8 @@ abstract contract EarnAccountingHandler is Test {
     address[3] public recipients;
 
     /// @dev Exact fee owed per remainder slot (0 and 1 fixed, 4 excess), in asset units times BPS, and the whole fee
-    ///      assets charged to it, summed over every checkpoint of the one configuration this handler runs.
+    ///      assets charged to it, summed over every checkpoint and charged cancellation of the one configuration this
+    ///      handler runs.
     uint256[5] public owedBps;
     uint256[5] public chargedAssets;
 
@@ -63,6 +65,15 @@ abstract contract EarnAccountingHandler is Test {
     string public violation;
     uint256 public roundTrips;
     uint256 public chargingCheckpoints;
+
+    /// @dev The vault call an action reverted in, which decides the engine errors it may revert with.
+    enum Call {
+        Deposit,
+        Redeem,
+        Withdraw,
+        Request,
+        Cancel
+    }
 
     struct Model {
         bool charges;
@@ -118,8 +129,9 @@ abstract contract EarnAccountingHandler is Test {
     function _gain(uint256 seed) internal virtual returns (bool);
     function _lose(uint256 seed) internal virtual returns (bool);
     function _afterWarp() internal virtual { }
-    /// @dev Engine errors an action may revert with: rejected or unpriceable amounts and the like.
-    function _engineAllows(bytes memory reason) internal view virtual returns (bool);
+    /// @dev Engine errors a vault call may revert with: rejected or unpriceable amounts and the like. Deposits cover
+    ///      contributions and absorbed rewards, which also enter backing.
+    function _engineAllows(bytes memory reason, Call call) internal view virtual returns (bool);
 
     /// @dev Whether the engine may refuse to quote an exact withdrawal of a valid amount, which skips the action.
     function _engineRefusesQuote(bytes memory) internal view virtual returns (bool) {
@@ -151,13 +163,15 @@ abstract contract EarnAccountingHandler is Test {
         vm.prank(actor);
         try core.deposit(assets, actor, 1) { }
         catch (bytes memory reason) {
-            _expect(reason);
+            _expect(reason, Call.Deposit);
             return;
         }
         _afterPrincipalAction(a0, s0, c0, "deposit");
+        uint256 balance = earnShare.balanceOf(actor);
+        if (balance < h.shares) return _fail("deposit took the depositor's EarnShare");
         // The EarnShare minted is worth at most the deposit at the value per EarnShare after it.
         (uint256 a1, uint256 s1,) = _snapshot();
-        if (Math.mulDiv(earnShare.balanceOf(actor) - h.shares, a1, s1) > assets + slack) {
+        if (Math.mulDiv(balance - h.shares, a1, s1) > assets + slack) {
             _fail("deposit minted EarnShare worth more than the deposit");
         }
         _checkOthers(h, "deposit");
@@ -174,7 +188,7 @@ abstract contract EarnAccountingHandler is Test {
         vm.prank(actor);
         try core.redeem(shares, actor, 1) { }
         catch (bytes memory reason) {
-            _expect(reason);
+            _expect(reason, Call.Redeem);
             return;
         }
         _afterPrincipalAction(a0, s0, c0, "redeem");
@@ -196,7 +210,7 @@ abstract contract EarnAccountingHandler is Test {
         vm.prank(actor);
         try core.withdrawExact(assets, actor, balance) { }
         catch (bytes memory reason) {
-            _expect(reason);
+            _expect(reason, Call.Withdraw);
             return;
         }
         _afterPrincipalAction(a0, s0, c0, "withdrawExact");
@@ -218,7 +232,7 @@ abstract contract EarnAccountingHandler is Test {
         vm.prank(actor);
         try core.redeem(minted, actor, 1) { }
         catch (bytes memory reason) {
-            _expect(reason);
+            _expect(reason, Call.Redeem);
             return;
         }
         _checkRoundTrip(cashBefore, slack, actor, "redeem round trip");
@@ -242,7 +256,7 @@ abstract contract EarnAccountingHandler is Test {
             vm.prank(actor);
             try core.withdrawExact(target, actor, minted) { }
             catch (bytes memory reason) {
-                _expect(reason);
+                _expect(reason, Call.Withdraw);
                 return;
             }
         }
@@ -253,7 +267,7 @@ abstract contract EarnAccountingHandler is Test {
             try core.redeem(left, actor, 1) { }
             catch (bytes memory reason) {
                 // The leftover may be worth nothing, which the vault refuses to redeem.
-                _expect(reason);
+                _expect(reason, Call.Redeem);
             }
         }
         _checkRoundTrip(cashBefore, slack, actor, "withdraw round trip");
@@ -271,7 +285,7 @@ abstract contract EarnAccountingHandler is Test {
         vm.prank(actor);
         try core.contribute(assets) { }
         catch (bytes memory reason) {
-            _expect(reason);
+            _expect(reason, Call.Deposit);
             return;
         }
         uint256 feeEarnShares = _checkRewardCheckpoint(before);
@@ -290,7 +304,7 @@ abstract contract EarnAccountingHandler is Test {
         (uint256 a0, uint256 s0,) = _snapshot();
         try core.absorbEngineShareSurplus(engineShares_) { }
         catch (bytes memory reason) {
-            _expect(reason);
+            _expect(reason, Call.Deposit);
             return;
         }
         _checkPrice(a0, s0, _checkRewardCheckpoint(before), "absorb");
@@ -347,13 +361,22 @@ abstract contract EarnAccountingHandler is Test {
     }
 
     function _exitInTurn() internal returns (string memory) {
-        _settleFees();
+        bytes memory refused = _settleFees();
+        // A fee too large to mint refuses every checkpoint and exit, which the checkpoint and redeem actions accept.
+        if (_anchorCeiling(refused)) return "";
+        if (refused.length != 0) return string.concat("a checkpoint before exiting reverted ", vm.toString(refused));
         address[6] memory holders = [actors[0], actors[1], actors[2], recipients[0], recipients[1], recipients[2]];
         for (uint256 i = 0; i < 3; i++) {
             uint256 claimable = fees.claimableEarnShares(recipients[i]);
             vm.startPrank(recipients[i]);
             earnShare.approve(address(core), type(uint256).max);
-            if (claimable != 0) fees.claim(recipients[i], claimable);
+            if (claimable != 0) {
+                try fees.claim(recipients[i], claimable) { }
+                catch (bytes memory reason) {
+                    vm.stopPrank();
+                    return string.concat("a recipient could not claim its whole fee EarnShare ", vm.toString(reason));
+                }
+            }
             vm.stopPrank();
         }
         if (core.totalEarnShares() == 0) return "";
@@ -366,14 +389,21 @@ abstract contract EarnAccountingHandler is Test {
             if (balance == 0) continue;
             // Earlier exits round in the vault's favor, which can lift waiting accrual to a chargeable step, so each
             // holder is owed its share after the fee that charges, which the fee model checks elsewhere.
-            _settleFees();
+            refused = _settleFees();
+            if (_anchorCeiling(refused)) return "";
+            if (refused.length != 0) {
+                return string.concat("a checkpoint between exits reverted ", vm.toString(refused));
+            }
             uint256 owed = Math.mulDiv(core.totalAssets(), balance, core.totalEarnShares());
             uint256 cashBefore = asset.balanceOf(holders[i]);
             vm.prank(holders[i]);
             try core.redeem(balance, holders[i], 1) { }
             catch (bytes memory reason) {
+                // A redeem whose own checkpoint would mint past the anchor's limit is accepted only when an explicit
+                // checkpoint is refused too.
+                if (_anchorCeiling(reason) && _anchorCeiling(_settleFees())) return "";
                 // Only a balance worth about nothing may be refused.
-                if (!_allowed(reason) || owed > unit) {
+                if (!_allowed(reason, Call.Redeem) || owed > unit) {
                     return string.concat("a holder could not exit ", vm.toString(reason));
                 }
                 continue;
@@ -386,16 +416,21 @@ abstract contract EarnAccountingHandler is Test {
         return "";
     }
 
-    /// @dev Checkpoints until one charges nothing (or the vault refuses), so the next action's own checkpoint charges
-    ///      nothing either.
-    function _settleFees() internal {
+    /// @dev Checkpoints until one charges nothing, so the next action's own checkpoint charges nothing either.
+    ///      Returns the reason the vault refused a checkpoint, empty when it refused none.
+    function _settleFees() internal returns (bytes memory refused) {
         for (uint256 i = 0; i < 4; i++) {
             try core.accrueFees() returns (uint256, uint256 feeEarnShares) {
-                if (feeEarnShares == 0) return;
-            } catch {
-                return;
+                if (feeEarnShares == 0) return "";
+            } catch (bytes memory reason) {
+                return reason;
             }
         }
+    }
+
+    /// @dev Whether the vault refused a call because its fee mint would push EarnShare past the anchor's limit.
+    function _anchorCeiling(bytes memory reason) internal pure returns (bool) {
+        return reason.length >= 4 && bytes4(reason) == EarnVault.ExceedsMaxEarnShares.selector;
     }
 
     // Checks.
@@ -556,9 +591,14 @@ abstract contract EarnAccountingHandler is Test {
     /// @dev An exit pays at most the burned EarnShare's share of the assets before it, rounded up, plus the engine's
     ///      exit slack: the vault floors the engine shares it redeems and the engine pays at most their value, which
     ///      its valuation floors.
+    ///      An exit that grows the caller's EarnShare or debits its assets is recorded rather than reverted.
     function _checkExit(Holdings memory h, uint256 a0, uint256 s0, string memory label) internal {
-        uint256 burned = h.shares - earnShare.balanceOf(h.actor);
-        uint256 paid = asset.balanceOf(h.actor) - h.cash;
+        uint256 shares = earnShare.balanceOf(h.actor);
+        uint256 cash = asset.balanceOf(h.actor);
+        if (shares > h.shares) return _fail(string.concat(label, " grew the caller's EarnShare"));
+        if (cash < h.cash) return _fail(string.concat(label, " debited the caller's assets"));
+        uint256 burned = h.shares - shares;
+        uint256 paid = cash - h.cash;
         if (paid > Math.mulDiv(a0, burned, s0, Math.Rounding.Ceil) + _exitSlack()) {
             _fail(string.concat(label, " paid more than the burned EarnShare was worth"));
         }
@@ -632,14 +672,44 @@ abstract contract EarnAccountingHandler is Test {
     function _model(FeeState memory s) internal view returns (Model memory m) {
         uint256 value = Math.mulDiv(s.assets, valueScale, s.supply);
         if (value <= s.mark || value - s.mark < VALUE_PRECISION) return m;
-        m.accrual = Math.mulDiv(value - s.mark, s.supply, valueScale);
+        m = _waterfall(s.assets, s.supply, s.mark, _targetAt(s.base, s.startedAt), s.remainders);
+        _split(m, s.assets, s.supply);
+    }
+
+    /// @dev A charged cancellation's fee: the waterfall on the returned value over the burned EarnShare, from the
+    ///      snapshot's high-water mark and its target grown since the request, with no waiting step. Its fee EarnShare
+    ///      is that fee's share of the whole re-entry, rounded down, split as a checkpoint's is.
+    function _cancellationModel(
+        IEarnFees.PendingFeeSnapshot memory snapshot,
+        uint256 returnedValue,
+        uint256 reentry,
+        uint256[3] memory remainders
+    ) internal view returns (Model memory m) {
+        uint256 burned = snapshot.burnedEarnShares;
+        uint256 mark = Math.mulDiv(snapshot.highWaterValue, valueScale, burned, Math.Rounding.Ceil);
+        uint256 base = Math.mulDiv(snapshot.targetValue, valueScale, burned, Math.Rounding.Ceil);
+        m = _waterfall(returnedValue, burned, mark, _targetAt(base, snapshot.requestedAt), remainders);
+        if (m.totalFeeAssets == 0) return m;
+        m.feeEarnShares = Math.min(Math.mulDiv(reentry, m.totalFeeAssets, returnedValue), reentry);
+        _allocate(m);
+    }
+
+    /// @dev Fixed fees and the excess fee on the accrual above `mark`, each with its carried remainder.
+    function _waterfall(uint256 assets, uint256 supply, uint256 mark, uint256 target, uint256[3] memory remainders)
+        internal
+        view
+        returns (Model memory m)
+    {
+        uint256 value = Math.mulDiv(assets, valueScale, supply);
+        if (value <= mark) return m;
+        m.accrual = Math.mulDiv(value - mark, supply, valueScale);
         if (m.accrual == 0) return m;
         m.charges = true;
 
         m.slotOwedBps[0] = m.accrual * FIXED_A_BPS;
         m.slotOwedBps[1] = m.accrual * FIXED_B_BPS;
-        m.feeAssets[0] = (m.slotOwedBps[0] + s.remainders[0]) / BPS;
-        m.feeAssets[1] = (m.slotOwedBps[1] + s.remainders[1]) / BPS;
+        m.feeAssets[0] = (m.slotOwedBps[0] + remainders[0]) / BPS;
+        m.feeAssets[1] = (m.slotOwedBps[1] + remainders[1]) / BPS;
         uint256 fixedFees = m.feeAssets[0] + m.feeAssets[1];
         if (fixedFees > m.accrual) {
             // Carried units would charge the fixed fees past the accrual, so they are cut to it and leave nothing
@@ -648,20 +718,18 @@ abstract contract EarnAccountingHandler is Test {
             fixedFees = m.accrual;
         }
 
-        uint256 target = _targetAt(s.base, s.startedAt);
         uint256 excessBase;
         if (target < value) {
-            uint256 targetAssets = Math.mulDiv(target, s.supply, valueScale);
-            uint256 afterFixed = s.assets > fixedFees ? s.assets - fixedFees : 0;
+            uint256 targetAssets = Math.mulDiv(target, supply, valueScale);
+            uint256 afterFixed = assets > fixedFees ? assets - fixedFees : 0;
             excessBase = afterFixed > targetAssets ? afterFixed - targetAssets : 0;
         }
         if (excessBase > m.accrual - fixedFees) excessBase = m.accrual - fixedFees;
         m.slotOwedBps[2] = excessBase * EXCESS_BPS;
-        m.feeAssets[2] = (m.slotOwedBps[2] + s.remainders[2]) / BPS;
+        m.feeAssets[2] = (m.slotOwedBps[2] + remainders[2]) / BPS;
 
         m.totalFeeAssets = fixedFees + m.feeAssets[2];
         if (m.totalFeeAssets > m.accrual) m.totalFeeAssets = m.accrual;
-        _split(m, s.assets, s.supply);
     }
 
     /// @dev Cuts the two fixed fees to the accrual by largest remainder: each takes its proportional share rounded
@@ -688,6 +756,12 @@ abstract contract EarnAccountingHandler is Test {
     function _split(Model memory m, uint256 assets, uint256 supply) internal pure {
         if (m.totalFeeAssets == 0 || m.totalFeeAssets >= assets) return;
         m.feeEarnShares = Math.mulDiv(m.totalFeeAssets, supply, assets - m.totalFeeAssets);
+        _allocate(m);
+    }
+
+    /// @dev Splits the fee EarnShare pro rata to each slot's fee assets, rounded down, with the last nonzero slot
+    ///      taking the rest.
+    function _allocate(Model memory m) internal pure {
         uint256 last = 3;
         for (uint256 i = 0; i < 3; i++) {
             if (m.feeAssets[i] != 0) last = i;
@@ -765,7 +839,7 @@ abstract contract EarnAccountingHandler is Test {
         try core.deposit(assets, actor, 1) returns (uint256 earnShares) {
             minted = earnShares;
         } catch (bytes memory reason) {
-            _expect(reason);
+            _expect(reason, Call.Deposit);
         }
     }
 
@@ -773,11 +847,11 @@ abstract contract EarnAccountingHandler is Test {
         return actors[seed % 3];
     }
 
-    function _expect(bytes memory reason) internal {
-        if (!_allowed(reason)) _record(reason);
+    function _expect(bytes memory reason, Call call) internal {
+        if (!_allowed(reason, call)) _record(reason);
     }
 
-    function _allowed(bytes memory reason) internal view returns (bool) {
+    function _allowed(bytes memory reason, Call call) internal view returns (bool) {
         bytes4 selector = bytes4(reason);
         return reason.length >= 4
             && (selector == EarnVault.InsufficientOutput.selector
@@ -787,7 +861,7 @@ abstract contract EarnAccountingHandler is Test {
                 || selector == EarnVault.ResidualBacking.selector
                 || selector == EarnVault.RewardRateLimitExceeded.selector
                 || selector == EarnVault.InsufficientEngineShareSurplus.selector
-                || _engineAllows(reason));
+                || _engineAllows(reason, call));
     }
 
     function _record(bytes memory reason) internal {

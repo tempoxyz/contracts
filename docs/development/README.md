@@ -315,7 +315,8 @@ Solidity tests mirror the `src/` domains under `test/`: `core/`, `engines/<kind>
 `rewards/`, and the `gas/` benchmarks, with shared mocks in `helpers/` and the PropAMM fixture in
 `fixtures/propamm/`. Fee-enabled and async EarnVault stateful invariants are in
 `test/earn/core/EarnVaultInvariant.t.sol`; `test/earn/core/EarnVaultAccountingInvariant.t.sol` runs the
-shared fee, accounting and fair-value model with several depositors over each engine kind; and the
+shared fee, accounting and fair-value model with several depositors over each engine kind (ERC-4626,
+Hold, PropAMM, Upshift and Veda) and the proportional test engine; and the
 [core invariant map](../earn/architecture/system.md#enforcing-tests) lists the tests that assert each
 core invariant.
 
