@@ -210,8 +210,10 @@ abstract contract EarnEngineForkTest is EarnForkTestBase {
         assertLe(requested + vault.previewRedeem(rest), amount, "withdrawal rounded in the caller's favour");
         assertTrue(vault.isAccountingAligned(), "aligned after the withdrawal");
 
+        before = IForkToken(asset).balanceOf(receiver);
         vm.prank(user);
         uint256 assets = vault.redeem(rest, receiver, 1);
+        assertEq(IForkToken(asset).balanceOf(receiver) - before, assets, "measured final payout");
         assertLe(requested + assets, amount + _roundingCredit(), "exits paid more than deposited");
         assertTrue(vault.isAccountingAligned(), "aligned after the exits");
         assertGe(vault.previewRedeem(supplyBefore), othersBefore, "exits diluted other holders");
