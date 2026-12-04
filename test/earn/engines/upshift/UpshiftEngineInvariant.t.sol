@@ -36,6 +36,10 @@ contract UpshiftEngineHandler is RevertRecordingHandler {
     /// @dev Set when a settlement paid its requester anything but what the vault paid its receiver.
     bool public settlementMismatch;
     uint256 public settledCount;
+    /// @dev Set once a deposit restarted EarnShare supply that had no backing.
+    bool public restarted;
+    /// @dev Set when an action moved surplus engine shares other than as a restart and entry rounding may.
+    bool public surplusMismatch;
 
     constructor(
         FaultyMockToken asset_,
@@ -64,27 +68,47 @@ contract UpshiftEngineHandler is RevertRecordingHandler {
         uint256 assets = bound(rawAssets, 1e3, 100_000e6);
         // A loss can leave EarnShare supply with no backing; the vault then refuses an entry too small to restart it.
         bool unbacked = vault.totalEarnShares() != 0 && vault.totalAssets() == 0;
+        uint256 rawBefore = vault.rawEngineShares();
+        uint256 managedBefore = vault.engineShares();
+        uint256 surplusBefore = vault.surplusEngineShares();
         vm.prank(actor);
         try vault.deposit(assets, actor, 1) { }
         catch (bytes memory reason) {
+            // A backed entry at an anchor off one engine share per EarnShare can lose more than a basis point to
+            // rounding; a restart enters at the empty-pool anchor, which cannot.
             _expectOnly(
                 reason,
                 UpshiftEngine.StaleNav.selector,
                 UpshiftEngine.InvalidNavTimestamp.selector,
                 UpshiftEngine.NoVenueSharesReceived.selector,
-                unbacked ? EarnVault.ActiveSupplyWithoutBacking.selector : bytes4(0)
+                unbacked
+                    ? EarnVault.ActiveSupplyWithoutBacking.selector
+                    : (_anchorIsDiluted() ? EarnVault.ExcessiveConversionLoss.selector : bytes4(0))
             );
+            return;
         }
+        // A restart moves the worthless managed engine shares to surplus, and an entry leaves at most a basis point
+        // of the engine shares it brought unrepresented there.
+        if (unbacked) restarted = true;
+        uint256 allowed = (unbacked ? managedBefore : 0) + (vault.rawEngineShares() - rawBefore) / 10_000;
+        uint256 surplusAfter = vault.surplusEngineShares();
+        if (surplusAfter < surplusBefore || surplusAfter - surplusBefore > allowed) surplusMismatch = true;
     }
 
-    function redeem(uint256 actorSeed, uint256 rawShares) external {
+    function redeem(uint256 actorSeed, uint256 rawShares) external keepsSurplus {
         address actor = _actor(actorSeed);
         uint256 balance = share.balanceOf(actor);
         if (balance == 0) return;
         uint256 earnShares = bound(rawShares, 1, balance);
+        bool dust = _isDust(earnShares);
         vm.prank(actor);
         try vault.redeem(earnShares, actor, 1) { }
         catch (bytes memory reason) {
+            // An amount that converts to no engine shares never reaches the engine.
+            if (dust) {
+                _expectOnly(reason, EarnVault.InsufficientOutput.selector);
+                return;
+            }
             _expectOnly(
                 reason,
                 MockUpshiftVault.WithdrawalsPaused.selector,
@@ -95,25 +119,34 @@ contract UpshiftEngineHandler is RevertRecordingHandler {
         }
     }
 
-    function request(uint256 actorSeed, uint256 rawShares) external {
+    function request(uint256 actorSeed, uint256 rawShares) external keepsSurplus {
         if (requestIds.length >= MAX_REQUESTS) return;
         address actor = _actor(actorSeed);
         uint256 balance = share.balanceOf(actor);
         if (balance == 0) return;
         uint256 earnShares = bound(rawShares, 1, balance);
+        bool dust = _isDust(earnShares);
+        bool diluted = _anchorIsDiluted();
         vm.prank(actor);
         try vault.requestRedeem(earnShares, bytes("")) returns (bytes32 id) {
             requestIds.push(id);
             requesterOf[id] = actor;
         } catch (bytes memory reason) {
-            _expectOnly(reason, MockUpshiftVault.WithdrawalsPaused.selector, MockUpshiftVault.AmountTooLow.selector);
+            // Off one engine share per EarnShare, an amount can convert to none or lose more than a basis point.
+            _expectOnly(
+                reason,
+                MockUpshiftVault.WithdrawalsPaused.selector,
+                MockUpshiftVault.AmountTooLow.selector,
+                dust ? EarnVault.InsufficientOutput.selector : bytes4(0),
+                diluted ? EarnVault.ExcessiveConversionLoss.selector : bytes4(0)
+            );
         }
     }
 
     // --- settlement ---
 
     /// @dev Anyone settles; the requester must receive exactly what the vault paid the request's receiver.
-    function settle(uint256 seed) external {
+    function settle(uint256 seed) external keepsSurplus {
         bytes32 id = _findOpen(seed);
         if (id == bytes32(0)) return;
         address receiver = address(uint160(uint256(id)));
@@ -202,6 +235,24 @@ contract UpshiftEngineHandler is RevertRecordingHandler {
         return requestIds[index];
     }
 
+    /// @dev Exits and settlements move managed and raw engine shares together, so they never change surplus.
+    modifier keepsSurplus() {
+        uint256 surplusBefore = vault.surplusEngineShares();
+        _;
+        if (vault.surplusEngineShares() != surplusBefore) surplusMismatch = true;
+    }
+
+    /// @dev Whether the anchor is off one engine share per EarnShare, as it can be only after a restart: every
+    ///      other entry and exit in this suite converts one to one.
+    function _anchorIsDiluted() private view returns (bool) {
+        return vault.anchorEngineShares() != vault.anchorEarnShares();
+    }
+
+    /// @dev Whether `earnShares` converts to no engine shares at the anchor.
+    function _isDust(uint256 earnShares) private view returns (bool) {
+        return earnShares * vault.anchorEngineShares() < vault.anchorEarnShares();
+    }
+
     function _actor(uint256 seed) private view returns (address) {
         return actors[seed % actors.length];
     }
@@ -283,10 +334,13 @@ contract UpshiftEngineInvariantTest is Test {
         assertEq(receipt.allowance(address(engine), address(upshift)), 1);
     }
 
-    /// The EarnVault's managed engine shares are exactly the receipt tokens the engine holds.
+    /// The EarnVault's managed engine shares are exactly the receipt tokens the engine holds, except the surplus a
+    /// restart of unbacked supply strands and later entries' rounding leaves, which the handler bounds per action.
     function invariant_earnVaultTracksEveryReceiptToken() public view {
         uint256 held = receipt.balanceOf(address(engine));
         assertEq(vault.rawEngineShares(), held);
+        assertFalse(handler.surplusMismatch());
+        if (handler.restarted()) return;
         assertEq(vault.engineShares(), held);
         assertEq(vault.surplusEngineShares(), 0);
     }
@@ -325,5 +379,30 @@ contract UpshiftEngineInvariantTest is Test {
     /// Every settlement paid its requester exactly what the vault paid that request's receiver.
     function invariant_settlementPaysWhatTheVaultPaid() public view {
         assertFalse(handler.settlementMismatch());
+    }
+
+    /// After a small loss a one-share residue is worth nothing, so the next deposit restarts the pool and strands
+    /// that share as surplus, and the residue's EarnShare then converts to no engine shares.
+    function testRestartStrandsWorthlessResidueAsSurplus() public {
+        handler.deposit(4516, 4_102_972_973);
+        handler.loss(
+            52_218_082_703_142_824_925_019_312_907_684_194_342_792_574_042_105_389_563_648_853_012_054_833_000_007
+        );
+        handler.request(
+            1_459_294_165_877_830_891_116_176_828_438_649_837_693_346_711_864_304_752_010_915_734_391_767,
+            type(uint256).max - 1
+        );
+        assertEq(vault.engineShares(), 1);
+        assertEq(vault.totalAssets(), 0);
+
+        handler.deposit(16_079, 2_233_625_728);
+        assertTrue(handler.restarted());
+        assertEq(vault.surplusEngineShares(), 1);
+
+        // The handler rethrows the error it expects.
+        vm.expectRevert(EarnVault.InsufficientOutput.selector);
+        handler.redeem(7870, 118e18);
+        invariant_actionsRevertOnlyWithExpectedErrors();
+        invariant_earnVaultTracksEveryReceiptToken();
     }
 }
