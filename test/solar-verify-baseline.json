@@ -1,5 +1,5 @@
 {
-  "solar": "f7f283e27829a7033b6fdef085f3e27db05b5175",
+  "solar": "bb58631309e48c63b5fe3427d289eca2ca9479e4",
   "functionTimeoutSeconds": 300,
   "solverTimeoutMs": 120000,
   "contracts": {
@@ -686,14 +686,7 @@
       ]
     },
     "EarnFeeMath": {
-      "accepted": {
-        "EarnFeeMath.preview": {
-          "messages": [
-            "memory reference `result` aliases `config` and `result` is written; aliased memory is not modelled"
-          ],
-          "status": "unsupported"
-        }
-      },
+      "accepted": {},
       "file": "src/earn/core/EarnFeeMath.sol",
       "obligations": {
         "EarnFeeMath._allocateEarn": [
@@ -796,7 +789,44 @@
         "EarnFeeMath.postFeeValue": [],
         "EarnFeeMath.preFeeValue": [],
         "EarnFeeMath.preview": [
-          "memory reference `result` aliases `config` and `result` is written; aliased memory is not modelled"
+          "assertion failed: result.allocationCount == min(fixedCount, MAX_FIXED_FEE_RECIPIENTS)",
+          "assertion failed: result.fixedFeeAssets + result.excessFeeAssets == allocatedFeeAssets(result)",
+          "assertion failed: result.totalFeeEarnShares == 0 && noFeeEarnShares(result)",
+          "loop invariant not preserved by the loop body: i <= MAX_FIXED_FEE_RECIPIENTS && (i <= fixedCount || i == 0)",
+          "loop invariant not preserved by the loop body: result.activeAssets == input.activeAssets && result.postFeeValuePerEarnShare == 0",
+          "loop invariant not preserved by the loop body: result.allocationCount == i && result.fixedFeeAssets == sumFeeAssets(result, i)",
+          "loop invariant not preserved by the loop body: result.excessFeeAssets == 0 && result.totalFeeAssets == 0",
+          "loop invariant not preserved by the loop body: result.positiveAccrualAssets == positiveAccrual(input, preFeeValue(input))",
+          "loop invariant not preserved by the loop body: result.preFeeValuePerEarnShare == preFeeValue(input)",
+          "loop invariant not preserved by the loop body: result.targetValuePerEarnShare == targetValue(input, config)",
+          "loop invariant not preserved by the loop body: result.totalFeeEarnShares == 0 && noFeeEarnShares(result)",
+          "loop invariant not satisfied on entry: i <= MAX_FIXED_FEE_RECIPIENTS && (i <= fixedCount || i == 0)",
+          "loop invariant not satisfied on entry: result.activeAssets == input.activeAssets && result.postFeeValuePerEarnShare == 0",
+          "loop invariant not satisfied on entry: result.allocationCount == i && result.fixedFeeAssets == sumFeeAssets(result, i)",
+          "loop invariant not satisfied on entry: result.excessFeeAssets == 0 && result.totalFeeAssets == 0",
+          "loop invariant not satisfied on entry: result.positiveAccrualAssets == positiveAccrual(input, preFeeValue(input))",
+          "loop invariant not satisfied on entry: result.preFeeValuePerEarnShare == preFeeValue(input)",
+          "loop invariant not satisfied on entry: result.targetValuePerEarnShare == targetValue(input, config)",
+          "loop invariant not satisfied on entry: result.totalFeeEarnShares == 0 && noFeeEarnShares(result)",
+          "postcondition not satisfied: !config.excess.enabled ==> result.excessFeeAssets == 0",
+          "postcondition not satisfied: !priced(input) ==> chargesNothing(result)",
+          "postcondition not satisfied: priced(input) ==> result.allocationCount == allocationCountFor(config)",
+          "postcondition not satisfied: priced(input) ==> result.positiveAccrualAssets == positiveAccrual(input, preFeeValue(input))",
+          "postcondition not satisfied: priced(input) ==> result.postFeeValuePerEarnShare == postFeeValue(input, result)",
+          "postcondition not satisfied: priced(input) ==> result.preFeeValuePerEarnShare == preFeeValue(input)",
+          "postcondition not satisfied: priced(input) ==> result.targetValuePerEarnShare == targetValue(input, config)",
+          "postcondition not satisfied: priced(input) ==> result.totalFeeAssets == cappedTotalFeeAssets(result)",
+          "postcondition not satisfied: priced(input) ==> result.totalFeeEarnShares == feeEarnSharesFor(result, input)",
+          "postcondition not satisfied: result.activeAssets == input.activeAssets",
+          "postcondition not satisfied: result.allocationCount <= MAX_FIXED_FEE_RECIPIENTS + 1",
+          "postcondition not satisfied: result.totalFeeAssets <= allocatedFeeAssets(result)",
+          "postcondition not satisfied: result.totalFeeAssets <= result.positiveAccrualAssets",
+          "postcondition not satisfied: result.totalFeeEarnShares == allocatedFeeEarnShares(result)",
+          "precondition of `_allocateEarn` not satisfied: result.allocationCount <= MAX_FIXED_FEE_RECIPIENTS + 1 && noFeeEarnShares(result)",
+          "precondition of `_allocateEarn` not satisfied: result.totalFeeAssets != 0 && result.totalFeeAssets <= allocatedFeeAssets(result)",
+          "precondition of `_capFixedFeeAssets` not satisfied: result.allocationCount <= MAX_FIXED_FEE_RECIPIENTS",
+          "precondition of `_capFixedFeeAssets` not satisfied: result.fixedFeeAssets == allocatedFeeAssets(result)",
+          "precondition of `_capFixedFeeAssets` not satisfied: result.totalFeeEarnShares == 0 && noFeeEarnShares(result)"
         ],
         "EarnFeeMath.priced": [],
         "EarnFeeMath.sameAllocationAssets": [],
@@ -1048,6 +1078,7 @@
         "EarnFeeMath.positiveAccrual",
         "EarnFeeMath.postFeeValue",
         "EarnFeeMath.preFeeValue",
+        "EarnFeeMath.preview",
         "EarnFeeMath.priced",
         "EarnFeeMath.sameAllocationAssets",
         "EarnFeeMath.sameExceptFeeAssets",
@@ -1068,22 +1099,6 @@
     "EarnFees": {
       "accepted": {
         "EarnFees._accrueFees": {
-          "messages": [
-            "write through memory reference `result`, which may share its memory with another reference (memory structs and arrays are modelled as values)"
-          ],
-          "status": "unsupported"
-        },
-        "EarnFees.claim": {
-          "messages": [
-            "assertion failed: claimableEarnShares(msg.sender) <= totalClaimableEarnShares()"
-          ],
-          "status": "unknown"
-        },
-        "EarnFees.previewAccruedFees": {
-          "messages": [],
-          "status": "timeout"
-        },
-        "EarnFees.setFeeConfig": {
           "messages": [],
           "status": "timeout"
         },
@@ -1097,7 +1112,44 @@
       "file": "src/earn/core/EarnFees.sol",
       "obligations": {
         "EarnFees._accrueFees": [
-          "write through memory reference `result`, which may share its memory with another reference (memory structs and arrays are modelled as values)"
+          "argument `assets` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
+          "argument `assets` of lemma `_specLemmaFeeEarnShares` is out of its type's range",
+          "argument `d` of lemma `_specLemmaCeilCovers` is out of its type's range",
+          "argument `feeAssets` of lemma `_specLemmaFeeEarnShares` is out of its type's range",
+          "argument `highWater` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
+          "argument `scale` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
+          "argument `supply` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
+          "argument `supply` of lemma `_specLemmaFeeEarnShares` is out of its type's range",
+          "argument `x` of lemma `_specLemmaCeilCovers` is out of its type's range",
+          "postcondition not satisfied: !old(_specFeesActive()) ==> EarnFeeMath.chargesNothing(result) && result.activeAssets == 0",
+          "postcondition not satisfied: !old(_specFeesActive()) ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))",
+          "postcondition not satisfied: (feeBaselinesPending == old(feeBaselinesPending) && !_specTargetRatchets(result)) ==> targetBase() == old(targetBase()) && targetStartedAt == old(targetStartedAt)",
+          "postcondition not satisfied: (feeBaselinesPending == old(feeBaselinesPending) && _specTargetRatchets(result)) ==> _specTargetRestartedAt(_specSettled(result.postFeeValuePerEarnShare, highWaterMark()))",
+          "postcondition not satisfied: (feeBaselinesPending == old(feeBaselinesPending) && result.positiveAccrualAssets == 0) ==> highWaterMark() == old(highWaterMark()) && result.totalFeeEarnShares == 0",
+          "postcondition not satisfied: (feeBaselinesPending == old(feeBaselinesPending) && result.preFeeValuePerEarnShare < old(highWaterMark()) + VALUE_PRECISION) ==> result.positiveAccrualAssets == 0",
+          "postcondition not satisfied: (old(feeBaselinesPending) && !feeBaselinesPending) ==> EarnFeeMath.chargesNothing(result)",
+          "postcondition not satisfied: _currentFeeConfigId == old(_currentFeeConfigId) && feesDisabled == old(feesDisabled)",
+          "postcondition not satisfied: _specChargingCheckpoint(result, old(feeBaselinesPending)) ==> _specAccrualWithinGrowth(result, old(highWaterMark()), checkpointSupply)",
+          "postcondition not satisfied: _specChargingCheckpoint(result, old(feeBaselinesPending)) ==> _specCoversCharged(result, old(highWaterMark()), checkpointSupply)",
+          "postcondition not satisfied: _specChargingCheckpoint(result, old(feeBaselinesPending)) ==> _specLeavesUncharged(result, old(highWaterMark()), checkpointSupply)",
+          "postcondition not satisfied: _specChargingCheckpoint(result, old(feeBaselinesPending)) ==> _specLemmaFeeEarnSharesHolds(result.totalFeeAssets, result.activeAssets, checkpointSupply)",
+          "postcondition not satisfied: _specChargingCheckpoint(result, old(feeBaselinesPending)) ==> highWaterMark() <= _specPostFeeValue(result, checkpointSupply)",
+          "postcondition not satisfied: _totalClaimableEarnShares == 0 ==> old(_totalClaimableEarnShares) == 0 && forall address a :: _claimableEarnShares[a] == old(_claimableEarnShares[a])",
+          "postcondition not satisfied: feeBaselinesPending ==> old(feeBaselinesPending)",
+          "postcondition not satisfied: forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a)) + _specCreditedTo(result, a)",
+          "postcondition not satisfied: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
+          "postcondition not satisfied: result.totalFeeAssets <= result.positiveAccrualAssets",
+          "postcondition not satisfied: result.totalFeeEarnShares == EarnFeeMath.allocatedFeeEarnShares(result)",
+          "postcondition not satisfied: sum(creditedClaims) == old(sum(creditedClaims)) + result.totalFeeEarnShares",
+          "postcondition not satisfied: sumClaimable == old(sumClaimable) + result.totalFeeEarnShares",
+          "postcondition not satisfied: totalClaimableEarnShares() == old(totalClaimableEarnShares()) + result.totalFeeEarnShares",
+          "precondition of `_chargedMark` not satisfied: supply != 0 && scale != 0",
+          "precondition of `_creditCalculatedAllocations` not satisfied: fees.allocationCount <= MAX_FIXED_FEE_RECIPIENTS + 1",
+          "precondition of `_creditCalculatedAllocations` not satisfied: fees.totalFeeEarnShares == EarnFeeMath.allocatedFeeEarnShares(fees)",
+          "precondition of `_creditCalculatedAllocations` not satisfied: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
+          "precondition of `_remainders` not satisfied: config.excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
+          "precondition of `_storeRemainders` not satisfied: config.excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
+          "precondition of lemma `_specLemmaCeilCovers` not satisfied: d != 0"
         ],
         "EarnFees._baselineHalf": [
           "postcondition not satisfied: value < WIDE_BASELINE ? result == value : result == WIDE_BASELINE"
@@ -1126,43 +1178,65 @@
           "assertion failed: last != type(uint256).max",
           "loop invariant not preserved by the loop body: forall address a :: !_specIsRecipient(fees, a) ==> claimableEarnShares(a) == old(claimableEarnShares(a))",
           "loop invariant not preserved by the loop body: forall address a :: claimableEarnShares(a) >= old(claimableEarnShares(a))",
+          "loop invariant not preserved by the loop body: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "loop invariant not preserved by the loop body: forall uint256 k :: (k < fees.allocationCount && k > last) ==> fees.allocations[k].feeAssets == 0",
           "loop invariant not preserved by the loop body: forall uint256 k :: (k < i && (last == type(uint256).max || k > last)) ==> fees.allocations[k].feeAssets == 0",
           "loop invariant not preserved by the loop body: i <= fees.allocationCount",
           "loop invariant not preserved by the loop body: i <= fees.allocationCount && last < fees.allocationCount && fees.allocations[last].feeAssets != 0",
+          "loop invariant not preserved by the loop body: i <= last ==> sum(creditedClaims) == old(sum(creditedClaims)) + assigned",
+          "loop invariant not preserved by the loop body: i > last ==> sum(creditedClaims) == old(sum(creditedClaims)) + feeEarnShares",
           "loop invariant not preserved by the loop body: last == type(uint256).max || (last < i && fees.allocations[last].feeAssets != 0)",
           "loop invariant not preserved by the loop body: totalClaimableEarnShares() == old(totalClaimableEarnShares()) && sumClaimable == old(sumClaimable)",
           "loop invariant not satisfied on entry: forall address a :: !_specIsRecipient(fees, a) ==> claimableEarnShares(a) == old(claimableEarnShares(a))",
           "loop invariant not satisfied on entry: forall address a :: claimableEarnShares(a) >= old(claimableEarnShares(a))",
+          "loop invariant not satisfied on entry: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "loop invariant not satisfied on entry: forall uint256 k :: (k < fees.allocationCount && k > last) ==> fees.allocations[k].feeAssets == 0",
           "loop invariant not satisfied on entry: forall uint256 k :: (k < i && (last == type(uint256).max || k > last)) ==> fees.allocations[k].feeAssets == 0",
           "loop invariant not satisfied on entry: i <= fees.allocationCount",
           "loop invariant not satisfied on entry: i <= fees.allocationCount && last < fees.allocationCount && fees.allocations[last].feeAssets != 0",
+          "loop invariant not satisfied on entry: i <= last ==> sum(creditedClaims) == old(sum(creditedClaims)) + assigned",
+          "loop invariant not satisfied on entry: i > last ==> sum(creditedClaims) == old(sum(creditedClaims)) + feeEarnShares",
           "loop invariant not satisfied on entry: last == type(uint256).max || (last < i && fees.allocations[last].feeAssets != 0)",
           "loop invariant not satisfied on entry: totalClaimableEarnShares() == old(totalClaimableEarnShares()) && sumClaimable == old(sumClaimable)",
           "postcondition not satisfied: forall address a :: !_specIsRecipient(fees, a) ==> claimableEarnShares(a) == old(claimableEarnShares(a))",
           "postcondition not satisfied: forall address a :: claimableEarnShares(a) >= old(claimableEarnShares(a))",
+          "postcondition not satisfied: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
+          "postcondition not satisfied: sum(creditedClaims) == old(sum(creditedClaims)) + _specCharged(fees, feeEarnShares)",
           "postcondition not satisfied: sumClaimable == old(sumClaimable) + _specCharged(fees, feeEarnShares)",
-          "postcondition not satisfied: totalClaimableEarnShares() == old(totalClaimableEarnShares()) + _specCharged(fees, feeEarnShares)"
+          "postcondition not satisfied: totalClaimableEarnShares() == old(totalClaimableEarnShares()) + _specCharged(fees, feeEarnShares)",
+          "precondition of `_creditFeeEarnShares` not satisfied: forall address a :: creditedClaims[a] == claimableEarnShares(a)"
         ],
         "EarnFees._creditCalculatedAllocations": [
           "loop invariant not preserved by the loop body: forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a)) + _specCreditedToFirst(fees, a, i)",
+          "loop invariant not preserved by the loop body: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "loop invariant not preserved by the loop body: i <= fees.allocationCount",
+          "loop invariant not preserved by the loop body: sum(creditedClaims) == old(sum(creditedClaims)) + EarnFeeMath.sumFeeEarnShares(fees, i)",
           "loop invariant not preserved by the loop body: totalClaimableEarnShares() == old(totalClaimableEarnShares()) && sumClaimable == old(sumClaimable)",
           "loop invariant not satisfied on entry: forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a)) + _specCreditedToFirst(fees, a, i)",
+          "loop invariant not satisfied on entry: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "loop invariant not satisfied on entry: i <= fees.allocationCount",
+          "loop invariant not satisfied on entry: sum(creditedClaims) == old(sum(creditedClaims)) + EarnFeeMath.sumFeeEarnShares(fees, i)",
           "loop invariant not satisfied on entry: totalClaimableEarnShares() == old(totalClaimableEarnShares()) && sumClaimable == old(sumClaimable)",
           "postcondition not satisfied: forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a)) + _specCreditedTo(fees, a)",
+          "postcondition not satisfied: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
+          "postcondition not satisfied: sum(creditedClaims) == old(sum(creditedClaims)) + EarnFeeMath.allocatedFeeEarnShares(fees)",
           "postcondition not satisfied: sumClaimable == old(sumClaimable) + EarnFeeMath.allocatedFeeEarnShares(fees)",
-          "postcondition not satisfied: totalClaimableEarnShares() == old(totalClaimableEarnShares()) + EarnFeeMath.allocatedFeeEarnShares(fees)"
+          "postcondition not satisfied: totalClaimableEarnShares() == old(totalClaimableEarnShares()) + EarnFeeMath.allocatedFeeEarnShares(fees)",
+          "precondition of `_creditFeeEarnShares` not satisfied: forall address a :: creditedClaims[a] == claimableEarnShares(a)"
         ],
         "EarnFees._creditFeeEarnShares": [
           "postcondition not satisfied: claimableEarnShares(account) == old(claimableEarnShares(account)) + earnShares",
+          "postcondition not satisfied: creditedClaims[account] == old(creditedClaims[account]) + earnShares",
           "postcondition not satisfied: forall address a :: a != account ==> claimableEarnShares(a) == old(claimableEarnShares(a))",
+          "postcondition not satisfied: forall address a :: a != account ==> creditedClaims[a] == old(creditedClaims[a])",
+          "postcondition not satisfied: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
+          "postcondition not satisfied: sum(creditedClaims) == old(sum(creditedClaims)) + earnShares",
           "postcondition not satisfied: totalClaimableEarnShares() == old(totalClaimableEarnShares()) && sumClaimable == old(sumClaimable)"
         ],
         "EarnFees._creditTotalClaimable": [
           "postcondition not satisfied: forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a))",
+          "postcondition not satisfied: forall address a :: creditedClaims[a] == old(creditedClaims[a])",
+          "postcondition not satisfied: sum(creditedClaims) == old(sum(creditedClaims))",
           "postcondition not satisfied: sumClaimable == old(sumClaimable) + earnShares",
           "postcondition not satisfied: totalClaimableEarnShares() == old(totalClaimableEarnShares()) + earnShares"
         ],
@@ -1435,20 +1509,24 @@
           "contract invariant not preserved: _totalClaimableEarnShares != 0 ==> initialized",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 || _totalClaimableEarnShares == sumClaimable + 1",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
+          "contract invariant not preserved: sum(creditedClaims) == sumClaimable",
           "contract invariant not preserved: totalClaimableEarnShares() == sumClaimable",
           "postcondition not satisfied: earnVault == old(earnVault) && earnShare == old(earnShare) && _valueScale() == old(_valueScale())",
           "postcondition not satisfied: forall address a :: claimableEarnShares(a) >= old(claimableEarnShares(a))",
           "postcondition not satisfied: msg.sender == earnVault",
           "postcondition not satisfied: sumClaimable == old(sumClaimable) + feeEarnShares",
           "postcondition not satisfied: totalClaimableEarnShares() == old(totalClaimableEarnShares()) + feeEarnShares",
-          "precondition of `_accrueFees` not satisfied: _feeConfigs[_currentFeeConfigId].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS"
+          "precondition of `_accrueFees` not satisfied: _feeConfigs[_currentFeeConfigId].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
+          "precondition of `_accrueFees` not satisfied: forall address a :: creditedClaims[a] == claimableEarnShares(a)"
         ],
         "EarnFees.claim": [
           "assertion failed: claimableEarnShares(msg.sender) <= totalClaimableEarnShares()",
           "assertion failed: claimableEarnShares(msg.sender) == old(claimableEarnShares(msg.sender)) - earnShares",
+          "assertion failed: creditedClaims[msg.sender] <= sum(creditedClaims)",
           "assertion failed: earnVault == old(earnVault) && earnShare == old(earnShare) && _currentFeeConfigId == old(_currentFeeConfigId)",
           "assertion failed: forall address a :: a != msg.sender ==> claimableEarnShares(a) == old(claimableEarnShares(a))",
           "assertion failed: totalClaimableEarnShares() == old(totalClaimableEarnShares()) - earnShares",
@@ -1458,9 +1536,11 @@
           "contract invariant must hold before an external call (reentrancy): _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
           "contract invariant must hold before an external call (reentrancy): _totalClaimableEarnShares == 0 || _totalClaimableEarnShares == sumClaimable + 1",
           "contract invariant must hold before an external call (reentrancy): earnVault != address(0) ==> (_currentFeeConfigId >= 1 && initialized)",
+          "contract invariant must hold before an external call (reentrancy): forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant must hold before an external call (reentrancy): forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant must hold before an external call (reentrancy): forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant must hold before an external call (reentrancy): forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
+          "contract invariant must hold before an external call (reentrancy): sum(creditedClaims) == sumClaimable",
           "contract invariant must hold before an external call (reentrancy): totalClaimableEarnShares() == sumClaimable",
           "contract invariant not preserved: !initialized ==> (_currentFeeConfigId == 0 && earnVault == address(0))",
           "contract invariant not preserved: _specWithinFeeBounds(_currentFeeConfigId)",
@@ -1468,9 +1548,11 @@
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 || _totalClaimableEarnShares == sumClaimable + 1",
           "contract invariant not preserved: earnVault != address(0) ==> (_currentFeeConfigId >= 1 && initialized)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
+          "contract invariant not preserved: sum(creditedClaims) == sumClaimable",
           "contract invariant not preserved: totalClaimableEarnShares() == sumClaimable",
           "entry point does not revert while reentrancy guard `initialized && _entered` is held",
           "postcondition not satisfied: !old(_entered) && !_entered",
@@ -1478,6 +1560,7 @@
         ],
         "EarnFees.claimableEarnShares": [
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0"
@@ -1485,6 +1568,7 @@
         "EarnFees.closeRedeemRequest": [
           "contract invariant not preserved: _specWithinFeeBounds(_currentFeeConfigId)",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
@@ -1502,20 +1586,24 @@
           "contract invariant not established by constructor: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
           "contract invariant not established by constructor: _totalClaimableEarnShares == 0 || _totalClaimableEarnShares == sumClaimable + 1",
           "contract invariant not established by constructor: earnVault != address(0) ==> (_currentFeeConfigId >= 1 && initialized)",
+          "contract invariant not established by constructor: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not established by constructor: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not established by constructor: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not established by constructor: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
+          "contract invariant not established by constructor: sum(creditedClaims) == sumClaimable",
           "contract invariant not established by constructor: totalClaimableEarnShares() == sumClaimable",
           "postcondition not satisfied: initialized && earnVault == address(0) && _currentFeeConfigId == 0"
         ],
         "EarnFees.currentFeeConfigId": [
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0"
         ],
         "EarnFees.disableFees": [
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
@@ -1530,6 +1618,7 @@
         ],
         "EarnFees.earnShareScale": [
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0"
@@ -1537,24 +1626,28 @@
         "EarnFees.feeConfig": [
           "contract invariant not preserved: _specWithinFeeBounds(_currentFeeConfigId)",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0"
         ],
         "EarnFees.feeRemainder": [
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0"
         ],
         "EarnFees.feesActive": [
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0"
         ],
         "EarnFees.highWaterMark": [
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0"
@@ -1565,6 +1658,7 @@
           "contract invariant not preserved: _totalClaimableEarnShares != 0 ==> initialized",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
           "contract invariant not preserved: earnVault != address(0) ==> (_currentFeeConfigId >= 1 && initialized)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
@@ -1578,6 +1672,7 @@
         ],
         "EarnFees.initializeBaselines": [
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
@@ -1591,6 +1686,7 @@
         ],
         "EarnFees.pendingFeeSnapshot": [
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0"
@@ -1598,6 +1694,7 @@
         "EarnFees.previewAccruedFees": [
           "contract invariant not preserved: _specWithinFeeBounds(_currentFeeConfigId)",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
@@ -1609,6 +1706,7 @@
         "EarnFees.recordRedeemRequest": [
           "contract invariant not preserved: _specWithinFeeBounds(_currentFeeConfigId)",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
@@ -1624,6 +1722,7 @@
         ],
         "EarnFees.reopenBaselines": [
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
@@ -1640,6 +1739,7 @@
           "contract invariant not preserved: _specWithinFeeBounds(_currentFeeConfigId)",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
           "contract invariant not preserved: earnVault != address(0) ==> (_currentFeeConfigId >= 1 && initialized)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
@@ -1672,16 +1772,20 @@
           "contract invariant not preserved: _totalClaimableEarnShares != 0 ==> initialized",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 || _totalClaimableEarnShares == sumClaimable + 1",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
+          "contract invariant not preserved: sum(creditedClaims) == sumClaimable",
           "contract invariant not preserved: totalClaimableEarnShares() == sumClaimable",
           "postcondition not satisfied: msg.sender == earnVault",
-          "precondition of `_accrueFees` not satisfied: _feeConfigs[_currentFeeConfigId].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS"
+          "precondition of `_accrueFees` not satisfied: _feeConfigs[_currentFeeConfigId].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
+          "precondition of `_accrueFees` not satisfied: forall address a :: creditedClaims[a] == claimableEarnShares(a)"
         ],
         "EarnFees.shouldChargeRedeem": [
           "contract invariant not preserved: _specWithinFeeBounds(_currentFeeConfigId)",
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
@@ -1689,18 +1793,21 @@
         ],
         "EarnFees.targetBase": [
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0"
         ],
         "EarnFees.totalClaimableEarnShares": [
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0"
         ],
         "EarnFees.validateFeeConfig": [
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
+          "contract invariant not preserved: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
@@ -1710,6 +1817,7 @@
       },
       "specs": {
         "EarnFees": [
+          "@custom:ghost mapping(address => uint256) creditedClaims",
           "@custom:ghost uint256 checkpointSupply",
           "@custom:ghost uint256 sumClaimable",
           "@custom:invariant !initialized ==> (_currentFeeConfigId == 0 && earnVault == address(0))",
@@ -1718,9 +1826,11 @@
           "@custom:invariant _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
           "@custom:invariant _totalClaimableEarnShares == 0 || _totalClaimableEarnShares == sumClaimable + 1",
           "@custom:invariant earnVault != address(0) ==> (_currentFeeConfigId >= 1 && initialized)",
+          "@custom:invariant forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "@custom:invariant forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "@custom:invariant forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "@custom:invariant forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
+          "@custom:invariant sum(creditedClaims) == sumClaimable",
           "@custom:invariant totalClaimableEarnShares() == sumClaimable",
           "@custom:reentrancy-guard initialized && _entered"
         ],
@@ -1741,12 +1851,15 @@
           "@custom:ensures _totalClaimableEarnShares == 0 ==> old(_totalClaimableEarnShares) == 0 && forall address a :: _claimableEarnShares[a] == old(_claimableEarnShares[a])",
           "@custom:ensures feeBaselinesPending ==> old(feeBaselinesPending)",
           "@custom:ensures forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a)) + _specCreditedTo(result, a)",
+          "@custom:ensures forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "@custom:ensures result.totalFeeAssets <= result.positiveAccrualAssets",
           "@custom:ensures result.totalFeeEarnShares == EarnFeeMath.allocatedFeeEarnShares(result)",
+          "@custom:ensures sum(creditedClaims) == old(sum(creditedClaims)) + result.totalFeeEarnShares",
           "@custom:ensures sumClaimable == old(sumClaimable) + result.totalFeeEarnShares",
           "@custom:ensures totalClaimableEarnShares() == old(totalClaimableEarnShares()) + result.totalFeeEarnShares",
           "@custom:ghost checkpointSupply = earnShareSupply",
           "@custom:requires _feeConfigs[_currentFeeConfigId].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
+          "@custom:requires forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "@custom:use _specLemmaAccrualWithinGrowth(activeAssets, earnShareSupply, _valueScale(), highWaterMark())",
           "@custom:use _specLemmaCeilCovers(activeAssets * _valueScale(), earnShareSupply + result.totalFeeEarnShares)",
           "@custom:use _specLemmaFeeEarnShares(result.totalFeeAssets, activeAssets, earnShareSupply)"
@@ -1779,36 +1892,55 @@
           "@custom:assert last != type(uint256).max",
           "@custom:ensures forall address a :: !_specIsRecipient(fees, a) ==> claimableEarnShares(a) == old(claimableEarnShares(a))",
           "@custom:ensures forall address a :: claimableEarnShares(a) >= old(claimableEarnShares(a))",
+          "@custom:ensures forall address a :: creditedClaims[a] == claimableEarnShares(a)",
+          "@custom:ensures sum(creditedClaims) == old(sum(creditedClaims)) + _specCharged(fees, feeEarnShares)",
           "@custom:ensures sumClaimable == old(sumClaimable) + _specCharged(fees, feeEarnShares)",
           "@custom:ensures totalClaimableEarnShares() == old(totalClaimableEarnShares()) + _specCharged(fees, feeEarnShares)",
           "@custom:invariant forall address a :: !_specIsRecipient(fees, a) ==> claimableEarnShares(a) == old(claimableEarnShares(a))",
           "@custom:invariant forall address a :: claimableEarnShares(a) >= old(claimableEarnShares(a))",
+          "@custom:invariant forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "@custom:invariant forall uint256 k :: (k < fees.allocationCount && k > last) ==> fees.allocations[k].feeAssets == 0",
           "@custom:invariant forall uint256 k :: (k < i && (last == type(uint256).max || k > last)) ==> fees.allocations[k].feeAssets == 0",
           "@custom:invariant i <= fees.allocationCount",
           "@custom:invariant i <= fees.allocationCount && last < fees.allocationCount && fees.allocations[last].feeAssets != 0",
+          "@custom:invariant i <= last ==> sum(creditedClaims) == old(sum(creditedClaims)) + assigned",
+          "@custom:invariant i > last ==> sum(creditedClaims) == old(sum(creditedClaims)) + feeEarnShares",
           "@custom:invariant last == type(uint256).max || (last < i && fees.allocations[last].feeAssets != 0)",
           "@custom:invariant totalClaimableEarnShares() == old(totalClaimableEarnShares()) && sumClaimable == old(sumClaimable)",
           "@custom:requires fees.allocationCount <= MAX_FIXED_FEE_RECIPIENTS + 1",
-          "@custom:requires fees.totalFeeAssets <= EarnFeeMath.allocatedFeeAssets(fees)"
+          "@custom:requires fees.totalFeeAssets <= EarnFeeMath.allocatedFeeAssets(fees)",
+          "@custom:requires forall address a :: creditedClaims[a] == claimableEarnShares(a)"
         ],
         "EarnFees._creditCalculatedAllocations": [
           "@custom:ensures forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a)) + _specCreditedTo(fees, a)",
+          "@custom:ensures forall address a :: creditedClaims[a] == claimableEarnShares(a)",
+          "@custom:ensures sum(creditedClaims) == old(sum(creditedClaims)) + EarnFeeMath.allocatedFeeEarnShares(fees)",
           "@custom:ensures sumClaimable == old(sumClaimable) + EarnFeeMath.allocatedFeeEarnShares(fees)",
           "@custom:ensures totalClaimableEarnShares() == old(totalClaimableEarnShares()) + EarnFeeMath.allocatedFeeEarnShares(fees)",
           "@custom:invariant forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a)) + _specCreditedToFirst(fees, a, i)",
+          "@custom:invariant forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "@custom:invariant i <= fees.allocationCount",
+          "@custom:invariant sum(creditedClaims) == old(sum(creditedClaims)) + EarnFeeMath.sumFeeEarnShares(fees, i)",
           "@custom:invariant totalClaimableEarnShares() == old(totalClaimableEarnShares()) && sumClaimable == old(sumClaimable)",
           "@custom:requires fees.allocationCount <= MAX_FIXED_FEE_RECIPIENTS + 1",
-          "@custom:requires fees.totalFeeEarnShares == EarnFeeMath.allocatedFeeEarnShares(fees)"
+          "@custom:requires fees.totalFeeEarnShares == EarnFeeMath.allocatedFeeEarnShares(fees)",
+          "@custom:requires forall address a :: creditedClaims[a] == claimableEarnShares(a)"
         ],
         "EarnFees._creditFeeEarnShares": [
           "@custom:ensures claimableEarnShares(account) == old(claimableEarnShares(account)) + earnShares",
+          "@custom:ensures creditedClaims[account] == old(creditedClaims[account]) + earnShares",
           "@custom:ensures forall address a :: a != account ==> claimableEarnShares(a) == old(claimableEarnShares(a))",
-          "@custom:ensures totalClaimableEarnShares() == old(totalClaimableEarnShares()) && sumClaimable == old(sumClaimable)"
+          "@custom:ensures forall address a :: a != account ==> creditedClaims[a] == old(creditedClaims[a])",
+          "@custom:ensures forall address a :: creditedClaims[a] == claimableEarnShares(a)",
+          "@custom:ensures sum(creditedClaims) == old(sum(creditedClaims)) + earnShares",
+          "@custom:ensures totalClaimableEarnShares() == old(totalClaimableEarnShares()) && sumClaimable == old(sumClaimable)",
+          "@custom:ghost creditedClaims[account] = creditedClaims[account] + earnShares",
+          "@custom:requires forall address a :: creditedClaims[a] == claimableEarnShares(a)"
         ],
         "EarnFees._creditTotalClaimable": [
           "@custom:ensures forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a))",
+          "@custom:ensures forall address a :: creditedClaims[a] == old(creditedClaims[a])",
+          "@custom:ensures sum(creditedClaims) == old(sum(creditedClaims))",
           "@custom:ensures sumClaimable == old(sumClaimable) + earnShares",
           "@custom:ensures totalClaimableEarnShares() == old(totalClaimableEarnShares()) + earnShares",
           "@custom:ghost sumClaimable = sumClaimable + earnShares"
@@ -2228,11 +2360,13 @@
         "EarnFees.claim": [
           "@custom:assert claimableEarnShares(msg.sender) <= totalClaimableEarnShares()",
           "@custom:assert claimableEarnShares(msg.sender) == old(claimableEarnShares(msg.sender)) - earnShares",
+          "@custom:assert creditedClaims[msg.sender] <= sum(creditedClaims)",
           "@custom:assert earnVault == old(earnVault) && earnShare == old(earnShare) && _currentFeeConfigId == old(_currentFeeConfigId)",
           "@custom:assert forall address a :: a != msg.sender ==> claimableEarnShares(a) == old(claimableEarnShares(a))",
           "@custom:assert totalClaimableEarnShares() == old(totalClaimableEarnShares()) - earnShares",
-          "@custom:ensures !old(_entered) && !_entered Not proved: the first assert, that a recipient's claim is at most the total (the per-recipient bound the contract notes leave unproved). The asserts after it rest on it.",
+          "@custom:ensures !old(_entered) && !_entered",
           "@custom:ensures to != address(0) && to != address(this) && to != old(earnVault) && earnShares != 0",
+          "@custom:ghost creditedClaims[msg.sender] = creditedClaims[msg.sender] - earnShares",
           "@custom:ghost sumClaimable = sumClaimable - earnShares"
         ],
         "EarnFees.closeRedeemRequest": [
@@ -2411,6 +2545,7 @@
         "EarnFees._wholeUnitAccrual",
         "EarnFees._withPackedRemainder",
         "EarnFees.accrueFees",
+        "EarnFees.claim",
         "EarnFees.claimableEarnShares",
         "EarnFees.closeRedeemRequest",
         "EarnFees.constructor",
@@ -2424,8 +2559,10 @@
         "EarnFees.initialize",
         "EarnFees.initializeBaselines",
         "EarnFees.pendingFeeSnapshot",
+        "EarnFees.previewAccruedFees",
         "EarnFees.recordRedeemRequest",
         "EarnFees.reopenBaselines",
+        "EarnFees.setFeeConfig",
         "EarnFees.settleFees",
         "EarnFees.shouldChargeRedeem",
         "EarnFees.targetBase",
@@ -2793,59 +2930,18 @@
     },
     "EarnVault": {
       "accepted": {
-        "EarnVault._replaceDistributorFee": {
-          "messages": [
-            "write through memory reference `result`, which may share its memory with another reference (memory structs and arrays are modelled as values)"
-          ],
-          "status": "unsupported"
-        },
-        "EarnVault._validateOperatorFeeConfig": {
-          "messages": [
-            "memory argument `pendingFee` of `_replaceDistributorFee` may share its memory with another reference, and `_replaceDistributorFee` writes it"
-          ],
-          "status": "unsupported"
-        },
-        "EarnVault.executeDistributorFeeUpdate": {
-          "messages": [
-            "memory reference `proposed` aliases `nextFee` and `nextFee` is written; aliased memory is not modelled"
-          ],
-          "status": "unsupported"
-        },
         "EarnVault.initialize": {
           "messages": [
-            "memory reference `supported` aliases `ids` and `ids` is written; aliased memory is not modelled"
+            "postcondition not satisfied: !old(initialized) && !isImplementation && initialized",
+            "postcondition not satisfied: _openRedeemRequestCount == 0 && pendingOperator == address(0) && pendingDistributor == address(0)",
+            "postcondition not satisfied: asset != address(0) && distributor == distributorInit_.distributor",
+            "postcondition not satisfied: distributorUpdateDelay == distributorInit_.updateDelay && _maxManagedAssets == controlInit_.maxManagedAssets",
+            "postcondition not satisfied: emergencyGuardian == controlInit_.emergencyGuardian && asyncJanitor == controlInit_.asyncJanitor",
+            "postcondition not satisfied: engine == engine_ && earnShare == earnShare_ && earnFees == earnFees_ && operator == operator_",
+            "postcondition not satisfied: engineMigrationMode == controlInit_.migrationMode",
+            "postcondition not satisfied: rewardRateBaseline() != 0 && _specEmptyAnchor() && _managedEngineShares == 0"
           ],
-          "status": "unsupported"
-        },
-        "EarnVault.migrateEngine": {
-          "messages": [
-            "contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
-            "contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
-            "contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
-            "contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
-            "contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
-            "contract invariant must hold before an external call (reentrancy): entered ==> initialized",
-            "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
-            "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
-            "contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
-            "contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
-            "contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
-            "contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
-            "contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
-            "contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
-            "contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
-            "contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
-            "contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
-            "memory reference `supported` aliases `ids` and `ids` is written; aliased memory is not modelled",
-            "precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max"
-          ],
-          "status": "unsupported"
-        },
-        "EarnVault.scheduleDistributorFeeUpdate": {
-          "messages": [
-            "memory reference `proposed` aliases `nextFee` and `nextFee` is written; aliased memory is not modelled"
-          ],
-          "status": "unsupported"
+          "status": "failed"
         }
       },
       "file": "src/earn/core/EarnVault.sol",
@@ -2886,7 +2982,28 @@
           "postcondition not satisfied: held == _managedEngineShares && held <= managed && held <= raw"
         ],
         "EarnVault._replaceDistributorFee": [
-          "write through memory reference `result`, which may share its memory with another reference (memory structs and arrays are modelled as values)"
+          "loop invariant not preserved by the loop body: _specEmptyExcess(result)",
+          "loop invariant not preserved by the loop body: forall uint256 k :: (k >= resultStart + i && k < MAX_FIXED_FEE_RECIPIENTS) ==> _specEmptyFee(result.fixedFees[k])",
+          "loop invariant not preserved by the loop body: forall uint256 k :: k < i ==> _specOperatorFeeKept(result, config, currentFee, nextFee, k)",
+          "loop invariant not preserved by the loop body: i <= operatorCount && operatorCount == _specOperatorFeeCount(config, currentFee)",
+          "loop invariant not preserved by the loop body: i == 0 || resultStart + i <= MAX_FIXED_FEE_RECIPIENTS",
+          "loop invariant not preserved by the loop body: nextFee.rateBps != 0 ==> _specSameFee(result.fixedFees[0], nextFee)",
+          "loop invariant not preserved by the loop body: operatorStart == (currentFee.rateBps != 0 ? 1 : 0) && operatorCount + operatorStart == config.fixedFeeCount",
+          "loop invariant not preserved by the loop body: result.fixedFeeCount == operatorCount + resultStart && resultStart == (nextFee.rateBps != 0 ? 1 : 0)",
+          "loop invariant not satisfied on entry: _specEmptyExcess(result)",
+          "loop invariant not satisfied on entry: forall uint256 k :: (k >= resultStart + i && k < MAX_FIXED_FEE_RECIPIENTS) ==> _specEmptyFee(result.fixedFees[k])",
+          "loop invariant not satisfied on entry: forall uint256 k :: k < i ==> _specOperatorFeeKept(result, config, currentFee, nextFee, k)",
+          "loop invariant not satisfied on entry: i <= operatorCount && operatorCount == _specOperatorFeeCount(config, currentFee)",
+          "loop invariant not satisfied on entry: i == 0 || resultStart + i <= MAX_FIXED_FEE_RECIPIENTS",
+          "loop invariant not satisfied on entry: nextFee.rateBps != 0 ==> _specSameFee(result.fixedFees[0], nextFee)",
+          "loop invariant not satisfied on entry: operatorStart == (currentFee.rateBps != 0 ? 1 : 0) && operatorCount + operatorStart == config.fixedFeeCount",
+          "loop invariant not satisfied on entry: result.fixedFeeCount == operatorCount + resultStart && resultStart == (nextFee.rateBps != 0 ? 1 : 0)",
+          "postcondition not satisfied: _specProtectsDistributorFee(config, currentFee)",
+          "postcondition not satisfied: _specSameExcess(result, config)",
+          "postcondition not satisfied: forall uint256 i :: (i >= result.fixedFeeCount && i < MAX_FIXED_FEE_RECIPIENTS) ==> _specEmptyFee(result.fixedFees[i])",
+          "postcondition not satisfied: forall uint256 i :: i < _specOperatorFeeCount(config, currentFee) ==> _specOperatorFeeKept(result, config, currentFee, nextFee, i)",
+          "postcondition not satisfied: nextFee.rateBps != 0 ==> _specSameFee(result.fixedFees[0], nextFee)",
+          "postcondition not satisfied: result.fixedFeeCount == _specOperatorFeeCount(config, currentFee) + (nextFee.rateBps != 0 ? 1 : 0)"
         ],
         "EarnVault._requireAcceptableConversion": [
           "function may revert where @custom:succeeds_if says it returns: rateEarnShares != 0 && _specAcceptableLoss(inputShares, outputTokens * rateEngineShares / rateEarnShares)",
@@ -2970,7 +3087,7 @@
           "postcondition not satisfied: result == maximum"
         ],
         "EarnVault._validateOperatorFeeConfig": [
-          "memory argument `pendingFee` of `_replaceDistributorFee` may share its memory with another reference, and `_replaceDistributorFee` writes it"
+          "postcondition not satisfied: distributor != address(0) ==> _specProtectsDistributorFee(config, _distributorFee)"
         ],
         "EarnVault.absorbEngineShareSurplus": [
           "assertion failed: _maxManagedAssets == 0 || _specManagedValueAt(raw) <= _maxManagedAssets",
@@ -3461,7 +3578,46 @@
           "contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)"
         ],
         "EarnVault.executeDistributorFeeUpdate": [
-          "memory reference `proposed` aliases `nextFee` and `nextFee` is written; aliased memory is not modelled"
+          "contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
+          "contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "contract invariant must hold before an external call (reentrancy): entered ==> initialized",
+          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
+          "contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
+          "contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
+          "contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
+          "contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "contract invariant not preserved: entered ==> initialized",
+          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
+          "contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "contract invariant not preserved: initialized ==> operator != address(0)",
+          "contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
+          "entry point does not revert while reentrancy guard `initialized && _entered` is held",
+          "postcondition not satisfied: _distributorFee.account == old(_pendingDistributorFeeUpdate.recipient)",
+          "postcondition not satisfied: _distributorFee.rateBps == old(_pendingDistributorFeeUpdate.rateBps)",
+          "postcondition not satisfied: _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)",
+          "postcondition not satisfied: old(_pendingDistributorFeeUpdate.pending) && block.timestamp >= old(_pendingDistributorFeeUpdate.executableAt)",
+          "precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max"
         ],
         "EarnVault.finalizeRedeem": [
           "contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
@@ -3505,7 +3661,54 @@
           "postcondition not satisfied: msg.sender == engine && asset_ == asset && old(_pending[requestId].requester) != address(0)"
         ],
         "EarnVault.initialize": [
-          "memory reference `supported` aliases `ids` and `ids` is written; aliased memory is not modelled"
+          "contract invariant must hold before an external call (reentrancy): !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "contract invariant must hold before an external call (reentrancy): !entered ==> _openRedeemRequestCount == openCount",
+          "contract invariant must hold before an external call (reentrancy): !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "contract invariant must hold before an external call (reentrancy): !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "contract invariant must hold before an external call (reentrancy): (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "contract invariant must hold before an external call (reentrancy): entered ==> initialized",
+          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "contract invariant must hold before an external call (reentrancy): forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "contract invariant must hold before an external call (reentrancy): initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "contract invariant must hold before an external call (reentrancy): initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "contract invariant must hold before an external call (reentrancy): initialized ==> _anchorEarnShares != 0",
+          "contract invariant must hold before an external call (reentrancy): initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "contract invariant must hold before an external call (reentrancy): initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "contract invariant must hold before an external call (reentrancy): initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
+          "contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
+          "contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
+          "contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "contract invariant not preserved: entered ==> initialized",
+          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
+          "contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "contract invariant not preserved: initialized ==> operator != address(0)",
+          "contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
+          "entry point does not revert while reentrancy guard `initialized && _entered` is held",
+          "inferred loop invariant not preserved by the loop body: interfaceIdsSupported.length == entry(interfaceIdsSupported.length)",
+          "inferred loop invariant not satisfied on entry: interfaceIdsSupported.length == entry(interfaceIdsSupported.length)",
+          "loop invariant not preserved by the loop body: i <= 5",
+          "loop invariant not satisfied on entry: i <= 5",
+          "postcondition not satisfied: !old(initialized) && !isImplementation && initialized",
+          "postcondition not satisfied: _openRedeemRequestCount == 0 && pendingOperator == address(0) && pendingDistributor == address(0)",
+          "postcondition not satisfied: asset != address(0) && distributor == distributorInit_.distributor",
+          "postcondition not satisfied: distributorUpdateDelay == distributorInit_.updateDelay && _maxManagedAssets == controlInit_.maxManagedAssets",
+          "postcondition not satisfied: emergencyGuardian == controlInit_.emergencyGuardian && asyncJanitor == controlInit_.asyncJanitor",
+          "postcondition not satisfied: engine == engine_ && earnShare == earnShare_ && earnFees == earnFees_ && operator == operator_",
+          "postcondition not satisfied: engineMigrationMode == controlInit_.migrationMode",
+          "postcondition not satisfied: engine_ != address(0) && earnShare_ != address(0) && earnFees_ != address(0) && operator_ != address(0)",
+          "postcondition not satisfied: rewardRateBaseline() != 0 && _specEmptyAnchor() && _managedEngineShares == 0"
         ],
         "EarnVault.isAccountingAligned": [
           "contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
@@ -3537,7 +3740,33 @@
           "contract invariant must hold before an external call (reentrancy): initialized ==> operator != address(0)",
           "contract invariant must hold before an external call (reentrancy): initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
           "contract invariant must hold before an external call (reentrancy): pendingDistributor != address(0) ==> distributor != address(0)",
-          "memory reference `supported` aliases `ids` and `ids` is written; aliased memory is not modelled",
+          "contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "contract invariant not preserved: !entered ==> _openRedeemRequestCount == openCount",
+          "contract invariant not preserved: !initialized ==> openCount == 0 && operator == address(0) && distributor == address(0)",
+          "contract invariant not preserved: !initialized ==> pendingOperator == address(0) && pendingDistributor == address(0)",
+          "contract invariant not preserved: (distributor == address(0)) == (distributorUpdateDelay == 0)",
+          "contract invariant not preserved: entered ==> initialized",
+          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "contract invariant not preserved: initialized && !entered ==> _specEmptyAnchor() || _managedEngineShares != 0",
+          "contract invariant not preserved: initialized ==> (engineMigrationMode == EngineMigrationMode.OperatorEnabled) == fixedOperatorMigration",
+          "contract invariant not preserved: initialized ==> _anchorEarnShares != 0",
+          "contract invariant not preserved: initialized ==> _earnShareDecimals == fixedEarnShareDecimals && distributorUpdateDelay == fixedDistributorUpdateDelay",
+          "contract invariant not preserved: initialized ==> asset == fixedAsset && earnShare == fixedEarnShare && earnFees == fixedEarnFees",
+          "contract invariant not preserved: initialized ==> engine == trackedEngine && operator == trackedOperator && distributor == trackedDistributor",
+          "contract invariant not preserved: initialized ==> operator != address(0)",
+          "contract invariant not preserved: initialized ==> rewardRateBaseline() != 0 && _earnShareScale() != 0",
+          "contract invariant not preserved: pendingDistributor != address(0) ==> distributor != address(0)",
+          "entry point does not revert while reentrancy guard `initialized && _entered` is held",
+          "inferred loop invariant not preserved by the loop body: interfaceIdsSupported.length == entry(interfaceIdsSupported.length)",
+          "inferred loop invariant not satisfied on entry: interfaceIdsSupported.length == entry(interfaceIdsSupported.length)",
+          "loop invariant not preserved by the loop body: i <= 5",
+          "loop invariant not satisfied on entry: i <= 5",
+          "postcondition not satisfied: _specEmptyAnchor() || _managedEngineShares != 0",
+          "postcondition not satisfied: engine == newEngine && newEngine != address(0) && newEngine != old(engine)",
+          "postcondition not satisfied: feeCheckpoints == old(feeCheckpoints) + 1",
+          "postcondition not satisfied: msg.sender == old(operator) && old(engineMigrationMode) == EngineMigrationMode.OperatorEnabled",
+          "postcondition not satisfied: old(_openRedeemRequestCount) == 0 && _openRedeemRequestCount == 0",
           "precondition of `_reanchorManaged` not satisfied: managed <= type(uint128).max"
         ],
         "EarnVault.normalizedRewardRate": [
@@ -3805,7 +4034,13 @@
           "contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)"
         ],
         "EarnVault.scheduleDistributorFeeUpdate": [
-          "memory reference `proposed` aliases `nextFee` and `nextFee` is written; aliased memory is not modelled"
+          "contract invariant not preserved: !_pendingDistributorFeeUpdate.pending ==> _specNoDistributorFeeUpdate()",
+          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
+          "contract invariant not preserved: forall bytes32 id :: _pending[id].requester == address(0) ==> _specClosedRequest(id)",
+          "postcondition not satisfied: _pendingDistributorFeeUpdate.executableAt == block.timestamp + distributorUpdateDelay",
+          "postcondition not satisfied: _pendingDistributorFeeUpdate.pending && _pendingDistributorFeeUpdate.recipient == recipient",
+          "postcondition not satisfied: _pendingDistributorFeeUpdate.rateBps == rateBps",
+          "postcondition not satisfied: distributor != address(0) && msg.sender == distributor && (rateBps == 0) == (recipient == address(0))"
         ],
         "EarnVault.setDepositsPaused": [
           "contract invariant not preserved: forall bytes32 id :: _pending[id].requester != address(0) ==> _specLiveRequest(id)",
@@ -4518,6 +4753,7 @@
         "EarnVault._measureEngineShareIncrease",
         "EarnVault._normalizedRate",
         "EarnVault._reanchorManaged",
+        "EarnVault._replaceDistributorFee",
         "EarnVault._requireAcceptableConversion",
         "EarnVault._requireAcceptableEarnShareConversion",
         "EarnVault._requireAcceptableLoss",
@@ -4552,6 +4788,7 @@
         "EarnVault._toEarnSharesUp",
         "EarnVault._toEngineShares",
         "EarnVault._toMaxManagedAssets",
+        "EarnVault._validateOperatorFeeConfig",
         "EarnVault.absorbEngineShareSurplus",
         "EarnVault.acceptDistributor",
         "EarnVault.acceptOperator",
@@ -4571,10 +4808,12 @@
         "EarnVault.disableFees",
         "EarnVault.distributorFee",
         "EarnVault.engineShares",
+        "EarnVault.executeDistributorFeeUpdate",
         "EarnVault.finalizeRedeem",
         "EarnVault.isAccountingAligned",
         "EarnVault.isFeeValuationFresh",
         "EarnVault.maxManagedAssets",
+        "EarnVault.migrateEngine",
         "EarnVault.normalizedRewardRate",
         "EarnVault.openRedeemRequestCount",
         "EarnVault.pendingDistributorFeeUpdate",
@@ -4586,6 +4825,7 @@
         "EarnVault.remainingDepositCapacity",
         "EarnVault.requestRedeem",
         "EarnVault.rewardRateBaseline",
+        "EarnVault.scheduleDistributorFeeUpdate",
         "EarnVault.setDepositsPaused",
         "EarnVault.setEmergencyRoles",
         "EarnVault.setFeeConfig",
@@ -6189,14 +6429,7 @@
       ]
     },
     "VedaForwardingSolver": {
-      "accepted": {
-        "VedaForwardingSolver.solveAndForward": {
-          "messages": [
-            "write through memory reference `requests`, which may share its memory with another reference (memory structs and arrays are modelled as values)"
-          ],
-          "status": "unsupported"
-        }
-      },
+      "accepted": {},
       "file": "src/earn/engines/veda/VedaForwardingSolver.sol",
       "obligations": {
         "VedaForwardingSolver._contextSuffixLength": [],
@@ -6237,7 +6470,16 @@
           "postcondition not satisfied: old(owner()) == msg.sender && treasury == newTreasury && newTreasury != address(0)"
         ],
         "VedaForwardingSolver.solveAndForward": [
-          "write through memory reference `requests`, which may share its memory with another reference (memory structs and arrays are modelled as values)"
+          "assertion failed: availableRefund == 0 || forwarderBalanceAfter - forwarderBalanceBefore == availableRefund",
+          "assertion failed: refunded <= funding && refunded <= availableRefund",
+          "contract invariant must hold before an external call (reentrancy): !isAuthorizedSolver[address(0)]",
+          "contract invariant must hold before an external call (reentrancy): address(boringSolver) != address(0) && address(queue) != address(0)",
+          "contract invariant must hold before an external call (reentrancy): teller != address(0) && address(engine) != address(0) && treasury != address(0)",
+          "contract invariant not preserved: !isAuthorizedSolver[address(0)]",
+          "contract invariant not preserved: teller != address(0) && address(engine) != address(0) && treasury != address(0)",
+          "entry point does not revert while reentrancy guard `_entered` is held",
+          "postcondition not satisfied: old(isAuthorizedSolver[msg.sender]) && requestIds.length > 0",
+          "postcondition not satisfied: old(solverApproval) == 0 ==> solverApproval == 0"
         ],
         "VedaForwardingSolver.transferOwnership": [
           "lock-stable property not preserved by an entry point callable under the reentrancy lock: treasury != address(0) && !isAuthorizedSolver[address(0)]"
@@ -6288,6 +6530,7 @@
         "VedaForwardingSolver.rescue",
         "VedaForwardingSolver.setAuthorizedSolver",
         "VedaForwardingSolver.setTreasury",
+        "VedaForwardingSolver.solveAndForward",
         "VedaForwardingSolver.transferOwnership"
       ]
     },
