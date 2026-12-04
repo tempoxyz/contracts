@@ -2929,21 +2929,7 @@
       ]
     },
     "EarnVault": {
-      "accepted": {
-        "EarnVault.initialize": {
-          "messages": [
-            "postcondition not satisfied: !old(initialized) && !isImplementation && initialized",
-            "postcondition not satisfied: _openRedeemRequestCount == 0 && pendingOperator == address(0) && pendingDistributor == address(0)",
-            "postcondition not satisfied: asset != address(0) && distributor == distributorInit_.distributor",
-            "postcondition not satisfied: distributorUpdateDelay == distributorInit_.updateDelay && _maxManagedAssets == controlInit_.maxManagedAssets",
-            "postcondition not satisfied: emergencyGuardian == controlInit_.emergencyGuardian && asyncJanitor == controlInit_.asyncJanitor",
-            "postcondition not satisfied: engine == engine_ && earnShare == earnShare_ && earnFees == earnFees_ && operator == operator_",
-            "postcondition not satisfied: engineMigrationMode == controlInit_.migrationMode",
-            "postcondition not satisfied: rewardRateBaseline() != 0 && _specEmptyAnchor() && _managedEngineShares == 0"
-          ],
-          "status": "failed"
-        }
-      },
+      "accepted": {},
       "file": "src/earn/core/EarnVault.sol",
       "obligations": {
         "EarnVault._anchor": [
@@ -4810,6 +4796,7 @@
         "EarnVault.engineShares",
         "EarnVault.executeDistributorFeeUpdate",
         "EarnVault.finalizeRedeem",
+        "EarnVault.initialize",
         "EarnVault.isAccountingAligned",
         "EarnVault.isFeeValuationFresh",
         "EarnVault.maxManagedAssets",

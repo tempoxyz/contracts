@@ -341,7 +341,6 @@ contract EarnVault is IEarnVault {
         DistributorConfig memory distributorInit_
     ) external {
         if (initialized || isImplementation) revert AlreadyInitialized();
-        initialized = true;
         if (engine_ == address(0) || earnShare_ == address(0) || earnFees_ == address(0) || operator_ == address(0)) {
             revert ZeroAddress();
         }
@@ -354,6 +353,15 @@ contract EarnVault is IEarnVault {
         if (IEarnFees(earnFees_).earnVault() != address(this) || IEarnFees(earnFees_).earnShare() != earnShare_) {
             revert ZeroAddress();
         }
+
+        // The vault keeps one EarnShare unit for good and gives EarnFees one. {_activeSupply} counts both as burned,
+        // so they never claim backing, and neither balance slot is ever emptied (EarnFees pays out only recorded
+        // claims). The caller grants the issuer role first. Minting before any write means a call EarnShare makes
+        // back into the vault finds it uninitialized, and an initialization nested in it reverts this one.
+        IEarnShare(earnShare_).mint(address(this), SHARE_RESIDUE);
+        IEarnShare(earnShare_).mint(earnFees_, SHARE_RESIDUE);
+        if (initialized || isImplementation) revert AlreadyInitialized();
+        initialized = true;
 
         engine = engine_;
         engineCapabilities = _engineCapabilities(engine_);
@@ -395,11 +403,6 @@ contract EarnVault is IEarnVault {
         /// @custom:ghost trackedEngine = engine
         /// @custom:ghost trackedOperator = operator
         /// @custom:ghost trackedDistributor = distributor
-        // The vault keeps one EarnShare unit for good and gives EarnFees one. {_activeSupply} counts both as burned,
-        // so they never claim backing, and neither balance slot is ever emptied (EarnFees pays out only recorded
-        // claims). The caller grants the issuer role first.
-        IEarnShare(earnShare_).mint(address(this), SHARE_RESIDUE);
-        IEarnShare(earnShare_).mint(earnFees_, SHARE_RESIDUE);
         FixedFeeRecipient memory distributorFee_ = _distributorFee;
         emit EarnVaultInitialized(
             engine,
