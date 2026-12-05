@@ -662,7 +662,7 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures !old(_specFeesActive()) ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))
     /// @custom:ensures feeBaselinesPending ==> old(feeBaselinesPending)
     /// @custom:ensures (old(feeBaselinesPending) && !feeBaselinesPending) ==> EarnFeeMath.chargesNothing(result)
-    /// @custom:ensures (feeBaselinesPending == old(feeBaselinesPending) && result.preFeeValuePerEarnShare < old(highWaterMark()) + VALUE_PRECISION) ==> result.positiveAccrualAssets == 0
+    /// @custom:ensures (!settle && feeBaselinesPending == old(feeBaselinesPending) && result.preFeeValuePerEarnShare < old(highWaterMark()) + VALUE_PRECISION) ==> result.positiveAccrualAssets == 0
     /// @custom:ensures (feeBaselinesPending == old(feeBaselinesPending) && result.positiveAccrualAssets == 0) ==> highWaterMark() == old(highWaterMark()) && result.totalFeeEarnShares == 0
     /// @custom:ensures (feeBaselinesPending == old(feeBaselinesPending) && _specTargetRatchets(result)) ==> _specTargetRestartedAt(_specSettled(result.postFeeValuePerEarnShare, highWaterMark()))
     /// @custom:ensures (feeBaselinesPending == old(feeBaselinesPending) && !_specTargetRatchets(result)) ==> targetBase() == old(targetBase()) && targetStartedAt == old(targetStartedAt)
@@ -673,8 +673,9 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures _specChargingCheckpoint(result, old(feeBaselinesPending)) ==> _specLemmaFeeEarnSharesHolds(result.totalFeeAssets, result.activeAssets, checkpointSupply)
     /// @custom:requires _feeConfigs[_currentFeeConfigId].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS
     /// @dev A checkpoint charges only accrual of at least one asset unit, with value per EarnShare at least one
-    ///      {VALUE_PRECISION} step above the high-water mark; before then it leaves the mark where it is, so the
-    ///      accrual waits for a later checkpoint. A charging checkpoint moves the mark by the accrual it charged: the
+    ///      {VALUE_PRECISION} step above the high-water mark (a settling checkpoint also charges whole asset units
+    ///      below that step); before then it leaves the mark where it is, so the accrual waits for a later
+    ///      checkpoint. A charging checkpoint moves the mark by the accrual it charged: the
     ///      mark then values the supply after the mint at no less than the old mark's value plus that accrual, and
     ///      at less than that plus two value units per EarnShare, and never above the post-fee value, for any
     ///      nonzero supply, dust included. The fee base never exceeds the assets above the old mark's value. Chained,
@@ -690,7 +691,6 @@ contract EarnFees is IEarnFees {
     ///      high-water mark, `totalFeeAssets` is at least the smaller of `positiveAccrualAssets` and the sum of
     ///      each fixed rate's floor of `positiveAccrualAssets`, plus the excess rate's floor of its base;
     ///      `EarnFeeMath.preview`'s contract bounds the fee only from above.
-    /// Not proved: two of its target-ratchet postconditions; the solver gives no answer for them.
     function _accrueFees(uint256 earnShareSupply, uint256 activeAssets, bool valuationFresh, bool settle)
         internal
         returns (FeePreview memory result, uint256 baselineFloor, uint256 scale)
@@ -756,9 +756,6 @@ contract EarnFees is IEarnFees {
             _remainders(_currentFeeConfigId, storedConfig)
         );
         result = previewed;
-        /// @custom:use _specLemmaAccrualWithinGrowth(activeAssets, earnShareSupply, _valueScale(), highWaterMark())
-        /// @custom:use _specLemmaFeeEarnShares(result.totalFeeAssets, activeAssets, earnShareSupply)
-        /// @custom:use _specLemmaCeilCovers(activeAssets * _valueScale(), earnShareSupply + result.totalFeeEarnShares)
         _storeRemainders(_currentFeeConfigId, storedConfig, nextRemainders);
 
         if (result.totalFeeEarnShares != 0) {
@@ -780,6 +777,12 @@ contract EarnFees is IEarnFees {
         // Both baselines share a slot, so the moved mark and any restarted target are written together.
         _setBaselines(mark, base);
 
+        // Rounding facts for the charging postconditions, after the last write so no call's proof carries them.
+        /// @custom:use _specLemmaAccrualWithinGrowth(activeAssets, earnShareSupply, _valueScale(), old(highWaterMark()))
+        /// @custom:use _specLemmaFeeEarnShares(result.totalFeeAssets, activeAssets, earnShareSupply)
+        /// @custom:assert EarnFeeMath.ceilDiv(activeAssets * _valueScale(), earnShareSupply + result.totalFeeEarnShares) * (earnShareSupply + result.totalFeeEarnShares) >= activeAssets * _valueScale()
+        /// @custom:assert _specLeavesUncharged(result, old(highWaterMark()), checkpointSupply)
+        /// @custom:assert _specCoversCharged(result, old(highWaterMark()), checkpointSupply)
         emit FeesAccrued(
             _currentFeeConfigId,
             result.activeAssets,
@@ -1307,6 +1310,7 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures config.excess.enabled ==> _specRemainder(configId, 4) == remainders[4]
     /// @custom:ensures !config.excess.enabled ==> _specRemainder(configId, 4) == old(_specRemainder(configId, 4))
     /// @custom:ensures forall uint64 c :: c != configId ==> _feeRemainders[c] == old(_feeRemainders[c])
+    /// @custom:ensures config.excess.enabled == old(config.excess.enabled)
     function _storeRemainders(uint64 configId, StoredFeeConfig storage config, uint256[5] memory remainders) internal {
         StoredExcessFee memory excess = config.excess;
         uint256 stored = _feeRemainders[configId];
@@ -1755,14 +1759,6 @@ contract EarnFees is IEarnFees {
     }
 
     // ---------------------------------------------------------------- lemmas, never executed
-
-    /// @notice Rounding up covers: `ceil(x / d) * d >= x`.
-    /// @custom:requires d != 0
-    /// @custom:ensures EarnFeeMath.ceilDiv(x, d) * d >= x
-    function _specLemmaCeilCovers(uint256 x, uint256 d) internal pure {
-        x;
-        d;
-    }
 
     /// @notice Setting {REMAINDERS_MARKER} leaves every remainder slot as it was.
     /// @custom:ensures _specSlot(packed | REMAINDERS_MARKER, 0) == _specSlot(packed, 0)
