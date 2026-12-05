@@ -148,10 +148,14 @@ contract ERC4626Engine is
         return baseAsset;
     }
 
+    /// The effective name, never empty.
+    /// @custom:ensures keccak256(bytes(result)) == keccak256(bytes(_name)) && bytes(result).length > 0
     function name() external view returns (string memory) {
         return _name;
     }
 
+    /// The effective symbol, never empty.
+    /// @custom:ensures keccak256(bytes(result)) == keccak256(bytes(_symbol)) && bytes(result).length > 0
     function symbol() external view returns (string memory) {
         return _symbol;
     }
@@ -161,6 +165,8 @@ contract ERC4626Engine is
         return _shareScale;
     }
 
+    /// The venue shares this engine holds.
+    /// @custom:ensures result == vault.balanceOf(address(this))
     function totalShares() public view returns (uint256) {
         return vault.balanceOf(address(this));
     }
@@ -276,18 +282,26 @@ contract ERC4626Engine is
         emit WithdrewExact(receiver, assets, engineShares);
     }
 
+    /// The venue's own preview, unchanged.
+    /// @custom:ensures engineShares == vault.previewWithdraw(assets)
     function previewWithdraw(uint256 assets) external view returns (uint256 engineShares) {
         return vault.previewWithdraw(assets);
     }
 
+    /// The venue's own preview, unchanged.
+    /// @custom:ensures assets == vault.previewRedeem(engineShares)
     function previewRedeem(uint256 engineShares) external view returns (uint256 assets) {
         return vault.previewRedeem(engineShares);
     }
 
+    /// One engine share is one venue share, valued at the venue's redeem preview.
+    /// @custom:ensures assets == vault.previewRedeem(engineShares)
     function valueOf(uint256 engineShares) external view returns (uint256 assets) {
         return vault.previewRedeem(engineShares);
     }
 
+    /// The venue's redeem preview of every venue share this engine holds.
+    /// @custom:ensures assets == vault.previewRedeem(vault.balanceOf(address(this)))
     function totalAssets() external view returns (uint256 assets) {
         return vault.previewRedeem(totalShares());
     }

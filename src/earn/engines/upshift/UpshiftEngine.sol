@@ -351,6 +351,7 @@ contract UpshiftEngine is
     }
 
     /// @notice Always reverts: an Upshift vault cannot return queued shares.
+    /// @custom:ensures false
     function cancelRedeem(bytes32) external pure returns (uint256) {
         revert CancelUnsupported();
     }

@@ -167,10 +167,15 @@ contract PropAMMEngine is
             || id == type(IEarnEngineFeeValuation).interfaceId || id == type(IEarnEngineHeldDeposit).interfaceId;
     }
 
+    /// The base tokens this engine holds.
+    /// @custom:ensures result == IERC20(baseToken).balanceOf(address(this))
     function totalShares() public view returns (uint256) {
         return IERC20(baseToken).balanceOf(address(this));
     }
 
+    /// The holding valued as {valueOf} values it: reverts mid-settlement and rounds down.
+    /// @custom:ensures !_entered && lastPrice > 0
+    /// @custom:ensures result * priceScale <= IERC20(baseToken).balanceOf(address(this)) * lastPrice && IERC20(baseToken).balanceOf(address(this)) * lastPrice < (result + 1) * priceScale
     function totalAssets() public view returns (uint256) {
         return valueOf(totalShares());
     }
@@ -184,6 +189,9 @@ contract PropAMMEngine is
         return Math.mulDiv(shares, price, priceScale);
     }
 
+    /// As {valueOf}: reverts mid-settlement and rounds down.
+    /// @custom:ensures !_entered && lastPrice > 0
+    /// @custom:ensures result * priceScale <= shares * lastPrice && shares * lastPrice < (result + 1) * priceScale
     function previewRedeem(uint256 shares) external view returns (uint256) {
         return valueOf(shares);
     }
@@ -196,8 +204,11 @@ contract PropAMMEngine is
         if (shares == 0) revert InvalidAmount();
     }
 
+    /// Fresh only when the oracle answers with an observation at most maxOracleAge old.
+    /// @custom:ensures result ==> lastObservedAt <= block.timestamp && block.timestamp - lastObservedAt <= maxOracleAge
     function isFeeValuationFresh() external view returns (bool) {
         try this.oracleObservationTime() returns (uint256 observedAt) {
+            /// @custom:ghost lastObservedAt = observedAt
             return block.timestamp - observedAt <= maxOracleAge;
         } catch {
             return false;
@@ -332,6 +343,8 @@ contract PropAMMEngine is
 
     /// @notice Inventory and admission snapshot, not a guaranteed executable withdrawal limit.
     /// @dev Quotes also depend on oracle freshness, directional price anchors and token policy.
+    /// @custom:ensures paused == pool.paused() && idleCash == IERC20(asset).balanceOf(address(this))
+    /// @custom:ensures venueCash == IERC20(asset).balanceOf(address(pool)) && venueBase == IERC20(baseToken).balanceOf(address(pool))
     function liquidityStatus()
         external
         view

@@ -43,9 +43,8 @@ contract ERC4626EngineFactory {
         emit ERC4626EngineDeployed(address(engine), address(vault), owner, engine.asset(), deploymentId, engineSalt);
     }
 
-    // Not proved: the salt binding (the hash of ENGINE_SALT_DOMAIN, deploymentId, vault, owner and
-    // both override hashes) is not stated as a spec: the solver answers unknown on a keccak256 constant
-    // inside abi.encode.
+    /// The salt binds the domain, the deployment ID, the vault, the owner and both override hashes.
+    /// @custom:ensures result == keccak256(abi.encode(ENGINE_SALT_DOMAIN, deploymentId, vault, owner, keccak256(bytes(nameOverride)), keccak256(bytes(symbolOverride))))
     function computeEngineSalt(
         bytes32 deploymentId,
         IERC4626Vault vault,

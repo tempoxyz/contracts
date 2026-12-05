@@ -449,6 +449,7 @@ contract EarnMerkleRewardDistributor is Ownable2Step {
     }
 
     /// @dev Campaign ownership may be rotated with Ownable2Step but cannot be abandoned.
+    /// @custom:ensures false
     function renounceOwnership() public pure override {
         revert OwnershipRenunciationDisabled();
     }
