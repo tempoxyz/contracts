@@ -5347,8 +5347,8 @@
       },
       "specs": {
         "SendSpender": [
+          "@custom:frame-ghost mapping(address => mapping(address => uint256)) gSent",
           "@custom:ghost mapping(address => mapping(address => uint256)) gAllowance",
-          "@custom:ghost mapping(address => mapping(address => uint256)) gSent",
           "@custom:ghost uint256 gPaidBefore",
           "@custom:ghost uint256 gReturnedBefore",
           "@custom:invariant (address(convertVault) != address(0)) == (address(pool) != address(0))",

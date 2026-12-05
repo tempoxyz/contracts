@@ -27,10 +27,11 @@ import { IPropAMMPriceOracle, IPropAMMVenue } from "../../interfaces/external/pr
 ///      that reports the callback withdrawal is paid by transfer inside {earnWithdrawCallback}; any other vault
 ///      gets an exact approval cleared afterward. Tokens sent here outside a router's spend are not rescued; only
 ///      that pool could pull stranded `convertAsset`. It neither emits nor stores the Zone's sender commitment.
+///      gSent counts what one call's own frame transfers: the vault's earnWithdrawCallback pays in its own frame.
 /// @custom:reentrancy-guard locked
 /// gAllowance tracks temporary allowances only; the standing allowance to the immutable pool is outside it.
 /// @custom:ghost mapping(address => mapping(address => uint256)) gAllowance
-/// @custom:ghost mapping(address => mapping(address => uint256)) gSent
+/// @custom:frame-ghost mapping(address => mapping(address => uint256)) gSent
 /// @custom:ghost uint256 gPaidBefore
 /// @custom:ghost uint256 gReturnedBefore
 /// @custom:invariant ROUTER_FACTORY != address(0)
