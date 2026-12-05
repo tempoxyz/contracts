@@ -281,6 +281,12 @@ export function normalizeImmutableReferences(
   return `0x${normalized.join('')}`
 }
 
+/** The compiler's CBOR metadata ending `bytecode`, with its two length bytes, or undefined without one. */
+export function trailingMetadata(bytecode: Hex): Hex | undefined {
+  const start = metadataStart(bytecode.slice(2), false)
+  return start === undefined ? undefined : `0x${bytecode.slice(2 + start * 2)}`
+}
+
 /**
  * Removes the compiler's CBOR metadata, whose hashes cover the source text, so builds that differ
  * only in comments compare equal: the trailing tail, then the tail of each child creation code a

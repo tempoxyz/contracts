@@ -95,7 +95,9 @@ EarnShare; unrelated Spend-only modes do not require those memberships.
 `pnpm earn verify` rechecks the factory provenance and mode and reports gateway, account,
 token, seed and conversion readiness, and for each spender: that its `ROUTER_FACTORY()` is the router's
 factory, that it is a `CardSpender` the release `CardFactory` for that factory deployed or the
-release `SendSpender` for its settings (both predicted from this checkout's builds), and, on a
+release `SendSpender` for its settings (both predicted from this checkout's builds, the
+`SendSpender` with the deployed one's compiler metadata so a comment-only source edit keeps its
+address), and, on a
 protected EarnShare the route is intended to move, that the policy admits it. A profile deploys no spender: it lists deployed ones in
 `spenders`, such as a release's `SendSpender` or a card program's `CardSpender`.
 

@@ -15,13 +15,16 @@ const routerFactory = address('f')
 const cardFactory = address('cf')
 const card = address('ca2d')
 const send = address('5e2d')
+// The released SendSpender's compiler metadata, whose source hash a comment-only edit changes.
+const releasedMetadata = `0xa2646970667358221220${'aa'.repeat(32)}65736f6c6172430003010034` as const
 const releases: SpenderReleases = {
   cardFactory: (factory) => (factory === routerFactory ? cardFactory : address('bad')),
-  sendSpender: ({ routerFactory: factory, convertVault, pool, customerId: id }) =>
+  sendSpender: ({ routerFactory: factory, convertVault, pool, customerId: id, metadata }) =>
     factory === routerFactory &&
     convertVault === address('7a') &&
     pool === address('b0') &&
-    id === customerId
+    id === customerId &&
+    metadata === releasedMetadata
       ? send
       : address('e15e'),
 }
@@ -44,7 +47,8 @@ function chain(contracts: Record<Address, Record<string, unknown>>) {
         return typeof value === 'function' ? value(...(args ?? [])) : value
       },
     ),
-  } as unknown as Pick<PublicClient, 'readContract'>
+    getCode: vi.fn(async ({ address: target }: { address: Address }) => contracts[target]?.code),
+  } as unknown as Pick<PublicClient, 'getCode' | 'readContract'>
 }
 
 const cardSpender = { ROUTER_FACTORY: routerFactory, PROVIDER: address('9a0') }
@@ -53,6 +57,7 @@ const sendSpender = {
   convertVault: address('7a'),
   pool: address('b0'),
   customerId,
+  code: `0x6001${releasedMetadata.slice(2)}`,
 }
 const releaseCardFactory = { isDeployed: (program: Address) => program === card }
 
@@ -108,6 +113,19 @@ describe('spenderProvenanceBlockers', () => {
     ).resolves.toEqual([
       `Spender ${copy} is not a CardSpender the release CardFactory ${cardFactory} deployed`,
       `Spender ${stray} is not the release SendSpender for its settings, which is at ${send}`,
+    ])
+  })
+
+  test('builds the release SendSpender with the deployed spender metadata', async () => {
+    const recompiled = { ...sendSpender, code: `0x6001${'bb'.repeat(54)}` }
+    await expect(
+      spenderProvenanceBlockers(
+        chain({ [send]: recompiled }),
+        { factory: routerFactory, spenders: [send] },
+        releases,
+      ),
+    ).resolves.toEqual([
+      `Spender ${send} is not the release SendSpender for its settings, which is at ${address('e15e')}`,
     ])
   })
 
