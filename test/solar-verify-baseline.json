@@ -11,7 +11,9 @@
           "contract invariant not established by constructor: address(FACTORY) != address(0) && CLONE != address(0)",
           "postcondition not satisfied: FACTORY == factory_ && SPENDER_ID == spenderId_"
         ],
-        "BridgeProvider.isAllowedVault": [],
+        "BridgeProvider.isAllowedVault": [
+          "postcondition not satisfied: result ==> __call_success && __returndatasize >= 64"
+        ],
         "BridgeProvider.isAuthorizedDestination": [],
         "BridgeProvider.paused": [],
         "BridgeProvider.payoutData": [],
@@ -30,6 +32,9 @@
         ],
         "BridgeProvider.constructor": [
           "@custom:ensures FACTORY == factory_ && SPENDER_ID == spenderId_"
+        ],
+        "BridgeProvider.isAllowedVault": [
+          "@custom:ensures result ==> __call_success && __returndatasize >= 64"
         ],
         "BridgeProvider.payoutTarget": [
           "@custom:ensures result == CLONE"
@@ -6812,14 +6817,23 @@
       "accepted": {},
       "file": "src/zone/ZoneRouterFactory.sol",
       "obligations": {
-        "ZoneRouterFactory.constructor": [],
+        "ZoneRouterFactory.constructor": [
+          "contract invariant not established by constructor: forall address r :: isRouter[r] ==> __created[r]"
+        ],
         "ZoneRouterFactory.deploy": [
           "assertion failed: deployed == router",
+          "contract invariant must hold before an external call (reentrancy): forall address r :: isRouter[r] ==> __created[r]",
+          "contract invariant not preserved: forall address r :: isRouter[r] ==> __created[r]",
           "postcondition not satisfied: isRouter[router]"
         ],
-        "ZoneRouterFactory.predict": []
+        "ZoneRouterFactory.predict": [
+          "contract invariant not preserved: forall address r :: isRouter[r] ==> __created[r]"
+        ]
       },
       "specs": {
+        "ZoneRouterFactory": [
+          "@custom:invariant forall address r :: isRouter[r] ==> __created[r]"
+        ],
         "ZoneRouterFactory.deploy": [
           "@custom:assert deployed == router",
           "@custom:ensures isRouter[router]"
