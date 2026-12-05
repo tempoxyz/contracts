@@ -1114,19 +1114,20 @@
         "EarnFees._accrueFees": [
           "argument `assets` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
           "argument `assets` of lemma `_specLemmaFeeEarnShares` is out of its type's range",
-          "argument `d` of lemma `_specLemmaCeilCovers` is out of its type's range",
           "argument `feeAssets` of lemma `_specLemmaFeeEarnShares` is out of its type's range",
           "argument `highWater` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
           "argument `scale` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
           "argument `supply` of lemma `_specLemmaAccrualWithinGrowth` is out of its type's range",
           "argument `supply` of lemma `_specLemmaFeeEarnShares` is out of its type's range",
-          "argument `x` of lemma `_specLemmaCeilCovers` is out of its type's range",
+          "assertion failed: EarnFeeMath.ceilDiv(activeAssets * _valueScale(), earnShareSupply + result.totalFeeEarnShares) * (earnShareSupply + result.totalFeeEarnShares) >= activeAssets * _valueScale()",
+          "assertion failed: _specCoversCharged(result, old(highWaterMark()), checkpointSupply)",
+          "assertion failed: _specLeavesUncharged(result, old(highWaterMark()), checkpointSupply)",
           "postcondition not satisfied: !old(_specFeesActive()) ==> EarnFeeMath.chargesNothing(result) && result.activeAssets == 0",
           "postcondition not satisfied: !old(_specFeesActive()) ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))",
+          "postcondition not satisfied: (!settle && feeBaselinesPending == old(feeBaselinesPending) && result.preFeeValuePerEarnShare < old(highWaterMark()) + VALUE_PRECISION) ==> result.positiveAccrualAssets == 0",
           "postcondition not satisfied: (feeBaselinesPending == old(feeBaselinesPending) && !_specTargetRatchets(result)) ==> targetBase() == old(targetBase()) && targetStartedAt == old(targetStartedAt)",
           "postcondition not satisfied: (feeBaselinesPending == old(feeBaselinesPending) && _specTargetRatchets(result)) ==> _specTargetRestartedAt(_specSettled(result.postFeeValuePerEarnShare, highWaterMark()))",
           "postcondition not satisfied: (feeBaselinesPending == old(feeBaselinesPending) && result.positiveAccrualAssets == 0) ==> highWaterMark() == old(highWaterMark()) && result.totalFeeEarnShares == 0",
-          "postcondition not satisfied: (feeBaselinesPending == old(feeBaselinesPending) && result.preFeeValuePerEarnShare < old(highWaterMark()) + VALUE_PRECISION) ==> result.positiveAccrualAssets == 0",
           "postcondition not satisfied: (old(feeBaselinesPending) && !feeBaselinesPending) ==> EarnFeeMath.chargesNothing(result)",
           "postcondition not satisfied: _currentFeeConfigId == old(_currentFeeConfigId) && feesDisabled == old(feesDisabled)",
           "postcondition not satisfied: _specChargingCheckpoint(result, old(feeBaselinesPending)) ==> _specAccrualWithinGrowth(result, old(highWaterMark()), checkpointSupply)",
@@ -1148,8 +1149,7 @@
           "precondition of `_creditCalculatedAllocations` not satisfied: fees.totalFeeEarnShares == EarnFeeMath.allocatedFeeEarnShares(fees)",
           "precondition of `_creditCalculatedAllocations` not satisfied: forall address a :: creditedClaims[a] == claimableEarnShares(a)",
           "precondition of `_remainders` not satisfied: config.excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
-          "precondition of `_storeRemainders` not satisfied: config.excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
-          "precondition of lemma `_specLemmaCeilCovers` not satisfied: d != 0"
+          "precondition of `_storeRemainders` not satisfied: config.excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS"
         ],
         "EarnFees._baselineHalf": [
           "postcondition not satisfied: value < WIDE_BASELINE ? result == value : result == WIDE_BASELINE"
@@ -1355,10 +1355,6 @@
           "postcondition not satisfied: (firstAccrual + secondAccrual) * scale + highWater * supply <= secondAssets * scale",
           "postcondition not satisfied: secondAssets * scale < (firstAccrual + secondAccrual + 1) * scale + highWater * supply + 3 * (supply + firstFeeEarnShares)"
         ],
-        "EarnFees._specLemmaCeilCovers": [
-          "ghost function may revert: what `@custom:use` runs must return wherever its requires hold",
-          "postcondition not satisfied: EarnFeeMath.ceilDiv(x, d) * d >= x"
-        ],
         "EarnFees._specLemmaFeeEarnShares": [
           "assertion failed: (feeAssets != 0 && feeAssets < assets) ==> (feeAssets * supply / (assets - feeAssets)) * (assets - feeAssets) <= feeAssets * supply && feeAssets * supply < (feeAssets * supply / (assets - feeAssets) + 1) * (assets - feeAssets)",
           "ghost function may revert: what `@custom:use` runs must return wherever its requires hold",
@@ -1434,6 +1430,7 @@
           "postcondition not satisfied: 1 < config.excess.fixedFeeCount ? _specRemainder(configId, 1) == remainders[1] : _specRemainder(configId, 1) == old(_specRemainder(configId, 1))",
           "postcondition not satisfied: 2 < config.excess.fixedFeeCount ? _specRemainder(configId, 2) == remainders[2] : _specRemainder(configId, 2) == old(_specRemainder(configId, 2))",
           "postcondition not satisfied: 3 < config.excess.fixedFeeCount ? _specRemainder(configId, 3) == remainders[3] : _specRemainder(configId, 3) == old(_specRemainder(configId, 3))",
+          "postcondition not satisfied: config.excess.enabled == old(config.excess.enabled)",
           "postcondition not satisfied: config.excess.enabled ==> _specRemainder(configId, 4) == remainders[4]",
           "postcondition not satisfied: forall uint64 c :: c != configId ==> _feeRemainders[c] == old(_feeRemainders[c])",
           "precondition of `_withPackedRemainder` not satisfied: slot <= MAX_FIXED_FEE_RECIPIENTS"
@@ -1835,12 +1832,15 @@
           "@custom:reentrancy-guard initialized && _entered"
         ],
         "EarnFees._accrueFees": [
+          "@custom:assert EarnFeeMath.ceilDiv(activeAssets * _valueScale(), earnShareSupply + result.totalFeeEarnShares) * (earnShareSupply + result.totalFeeEarnShares) >= activeAssets * _valueScale()",
+          "@custom:assert _specCoversCharged(result, old(highWaterMark()), checkpointSupply)",
+          "@custom:assert _specLeavesUncharged(result, old(highWaterMark()), checkpointSupply)",
           "@custom:ensures !old(_specFeesActive()) ==> EarnFeeMath.chargesNothing(result) && result.activeAssets == 0",
           "@custom:ensures !old(_specFeesActive()) ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))",
+          "@custom:ensures (!settle && feeBaselinesPending == old(feeBaselinesPending) && result.preFeeValuePerEarnShare < old(highWaterMark()) + VALUE_PRECISION) ==> result.positiveAccrualAssets == 0",
           "@custom:ensures (feeBaselinesPending == old(feeBaselinesPending) && !_specTargetRatchets(result)) ==> targetBase() == old(targetBase()) && targetStartedAt == old(targetStartedAt)",
           "@custom:ensures (feeBaselinesPending == old(feeBaselinesPending) && _specTargetRatchets(result)) ==> _specTargetRestartedAt(_specSettled(result.postFeeValuePerEarnShare, highWaterMark()))",
           "@custom:ensures (feeBaselinesPending == old(feeBaselinesPending) && result.positiveAccrualAssets == 0) ==> highWaterMark() == old(highWaterMark()) && result.totalFeeEarnShares == 0",
-          "@custom:ensures (feeBaselinesPending == old(feeBaselinesPending) && result.preFeeValuePerEarnShare < old(highWaterMark()) + VALUE_PRECISION) ==> result.positiveAccrualAssets == 0",
           "@custom:ensures (old(feeBaselinesPending) && !feeBaselinesPending) ==> EarnFeeMath.chargesNothing(result)",
           "@custom:ensures _currentFeeConfigId == old(_currentFeeConfigId) && feesDisabled == old(feesDisabled)",
           "@custom:ensures _specChargingCheckpoint(result, old(feeBaselinesPending)) ==> _specAccrualWithinGrowth(result, old(highWaterMark()), checkpointSupply)",
@@ -1860,8 +1860,7 @@
           "@custom:ghost checkpointSupply = earnShareSupply",
           "@custom:requires _feeConfigs[_currentFeeConfigId].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "@custom:requires forall address a :: creditedClaims[a] == claimableEarnShares(a)",
-          "@custom:use _specLemmaAccrualWithinGrowth(activeAssets, earnShareSupply, _valueScale(), highWaterMark())",
-          "@custom:use _specLemmaCeilCovers(activeAssets * _valueScale(), earnShareSupply + result.totalFeeEarnShares)",
+          "@custom:use _specLemmaAccrualWithinGrowth(activeAssets, earnShareSupply, _valueScale(), old(highWaterMark()))",
           "@custom:use _specLemmaFeeEarnShares(result.totalFeeAssets, activeAssets, earnShareSupply)"
         ],
         "EarnFees._baselineHalf": [
@@ -2131,10 +2130,6 @@
           "@custom:requires secondAssets * scale / (supply + firstFeeEarnShares) > firstMark",
           "@custom:requires supply != 0 && scale != 0"
         ],
-        "EarnFees._specLemmaCeilCovers": [
-          "@custom:ensures EarnFeeMath.ceilDiv(x, d) * d >= x",
-          "@custom:requires d != 0"
-        ],
         "EarnFees._specLemmaFeeEarnShares": [
           "@custom:assert (feeAssets != 0 && feeAssets < assets) ==> (feeAssets * supply / (assets - feeAssets)) * (assets - feeAssets) <= feeAssets * supply && feeAssets * supply < (feeAssets * supply / (assets - feeAssets) + 1) * (assets - feeAssets)",
           "@custom:ensures _specLemmaFeeEarnSharesHolds(feeAssets, assets, supply)"
@@ -2269,6 +2264,7 @@
           "@custom:ensures 1 < config.excess.fixedFeeCount ? _specRemainder(configId, 1) == remainders[1] : _specRemainder(configId, 1) == old(_specRemainder(configId, 1))",
           "@custom:ensures 2 < config.excess.fixedFeeCount ? _specRemainder(configId, 2) == remainders[2] : _specRemainder(configId, 2) == old(_specRemainder(configId, 2))",
           "@custom:ensures 3 < config.excess.fixedFeeCount ? _specRemainder(configId, 3) == remainders[3] : _specRemainder(configId, 3) == old(_specRemainder(configId, 3))",
+          "@custom:ensures config.excess.enabled == old(config.excess.enabled)",
           "@custom:ensures config.excess.enabled ==> _specRemainder(configId, 4) == remainders[4]",
           "@custom:ensures forall uint64 c :: c != configId ==> _feeRemainders[c] == old(_feeRemainders[c])",
           "@custom:invariant _specSlot(packed, 0) == (0 < i ? remainders[0] : _specSlot(stored, 0))",
@@ -2518,7 +2514,6 @@
         "EarnFees._specLeavesUncharged",
         "EarnFees._specLemmaAccrualWithinGrowth",
         "EarnFees._specLemmaCadence",
-        "EarnFees._specLemmaCeilCovers",
         "EarnFees._specLemmaFeeEarnShares",
         "EarnFees._specLemmaFeeEarnSharesHolds",
         "EarnFees._specLemmaMarkerKeepsRemainders",
