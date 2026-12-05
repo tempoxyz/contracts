@@ -17,6 +17,7 @@ import { Abis, Addresses } from 'viem/tempo'
 import { zoneRouterAbi, zoneRouterFactoryAbi } from '../../abis/index.js'
 import { InspectionMismatchError, equalAddress } from '../../chain/inspect.js'
 import { isBytes32 } from '../../core/parse.js'
+import { trailingMetadata } from '../../core/releases.js'
 import { inspectRouterBinding } from '../earn/zone-router/inspection.js'
 import type { ZoneRouterMode } from './profile.js'
 
@@ -110,7 +111,8 @@ export async function readZoneRouterSpenders(
 
 /**
  * The release addresses a spender's provenance is checked against: the release `CardFactory` for programs
- * bound to a `ZoneRouterFactory`, and the release `SendSpender` with given constructor arguments.
+ * bound to a `ZoneRouterFactory`, and the release `SendSpender` with given constructor arguments, built
+ * with the deployed spender's compiler `metadata` so a comment-only source change keeps its address.
  */
 export type SpenderReleases = {
   cardFactory(routerFactory: Address): Address
@@ -119,6 +121,7 @@ export type SpenderReleases = {
     convertVault: Address
     pool: Address
     customerId: Hex
+    metadata: Hex | undefined
   }): Address
 }
 
@@ -148,7 +151,7 @@ export async function spenderRouterFactory(
  * the release `CardFactory` for that factory deployed or the release `SendSpender` for its settings.
  */
 export async function spenderProvenanceBlockers(
-  client: Pick<PublicClient, 'readContract'>,
+  client: Pick<PublicClient, 'getCode' | 'readContract'>,
   expected: { factory: Address; spenders: readonly Address[] },
   releases: SpenderReleases,
 ) {
@@ -203,11 +206,12 @@ export async function spenderProvenanceBlockers(
 
 /**
  * `spender`'s settings when it is the release `SendSpender` for them, bound to the router's `factory`:
- * its address is the one this checkout's build would have with those constructor arguments, so its code is
- * that build. Otherwise why it is not, in the words of `spenderProvenanceBlockers`.
+ * its address is the one this checkout's build would have with those constructor arguments and its own
+ * compiler metadata, so its code is that build apart from comments. Otherwise why it is not, in the
+ * words of `spenderProvenanceBlockers`.
  */
 export async function releaseSendSpender(
-  client: Pick<PublicClient, 'readContract'>,
+  client: Pick<PublicClient, 'getCode' | 'readContract'>,
   expected: { factory: Address; spender: Address },
   releases: SpenderReleases,
 ): Promise<{ convertVault: Address; pool: Address; customerId: Hex } | { blocker: string }> {
@@ -238,8 +242,10 @@ export async function releaseSendSpender(
   if (!convertVault || !pool || !isBytes32(customerId)) {
     return { blocker: `Spender ${spender} is neither a CardSpender nor a SendSpender` }
   }
+  const code = await client.getCode({ address: spender })
+  const metadata = code ? trailingMetadata(code) : undefined
   const release = releaseAddress(() =>
-    releases.sendSpender({ routerFactory: factory, convertVault, pool, customerId }),
+    releases.sendSpender({ routerFactory: factory, convertVault, pool, customerId, metadata }),
   )
   if (typeof release !== 'string')
     return { blocker: `Spender ${spender} provenance is unknown: ${release.error}` }

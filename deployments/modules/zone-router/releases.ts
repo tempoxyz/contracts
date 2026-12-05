@@ -14,6 +14,7 @@ import {
 } from 'viem'
 
 import { foundryVerificationEnvironment } from '../../chain/foundry.js'
+import { trailingMetadata } from '../../core/releases.js'
 import type { SpenderReleases } from './inspection.js'
 
 const repository = fileURLToPath(new URL('../../../', import.meta.url))
@@ -41,6 +42,17 @@ export function releaseCreationCode(contract: string) {
   return bytecode
 }
 
+/**
+ * `bytecode` ending in `metadata` in place of its own, when both are the same length. Metadata only
+ * hashes the source text, so a released contract's own metadata turns this build into its exact build
+ * when the two differ only in comments.
+ */
+function withMetadata(bytecode: Hex, metadata: Hex | undefined) {
+  const own = trailingMetadata(bytecode)
+  if (!own || !metadata || own.length !== metadata.length) return bytecode
+  return concatHex([`0x${bytecode.slice(2, -(own.length - 2))}`, metadata])
+}
+
 /** A release contract's address: created through the CREATE2 deployer with the release salt. */
 const releaseAddress = (initCode: Hex) =>
   getContractAddress({
@@ -65,10 +77,13 @@ export const spenderReleases: SpenderReleases = {
         encodeAbiParameters(parseAbiParameters('address'), [routerFactory]),
       ]),
     ),
-  sendSpender: ({ routerFactory, convertVault, pool, customerId }) =>
+  sendSpender: ({ routerFactory, convertVault, pool, customerId, metadata }) =>
     releaseAddress(
       concatHex([
-        releaseCreationCode('src/zone/spenders/SendSpender.sol:SendSpender'),
+        withMetadata(
+          releaseCreationCode('src/zone/spenders/SendSpender.sol:SendSpender'),
+          metadata,
+        ),
         encodeAbiParameters(parseAbiParameters('address, address, address, bytes32'), [
           routerFactory,
           convertVault,

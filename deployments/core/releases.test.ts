@@ -6,6 +6,7 @@ import {
   resolveEarnFactoryRelease,
   runtimeCodeIdentity,
   stripMetadata,
+  trailingMetadata,
 } from './releases.js'
 
 const address = `0x${'1'.repeat(40)}` as const
@@ -111,6 +112,14 @@ describe('assertConsistentImmutableReferences', () => {
     expect(() => assertConsistentImmutableReferences('0x6000', [[reference]])).toThrow(
       'outside the runtime bytecode',
     )
+  })
+})
+
+describe('trailingMetadata', () => {
+  test('returns the CBOR metadata tail with its length, or undefined without one', () => {
+    const tail = `a2646970667358221220${'aa'.repeat(32)}65736f6c6172430003010034`
+    expect(trailingMetadata(`0x6001${tail}`)).toBe(`0x${tail}`)
+    expect(trailingMetadata('0x60aa60bb')).toBeUndefined()
   })
 })
 
