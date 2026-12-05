@@ -8,6 +8,7 @@ import { ZoneRouter } from "./ZoneRouter.sol";
 /// @dev The CREATE2 salt is the mode's hash, so one mode has one address, known in advance through
 ///      `predict`. Deploying a mode again returns the existing router. A Zone admin checks a gateway's
 ///      provenance and mode through `isRouter` and `RouterDeployed` before admitting it.
+/// @custom:invariant forall address r :: isRouter[r] ==> __created[r]
 contract ZoneRouterFactory {
     /// @notice Whether this factory deployed `router`.
     mapping(address router => bool deployed) public isRouter;

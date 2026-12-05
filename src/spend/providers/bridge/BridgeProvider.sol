@@ -53,6 +53,7 @@ contract BridgeProvider is ICardProvider, ICardProviderPayout {
     /// @inheritdoc ICardProvider
     /// @dev The vault allowlist the "TS" handler keeps in the clone (`publicGetCall "GV"`). A clone without
     ///      the handler reads as no vault.
+    /// @custom:ensures result ==> __call_success && __returndatasize >= 64
     function isAllowedVault(address vault) external view returns (bool) {
         (bool ok, bytes memory ret) = CLONE.staticcall(
             abi.encodeCall(IBridgeSpenderClone.publicGetCall, (abi.encodePacked(HANDLER, GET_VAULT, vault)))
