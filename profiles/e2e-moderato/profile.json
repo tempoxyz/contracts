@@ -21,7 +21,7 @@
   "zoneRouter": {
     "zoneId": 3,
     "ops": ["spend"],
-    "spenders": ["0xFb274db99BAf67782c59c0f66D2C274Dfe992E05"]
+    "spenders": ["0xC8cAa200Bc700a3BFa24c0c0BD3000090c59CAf7"]
   },
   "cards": {
     "provider": "bridge",

@@ -73,9 +73,9 @@ const canonicalReleases: Readonly<Record<HostedEnvironmentId, NetworkRelease>> =
     earn: getAddress('0xAdFc914f757f47afcB3f90f0Fb595aD9F7B0C9DC'),
     erc4626Engine: getAddress('0x176859D2983ff25F095BF767F4F49dDd02a1Be62'),
     rewards: getAddress('0x67b7424ab48b5bd8D38EF737b892974B57bE235e'),
-    zoneRouterFactory: getAddress('0x5159CE52c4440DD0124E4918cABa6abF1c0bB70a'),
-    sendSpender: getAddress('0x3d86d4Cb4A094499009acD635121561dF1188174'),
-    cardFactory: getAddress('0x1FD32ea145494cEd629e5Ae88dd8cBFfD2092633'),
+    zoneRouterFactory: getAddress('0x646C8cc9178522A5D9B982d4AFC6023798f858E0'),
+    sendSpender: getAddress('0x30918a882cFd9345702AF2bd790f68c1878218D4'),
+    cardFactory: getAddress('0x29cBac7b3DcD9E7406dAF69B5FaD0295a54557e4'),
     tempoSpend: getAddress('0x7FAb68a2D0e9390E9904A311581234e8124C6963'),
   },
 }
