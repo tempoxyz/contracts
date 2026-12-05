@@ -301,6 +301,6 @@ enforces each, and the risks the design accepts.
 
 ## Not built yet
 
-- **One shared router.** Once modes settle, each mode becomes an immutable route on one ownerless
-  router, and each Zone's Portal admin approves the routes it accepts. `routeId` adds 32 bytes per
-  callback (a `SendSpender` send becomes 800 bytes and a card spend 928).
+- **One shared router.** [Org router](org-router.md) specifies one ownerless router for every Zone,
+  scoped by the sender's ZoneIdentity org, with grants from each vault's operator and each Zone's
+  Portal admin in place of modes.
