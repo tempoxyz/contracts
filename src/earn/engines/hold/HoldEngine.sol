@@ -99,7 +99,8 @@ contract HoldEngine is IEarnEngine, IEarnEngineExactWithdraw, IEarnEngineRedeem,
         emit EarnVaultInitialized(vault_);
     }
 
-    /// Advertises ERC-165, the engine, exact withdraw and redeem, and nothing else.
+    /// Advertises ERC-165, the engine, exact withdraw, redeem and held deposit, and nothing else.
+    /// @custom:ensures result == (id == type(IERC165).interfaceId || id == type(IEarnEngine).interfaceId || id == type(IEarnEngineExactWithdraw).interfaceId || id == type(IEarnEngineRedeem).interfaceId || id == type(IEarnEngineHeldDeposit).interfaceId)
     function supportsInterface(bytes4 id) external pure returns (bool) {
         return id == type(IERC165).interfaceId || id == type(IEarnEngine).interfaceId
             || id == type(IEarnEngineExactWithdraw).interfaceId || id == type(IEarnEngineRedeem).interfaceId
@@ -107,10 +108,13 @@ contract HoldEngine is IEarnEngine, IEarnEngineExactWithdraw, IEarnEngineRedeem,
     }
 
     /// Raw custody: the base asset the engine holds, including any direct transfers the EarnVault quarantines.
+    /// @custom:ensures result == IERC20(asset).balanceOf(address(this))
     function totalShares() public view returns (uint256) {
         return IERC20(asset).balanceOf(address(this));
     }
 
+    /// One engine share is one unit of base asset held.
+    /// @custom:ensures result == IERC20(asset).balanceOf(address(this))
     function totalAssets() external view returns (uint256) {
         return totalShares();
     }
@@ -120,10 +124,14 @@ contract HoldEngine is IEarnEngine, IEarnEngineExactWithdraw, IEarnEngineRedeem,
         return engineShares;
     }
 
+    /// @custom:ensures result == engineShares
     function previewRedeem(uint256 engineShares) external pure returns (uint256) {
         return engineShares;
     }
 
+    /// A nonzero amount previews 1:1; zero reverts.
+    /// @custom:ensures assets > 0 && result == assets
+    /// @custom:succeeds-if assets > 0
     function previewWithdraw(uint256 assets) external pure returns (uint256) {
         if (assets == 0) revert InvalidAmount();
         return assets;

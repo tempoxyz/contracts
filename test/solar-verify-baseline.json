@@ -254,11 +254,17 @@
           "overload 2: postcondition not satisfied: owner() == finalOwner_ && finalOwner_ != address(0) && pendingOwner() == address(0)",
           "overloads: 2"
         ],
-        "ERC4626Engine.name": [],
+        "ERC4626Engine.name": [
+          "postcondition not satisfied: keccak256(bytes(result)) == keccak256(bytes(_name)) && bytes(result).length > 0"
+        ],
         "ERC4626Engine.owner": [],
         "ERC4626Engine.pendingOwner": [],
-        "ERC4626Engine.previewRedeem": [],
-        "ERC4626Engine.previewWithdraw": [],
+        "ERC4626Engine.previewRedeem": [
+          "postcondition not satisfied: assets == vault.previewRedeem(engineShares)"
+        ],
+        "ERC4626Engine.previewWithdraw": [
+          "postcondition not satisfied: engineShares == vault.previewWithdraw(assets)"
+        ],
         "ERC4626Engine.redeem": [
           "assertion failed: sharesBurned == engineShares",
           "contract invariant must hold before an external call (reentrancy): address(vault) != address(0) && baseAsset != address(0)",
@@ -285,13 +291,21 @@
           "postcondition not satisfied: interfaceId == type(IEarnEngineRedeem).interfaceId ==> result",
           "postcondition not satisfied: result ==> (interfaceId == type(IERC165).interfaceId || interfaceId == type(IEarnEngine).interfaceId || interfaceId == type(IEarnEngineRedeem).interfaceId || interfaceId == type(IEarnEngineExactWithdraw).interfaceId || interfaceId == type(IEarnEngineInKindDeposit).interfaceId || interfaceId == type(IEarnEngineHeldDeposit).interfaceId)"
         ],
-        "ERC4626Engine.symbol": [],
-        "ERC4626Engine.totalAssets": [],
-        "ERC4626Engine.totalShares": [],
+        "ERC4626Engine.symbol": [
+          "postcondition not satisfied: keccak256(bytes(result)) == keccak256(bytes(_symbol)) && bytes(result).length > 0"
+        ],
+        "ERC4626Engine.totalAssets": [
+          "postcondition not satisfied: assets == vault.previewRedeem(vault.balanceOf(address(this)))"
+        ],
+        "ERC4626Engine.totalShares": [
+          "postcondition not satisfied: result == vault.balanceOf(address(this))"
+        ],
         "ERC4626Engine.transferOwnership": [
           "lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)"
         ],
-        "ERC4626Engine.valueOf": [],
+        "ERC4626Engine.valueOf": [
+          "postcondition not satisfied: assets == vault.previewRedeem(engineShares)"
+        ],
         "ERC4626Engine.withdraw": [
           "assertion failed: receivedAssets == assets",
           "contract invariant must hold before an external call (reentrancy): address(vault) != address(0) && baseAsset != address(0)",
@@ -355,6 +369,15 @@
           "overload 2: @custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0)",
           "overload 2: @custom:ensures owner() == finalOwner_ && finalOwner_ != address(0) && pendingOwner() == address(0)"
         ],
+        "ERC4626Engine.name": [
+          "@custom:ensures keccak256(bytes(result)) == keccak256(bytes(_name)) && bytes(result).length > 0"
+        ],
+        "ERC4626Engine.previewRedeem": [
+          "@custom:ensures assets == vault.previewRedeem(engineShares)"
+        ],
+        "ERC4626Engine.previewWithdraw": [
+          "@custom:ensures engineShares == vault.previewWithdraw(assets)"
+        ],
         "ERC4626Engine.redeem": [
           "@custom:assert sharesBurned == engineShares",
           "@custom:ensures burnedShares == engineShares Not proved: liveness. A redemption also needs the venue's redeem to succeed and pay at least minAssets, outside this contract.",
@@ -374,6 +397,18 @@
           "@custom:ensures interfaceId == type(IEarnEngineInKindDeposit).interfaceId ==> result",
           "@custom:ensures interfaceId == type(IEarnEngineRedeem).interfaceId ==> result",
           "@custom:ensures result ==> (interfaceId == type(IERC165).interfaceId || interfaceId == type(IEarnEngine).interfaceId || interfaceId == type(IEarnEngineRedeem).interfaceId || interfaceId == type(IEarnEngineExactWithdraw).interfaceId || interfaceId == type(IEarnEngineInKindDeposit).interfaceId || interfaceId == type(IEarnEngineHeldDeposit).interfaceId)"
+        ],
+        "ERC4626Engine.symbol": [
+          "@custom:ensures keccak256(bytes(result)) == keccak256(bytes(_symbol)) && bytes(result).length > 0"
+        ],
+        "ERC4626Engine.totalAssets": [
+          "@custom:ensures assets == vault.previewRedeem(vault.balanceOf(address(this)))"
+        ],
+        "ERC4626Engine.totalShares": [
+          "@custom:ensures result == vault.balanceOf(address(this))"
+        ],
+        "ERC4626Engine.valueOf": [
+          "@custom:ensures assets == vault.previewRedeem(engineShares)"
         ],
         "ERC4626Engine.withdraw": [
           "@custom:assert receivedAssets == assets",
@@ -418,7 +453,9 @@
       "accepted": {},
       "file": "src/earn/engines/erc4626/ERC4626EngineFactory.sol",
       "obligations": {
-        "ERC4626EngineFactory.computeEngineSalt": [],
+        "ERC4626EngineFactory.computeEngineSalt": [
+          "postcondition not satisfied: result == keccak256(abi.encode(ENGINE_SALT_DOMAIN, deploymentId, vault, owner, keccak256(bytes(nameOverride)), keccak256(bytes(symbolOverride))))"
+        ],
         "ERC4626EngineFactory.constructor": [],
         "ERC4626EngineFactory.deploy": [
           "postcondition not satisfied: deploymentId != bytes32(0) && owner != address(this)"
@@ -426,6 +463,9 @@
         "ERC4626EngineFactory.predictEngine": []
       },
       "specs": {
+        "ERC4626EngineFactory.computeEngineSalt": [
+          "@custom:ensures result == keccak256(abi.encode(ENGINE_SALT_DOMAIN, deploymentId, vault, owner, keccak256(bytes(nameOverride)), keccak256(bytes(symbolOverride))))"
+        ],
         "ERC4626EngineFactory.deploy": [
           "@custom:ensures deploymentId != bytes32(0) && owner != address(this)"
         ]
@@ -2893,6 +2933,9 @@
           "@custom:invariant rootVersion == 0 ==> _rootTotalEntitlement == 0",
           "@custom:invariant sumPaid == _totalPaid && _totalPaid <= _rootTotalEntitlement"
         ],
+        "EarnMerkleRewardDistributor.renounceOwnership": [
+          "@custom:ensures false"
+        ],
         "EarnMerkleRewardDistributor.returnUnspent": [
           "@custom:ensures _totalPaid == old(_totalPaid)",
           "@custom:ensures block.timestamp > claimDeadline",
@@ -4857,8 +4900,13 @@
         ],
         "HoldEngine.owner": [],
         "HoldEngine.pendingOwner": [],
-        "HoldEngine.previewRedeem": [],
-        "HoldEngine.previewWithdraw": [],
+        "HoldEngine.previewRedeem": [
+          "postcondition not satisfied: result == engineShares"
+        ],
+        "HoldEngine.previewWithdraw": [
+          "function may revert where @custom:succeeds_if says it returns: assets > 0",
+          "postcondition not satisfied: assets > 0 && result == assets"
+        ],
         "HoldEngine.redeem": [
           "entry point does not revert while reentrancy guard `_entered` is held",
           "postcondition not satisfied: heldAfter + engineShares == heldBefore",
@@ -4867,9 +4915,15 @@
         "HoldEngine.renounceOwnership": [
           "lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)"
         ],
-        "HoldEngine.supportsInterface": [],
-        "HoldEngine.totalAssets": [],
-        "HoldEngine.totalShares": [],
+        "HoldEngine.supportsInterface": [
+          "postcondition not satisfied: result == (id == type(IERC165).interfaceId || id == type(IEarnEngine).interfaceId || id == type(IEarnEngineExactWithdraw).interfaceId || id == type(IEarnEngineRedeem).interfaceId || id == type(IEarnEngineHeldDeposit).interfaceId)"
+        ],
+        "HoldEngine.totalAssets": [
+          "postcondition not satisfied: result == IERC20(asset).balanceOf(address(this))"
+        ],
+        "HoldEngine.totalShares": [
+          "postcondition not satisfied: result == IERC20(asset).balanceOf(address(this))"
+        ],
         "HoldEngine.transferOwnership": [
           "lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)"
         ],
@@ -4909,9 +4963,25 @@
           "overload 1: @custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == vault_",
           "overload 2: @custom:ensures old(earnVault) == address(0) && earnVault == vault_ && owner() == finalOwner_"
         ],
+        "HoldEngine.previewRedeem": [
+          "@custom:ensures result == engineShares"
+        ],
+        "HoldEngine.previewWithdraw": [
+          "@custom:ensures assets > 0 && result == assets",
+          "@custom:succeeds-if assets > 0"
+        ],
         "HoldEngine.redeem": [
           "@custom:ensures heldAfter + engineShares == heldBefore",
           "@custom:ensures msg.sender == old(earnVault) && engineShares > 0 && assets >= minAssets"
+        ],
+        "HoldEngine.supportsInterface": [
+          "@custom:ensures result == (id == type(IERC165).interfaceId || id == type(IEarnEngine).interfaceId || id == type(IEarnEngineExactWithdraw).interfaceId || id == type(IEarnEngineRedeem).interfaceId || id == type(IEarnEngineHeldDeposit).interfaceId)"
+        ],
+        "HoldEngine.totalAssets": [
+          "@custom:ensures result == IERC20(asset).balanceOf(address(this))"
+        ],
+        "HoldEngine.totalShares": [
+          "@custom:ensures result == IERC20(asset).balanceOf(address(this))"
         ],
         "HoldEngine.valueOf": [
           "@custom:ensures result == engineShares"
@@ -4970,6 +5040,7 @@
           "postcondition not satisfied: address(pool) == pool_ && maxOracleAge == maxAge_ && customerId == route_ && earnVault == address(0)"
         ],
         "PropAMMEngine.deposit": [
+          "contract invariant must hold at an internal call of entry point `totalShares` (its contract assumes it): baseToken != asset && maxOracleAge > 0 && customerId != bytes32(0)",
           "contract invariant must hold before an external call (reentrancy): baseToken != asset && maxOracleAge > 0 && customerId != bytes32(0)",
           "entry point does not revert while reentrancy guard `_entered` is held",
           "postcondition not satisfied: 0 < lastObservedAt && lastObservedAt <= block.timestamp && block.timestamp - lastObservedAt <= maxOracleAge",
@@ -4979,6 +5050,7 @@
           "postcondition not satisfied: old(earnVault) != address(0) && msg.sender == old(earnVault) && earnVault != address(0)"
         ],
         "PropAMMEngine.depositHeld": [
+          "contract invariant must hold at an internal call of entry point `totalShares` (its contract assumes it): baseToken != asset && maxOracleAge > 0 && customerId != bytes32(0)",
           "contract invariant must hold before an external call (reentrancy): baseToken != asset && maxOracleAge > 0 && customerId != bytes32(0)",
           "entry point does not revert while reentrancy guard `_entered` is held",
           "postcondition not satisfied: 0 < lastObservedAt && lastObservedAt <= block.timestamp && block.timestamp - lastObservedAt <= maxOracleAge",
@@ -4996,18 +5068,27 @@
           "overload 2: postcondition not satisfied: owner() == finalOwner_ && finalOwner_ != address(0) && pendingOwner() == address(0)",
           "overloads: 2"
         ],
-        "PropAMMEngine.isFeeValuationFresh": [],
-        "PropAMMEngine.liquidityStatus": [],
+        "PropAMMEngine.isFeeValuationFresh": [
+          "postcondition not satisfied: result ==> lastObservedAt <= block.timestamp && block.timestamp - lastObservedAt <= maxOracleAge"
+        ],
+        "PropAMMEngine.liquidityStatus": [
+          "postcondition not satisfied: paused == pool.paused() && idleCash == IERC20(asset).balanceOf(address(this))",
+          "postcondition not satisfied: venueCash == IERC20(asset).balanceOf(address(pool)) && venueBase == IERC20(baseToken).balanceOf(address(pool))"
+        ],
         "PropAMMEngine.oracleObservationTime": [
           "postcondition not satisfied: 0 < observedAt && observedAt <= block.timestamp"
         ],
         "PropAMMEngine.owner": [],
         "PropAMMEngine.pendingOwner": [],
-        "PropAMMEngine.previewRedeem": [],
+        "PropAMMEngine.previewRedeem": [
+          "postcondition not satisfied: !_entered && lastPrice > 0",
+          "postcondition not satisfied: result * priceScale <= shares * lastPrice && shares * lastPrice < (result + 1) * priceScale"
+        ],
         "PropAMMEngine.previewWithdraw": [
           "postcondition not satisfied: !_entered && assets > 0 && shares > 0"
         ],
         "PropAMMEngine.redeem": [
+          "contract invariant must hold at an internal call of entry point `totalShares` (its contract assumes it): baseToken != asset && maxOracleAge > 0 && customerId != bytes32(0)",
           "contract invariant must hold before an external call (reentrancy): baseToken != asset && maxOracleAge > 0 && customerId != bytes32(0)",
           "entry point does not revert while reentrancy guard `_entered` is held",
           "postcondition not satisfied: _tradeCount == old(_tradeCount) + 1",
@@ -5028,8 +5109,13 @@
           "postcondition not satisfied: id == type(IEarnEngineRedeem).interfaceId ==> result",
           "postcondition not satisfied: result ==> (id == type(IERC165).interfaceId || id == type(IEarnEngine).interfaceId || id == type(IEarnEngineExactWithdraw).interfaceId || id == type(IEarnEngineRedeem).interfaceId || id == type(IEarnEngineFeeValuation).interfaceId || id == type(IEarnEngineHeldDeposit).interfaceId)"
         ],
-        "PropAMMEngine.totalAssets": [],
-        "PropAMMEngine.totalShares": [],
+        "PropAMMEngine.totalAssets": [
+          "postcondition not satisfied: !_entered && lastPrice > 0",
+          "postcondition not satisfied: result * priceScale <= IERC20(baseToken).balanceOf(address(this)) * lastPrice && IERC20(baseToken).balanceOf(address(this)) * lastPrice < (result + 1) * priceScale"
+        ],
+        "PropAMMEngine.totalShares": [
+          "postcondition not satisfied: result == IERC20(baseToken).balanceOf(address(this))"
+        ],
         "PropAMMEngine.transferOwnership": [
           "lock-stable property not preserved by an entry point callable under the reentrancy lock: earnVault != address(0)"
         ],
@@ -5038,6 +5124,7 @@
           "postcondition not satisfied: result * priceScale <= shares * lastPrice && shares * lastPrice < (result + 1) * priceScale"
         ],
         "PropAMMEngine.withdraw": [
+          "contract invariant must hold at an internal call of entry point `totalShares` (its contract assumes it): baseToken != asset && maxOracleAge > 0 && customerId != bytes32(0)",
           "contract invariant must hold before an external call (reentrancy): baseToken != asset && maxOracleAge > 0 && customerId != bytes32(0)",
           "entry point does not revert while reentrancy guard `_entered` is held",
           "postcondition not satisfied: _tradeCount == old(_tradeCount) + 1",
@@ -5101,8 +5188,20 @@
           "overload 2: @custom:ensures old(owner()) == msg.sender && old(earnVault) == address(0) && earnVault == vault_",
           "overload 2: @custom:ensures owner() == finalOwner_ && finalOwner_ != address(0) && pendingOwner() == address(0)"
         ],
+        "PropAMMEngine.isFeeValuationFresh": [
+          "@custom:ensures result ==> lastObservedAt <= block.timestamp && block.timestamp - lastObservedAt <= maxOracleAge",
+          "@custom:ghost lastObservedAt = observedAt"
+        ],
+        "PropAMMEngine.liquidityStatus": [
+          "@custom:ensures paused == pool.paused() && idleCash == IERC20(asset).balanceOf(address(this))",
+          "@custom:ensures venueCash == IERC20(asset).balanceOf(address(pool)) && venueBase == IERC20(baseToken).balanceOf(address(pool))"
+        ],
         "PropAMMEngine.oracleObservationTime": [
           "@custom:ensures 0 < observedAt && observedAt <= block.timestamp"
+        ],
+        "PropAMMEngine.previewRedeem": [
+          "@custom:ensures !_entered && lastPrice > 0",
+          "@custom:ensures result * priceScale <= shares * lastPrice && shares * lastPrice < (result + 1) * priceScale"
         ],
         "PropAMMEngine.previewWithdraw": [
           "@custom:ensures !_entered && assets > 0 && shares > 0"
@@ -5124,6 +5223,13 @@
           "@custom:ensures id == type(IEarnEngineHeldDeposit).interfaceId ==> result",
           "@custom:ensures id == type(IEarnEngineRedeem).interfaceId ==> result",
           "@custom:ensures result ==> (id == type(IERC165).interfaceId || id == type(IEarnEngine).interfaceId || id == type(IEarnEngineExactWithdraw).interfaceId || id == type(IEarnEngineRedeem).interfaceId || id == type(IEarnEngineFeeValuation).interfaceId || id == type(IEarnEngineHeldDeposit).interfaceId)"
+        ],
+        "PropAMMEngine.totalAssets": [
+          "@custom:ensures !_entered && lastPrice > 0",
+          "@custom:ensures result * priceScale <= IERC20(baseToken).balanceOf(address(this)) * lastPrice && IERC20(baseToken).balanceOf(address(this)) * lastPrice < (result + 1) * priceScale"
+        ],
+        "PropAMMEngine.totalShares": [
+          "@custom:ensures result == IERC20(baseToken).balanceOf(address(this))"
         ],
         "PropAMMEngine.valueOf": [
           "@custom:ensures !_entered && lastPrice > 0",
@@ -5766,6 +5872,9 @@
           "@custom:ensures burnedShares == expectedShares",
           "@custom:ghost burnedShares = actualShares"
         ],
+        "UpshiftEngine.cancelRedeem": [
+          "@custom:ensures false"
+        ],
         "UpshiftEngine.deposit": [
           "@custom:ensures engineShares > 0",
           "@custom:ensures old(earnVault) != address(0) && msg.sender == old(earnVault)"
@@ -5833,12 +5942,17 @@
       "accepted": {},
       "file": "src/earn/engines/upshift/UpshiftRedeemReceiver.sol",
       "obligations": {
-        "UpshiftRedeemReceiver.constructor": [],
+        "UpshiftRedeemReceiver.constructor": [
+          "postcondition not satisfied: engine == msg.sender"
+        ],
         "UpshiftRedeemReceiver.sweep": [
           "postcondition not satisfied: msg.sender == engine"
         ]
       },
       "specs": {
+        "UpshiftRedeemReceiver.constructor": [
+          "@custom:ensures engine == msg.sender"
+        ],
         "UpshiftRedeemReceiver.sweep": [
           "@custom:ensures msg.sender == engine"
         ]

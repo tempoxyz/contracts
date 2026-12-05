@@ -14,6 +14,7 @@ contract UpshiftRedeemReceiver {
 
     address public immutable engine;
 
+    /// @custom:ensures engine == msg.sender
     constructor() {
         engine = msg.sender;
     }
