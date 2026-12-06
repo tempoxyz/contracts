@@ -497,8 +497,8 @@ const reviewedDeploymentIdentities: Readonly<Record<string, ReviewedDeploymentId
   '42431:e2e-moderato': {
     deployer: getAddress('0x20b0Adf5bec8Cd881CC1795A04C1F33888769132'),
     factories: {
-      earn: getAddress('0x6c33354f43B8f0e0b4106fe76590A9F24117C5A1'),
-      erc4626Engine: getAddress('0x176859D2983ff25F095BF767F4F49dDd02a1Be62'),
+      earn: getAddress('0x8A6ac99A223CCF08bfe45dc98e228038e3B1Be77'),
+      erc4626Engine: getAddress('0xFcc94b4bBCA392F94b12dabCe653599ADC3CcF18'),
     },
   },
 }
