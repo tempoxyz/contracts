@@ -945,6 +945,20 @@ contract EarnMerkleRewardDistributorTest is Test {
         assertEq(emptyDistributor.lastSettlementId(), bytes32(0));
     }
 
+    function testRootPublicationRejectsZeroRoot() public {
+        _fund(150 ether);
+        vm.prank(owner);
+        vm.expectRevert(EarnMerkleRewardDistributor.ZeroRoot.selector);
+        distributor.publishRoot(0, bytes32(0), 150 ether, keccak256("statement"));
+
+        vm.prank(owner);
+        vm.expectRevert(EarnMerkleRewardDistributor.ZeroRoot.selector);
+        distributor.fundAndPublishRoot(
+            keccak256("settlement"), 0, funder, 1 ether, 1 ether, bytes32(0), 150 ether, keccak256("statement")
+        );
+        assertEq(distributor.rootVersion(), 0);
+    }
+
     function testRootPublicationRejectsZeroStatementHash() public {
         _fund(150 ether);
         (bytes32 root,,) = _twoLeafRoot(100 ether, 50 ether);
