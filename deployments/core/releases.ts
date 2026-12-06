@@ -70,9 +70,9 @@ const canonicalReleases: Readonly<Record<HostedEnvironmentId, NetworkRelease>> =
     tempoSpend: null,
   },
   moderato: {
-    earn: getAddress('0xAdFc914f757f47afcB3f90f0Fb595aD9F7B0C9DC'),
-    erc4626Engine: getAddress('0x176859D2983ff25F095BF767F4F49dDd02a1Be62'),
-    rewards: getAddress('0x67b7424ab48b5bd8D38EF737b892974B57bE235e'),
+    earn: getAddress('0x8A6ac99A223CCF08bfe45dc98e228038e3B1Be77'),
+    erc4626Engine: getAddress('0xFcc94b4bBCA392F94b12dabCe653599ADC3CcF18'),
+    rewards: getAddress('0xA71b6dfdDFA6393249CaD809557C77D8547d55a8'),
     zoneRouterFactory: getAddress('0x646C8cc9178522A5D9B982d4AFC6023798f858E0'),
     sendSpender: getAddress('0x30918a882cFd9345702AF2bd790f68c1878218D4'),
     cardFactory: getAddress('0x29cBac7b3DcD9E7406dAF69B5FaD0295a54557e4'),
