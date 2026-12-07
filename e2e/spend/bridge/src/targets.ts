@@ -54,6 +54,7 @@ export const portalAbi = parseAbi([
   'function isAccessEnforced() view returns (bool)',
   'function isGatewayOpen() view returns (bool)',
   'function isTokenEnabled(address token) view returns (bool)',
+  'function areDepositsActive(address token) view returns (bool)',
   'function hasRole(address account, uint8 role) view returns (bool)',
   'function enableToken(address token)',
   'function calculateDepositFee() view returns (uint128)',
@@ -1157,14 +1158,17 @@ async function hostedRouterFlows(
     return {
       skipped: `pool ${pool} holds ${depositLiquidity} of the vault asset, short of the ${routerFlowsDeposit} the Earn deposit converts`,
     }
-  const [sendTaker, sendRecipient, sendResolved, privateEnabled] = (await Promise.all([
+  const [sendTaker, sendRecipient, sendResolved, privateActive] = (await Promise.all([
     read(pool, poolAdmissionAbi, 'takerAllowed', [sendSpender]),
     read(pool, poolAdmissionAbi, 'recipientAllowed', [sendSpender]),
     read(pool, poolAdmissionAbi, 'resolveRecipient', [sendSpender]),
-    read(portal, portalAbi, 'isTokenEnabled', [privateAsset]),
+    // isTokenEnabled stays true once set; a Zone admin's pauseDeposits shows only here.
+    read(portal, portalAbi, 'areDepositsActive', [privateAsset]),
   ])) as [boolean, boolean, Address, boolean]
-  if (!privateEnabled)
-    return { skipped: `private stablecoin ${privateAsset} is not enabled on portal ${portal}` }
+  if (!privateActive)
+    return {
+      skipped: `portal ${portal} does not take private stablecoin ${privateAsset} deposits now`,
+    }
   // The router's own admission check also requires the pool to pay its swaps to itself.
   if (!admitted || !sendTaker || !sendRecipient || !same(sendResolved, sendSpender))
     return {

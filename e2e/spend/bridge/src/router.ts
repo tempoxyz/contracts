@@ -138,7 +138,11 @@ export async function routerFlows(
   const l1Write = async (account: PrivateKeyAccount, request: object) => {
     const hash = await t.l1Wallet(account).writeContract({ ...request, feeToken: pathUsd } as never)
     const receipt = await l1Public.waitForTransactionReceipt({ hash, timeout: 180_000 })
-    assert(receipt.status === 'success', `L1 transaction ${hash} succeeded`)
+    // A replacement at the same nonce resolves with its own receipt, which proves nothing about ours.
+    assert(
+      receipt.transactionHash === hash && receipt.status === 'success',
+      `L1 transaction ${hash} succeeded`,
+    )
     return receipt
   }
   const [depositFee, bouncebackFee] = await Promise.all([
@@ -666,33 +670,38 @@ export async function routerFlows(
       'Earn send: recipient paid the vault asset',
     )
     assert(moved(earn.asset, r.pool, s) === 0n, 'Earn send: no conversion')
-    // The redeem's share quote rounds up, so it may return a little more than the deposit less a send.
+    // The redeem's share quote rounds up, and the shared venue prices shares from its live balance, so
+    // the redeem may return more than the deposit less a send, leaving nothing of the run's to convert.
     const converted = routerFlowsDeposit - redeemed
-    assert(
-      converted > 0n && converted <= send,
-      'converting send: the redeem left a send to convert',
-    )
-    const quote2 = await maxShares(converted)
-    const before = await l1Balance(r.privateAsset, recipient)
-    const s2 = await withdraw(
-      earn.earnShare,
-      quote2 + change,
-      await sendData(recipient, r.privateAsset, converted, earn.vault, quote2, 'send.convert'),
-      'Send, Earn converted at par',
-    )
-    assert(
-      s2.ok && (await l1Balance(r.privateAsset, recipient)) - before === converted,
-      'converting send: recipient paid the stablecoin',
-    )
-    const [poolIn, poolOut] = [moved(earn.asset, r.pool, s2), moved(r.privateAsset, r.pool, s2)]
-    assert(
-      poolIn === converted && poolOut === -converted,
-      'converting send: the pool converted 1:1 at par',
-    )
-    step(
-      24,
-      `Sends from Earn: ${usd(send)} of the vault asset, and ${usd(converted)} converted to the private stablecoin at par${gasNote(s2)}`,
-    )
+    assert(converted <= send, 'converting send: the redeem left at most a send to convert')
+    if (converted <= 0n)
+      step(
+        24,
+        `Sends from Earn: ${usd(send)} of the vault asset; the redeem returned the whole deposit, so no converting send${gasNote(s)}`,
+      )
+    else {
+      const quote2 = await maxShares(converted)
+      const before = await l1Balance(r.privateAsset, recipient)
+      const s2 = await withdraw(
+        earn.earnShare,
+        quote2 + change,
+        await sendData(recipient, r.privateAsset, converted, earn.vault, quote2, 'send.convert'),
+        'Send, Earn converted at par',
+      )
+      assert(
+        s2.ok && (await l1Balance(r.privateAsset, recipient)) - before === converted,
+        'converting send: recipient paid the stablecoin',
+      )
+      const [poolIn, poolOut] = [moved(earn.asset, r.pool, s2), moved(r.privateAsset, r.pool, s2)]
+      assert(
+        poolIn === converted && poolOut === -converted,
+        'converting send: the pool converted 1:1 at par',
+      )
+      step(
+        24,
+        `Sends from Earn: ${usd(send)} of the vault asset, and ${usd(converted)} converted to the private stablecoin at par${gasNote(s2)}`,
+      )
+    }
   }
 
   // Steps 25 to 27 refund from the program wallet, pause the pool and close the Zone, so they run
