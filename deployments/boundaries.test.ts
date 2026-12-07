@@ -16,6 +16,7 @@ import { parseSync } from 'vp'
 import { describe, expect, test } from 'vitest'
 
 import * as generated from './abis/generated.js'
+import { targets } from './mutation/mutation.js'
 
 /*
  * Repository boundaries that used to live only in the agent guides. Each test names the rule it
@@ -222,41 +223,41 @@ test('the EarnVault proxy implementation has no upgrade entrypoint', () => {
 
 /**
  * Hand-written fragments (functions, events, errors) of this repository's own ABIs, which drift from the build. The baseline
- * holds those that predate this check; remove an entry by importing the ABI from
+ * counts, per file, those that predate this check; remove an entry by importing the ABI from
  * '@tempoxyz/contracts/abis' instead. Generic ERC-20 and ownership reads are not ours alone.
  */
-const handWrittenBaseline = new Set([
-  'deployments/modules/zone-router/inspection.ts PROVIDER()',
-  'deployments/modules/zone-router/inspection.ts ROUTER_FACTORY()',
-  'deployments/modules/zone-router/inspection.ts convertVault()',
-  'deployments/modules/zone-router/inspection.ts customerId()',
-  'deployments/modules/zone-router/inspection.ts isDeployed(address)',
-  'deployments/modules/zone-router/inspection.ts pool()',
-  'deployments/modules/zone-router/seeds.ts convertAsset()',
-  'deployments/modules/zone-router/seeds.ts parToken()',
-  'e2e/spend/bridge/src/router.ts deposit(uint256,address,uint256)',
-  'e2e/spend/bridge/src/router.ts event Deposited(address,address,uint256,uint256)',
-  'e2e/spend/bridge/src/router.ts fund(address,address,uint256)',
-  'e2e/spend/bridge/src/run.ts deposit(uint256,address,uint256)',
-  'e2e/spend/bridge/src/run.ts fund(address,address,uint256)',
-  'e2e/spend/bridge/src/support.ts event CardSpent(bytes32,address,address,address,uint256,uint256,uint256,bool)',
-  'e2e/spend/bridge/src/support.ts event InputSpent(bytes32,address,uint256,uint256)',
-  'e2e/spend/bridge/src/support.ts spend((address,address,uint256,address,uint256,address,uint256,uint256,bytes32))',
-  'e2e/spend/bridge/src/targets-provenance.ts CLONE()',
-  'e2e/spend/bridge/src/targets-provenance.ts FACTORY()',
-  'e2e/spend/bridge/src/targets-provenance.ts PAYOUT_TARGET()',
-  'e2e/spend/bridge/src/targets-provenance.ts PROVIDER()',
-  'e2e/spend/bridge/src/targets-provenance.ts ROUTER_FACTORY()',
-  'e2e/spend/bridge/src/targets-provenance.ts SPENDER_ID()',
-  'e2e/spend/bridge/src/targets-provenance.ts isDeployed(address)',
-  'e2e/spend/bridge/src/targets-provenance.ts portal()',
-  'e2e/spend/bridge/src/targets-provenance.ts predict(bytes32,address)',
-  'e2e/spend/src/run.ts deposit(uint256,address,uint256)',
-  'e2e/spend/src/run.ts error DestinationNotAuthorized(address)',
-  'e2e/spend/src/run.ts event InputSpent(bytes32,address,uint256,uint256)',
-  'e2e/spend/src/run.ts event Spent(address,address,uint256,uint256,bytes32)',
-  'e2e/spend/src/run.ts spend((address,address,uint256,address,uint256,address,uint256,uint256,bytes32))',
-])
+const handWrittenBaseline: Record<string, number> = {
+  'deployments/modules/zone-router/inspection.ts PROVIDER()': 1,
+  'deployments/modules/zone-router/inspection.ts ROUTER_FACTORY()': 1,
+  'deployments/modules/zone-router/inspection.ts convertVault()': 1,
+  'deployments/modules/zone-router/inspection.ts customerId()': 1,
+  'deployments/modules/zone-router/inspection.ts isDeployed(address)': 1,
+  'deployments/modules/zone-router/inspection.ts pool()': 1,
+  'deployments/modules/zone-router/seeds.ts convertAsset()': 1,
+  'deployments/modules/zone-router/seeds.ts parToken()': 1,
+  'e2e/spend/bridge/src/router.ts deposit(uint256,address,uint256)': 1,
+  'e2e/spend/bridge/src/router.ts event Deposited(address,address,uint256,uint256)': 1,
+  'e2e/spend/bridge/src/router.ts fund(address,address,uint256)': 1,
+  'e2e/spend/bridge/src/run.ts deposit(uint256,address,uint256)': 1,
+  'e2e/spend/bridge/src/run.ts fund(address,address,uint256)': 1,
+  'e2e/spend/bridge/src/support.ts event CardSpent(bytes32,address,address,address,uint256,uint256,uint256,bool)': 1,
+  'e2e/spend/bridge/src/support.ts event InputSpent(bytes32,address,uint256,uint256)': 1,
+  'e2e/spend/bridge/src/support.ts spend((address,address,uint256,address,uint256,address,uint256,uint256,bytes32))': 1,
+  'e2e/spend/bridge/src/targets-provenance.ts CLONE()': 1,
+  'e2e/spend/bridge/src/targets-provenance.ts FACTORY()': 1,
+  'e2e/spend/bridge/src/targets-provenance.ts PAYOUT_TARGET()': 1,
+  'e2e/spend/bridge/src/targets-provenance.ts PROVIDER()': 1,
+  'e2e/spend/bridge/src/targets-provenance.ts ROUTER_FACTORY()': 1,
+  'e2e/spend/bridge/src/targets-provenance.ts SPENDER_ID()': 1,
+  'e2e/spend/bridge/src/targets-provenance.ts isDeployed(address)': 1,
+  'e2e/spend/bridge/src/targets-provenance.ts portal()': 1,
+  'e2e/spend/bridge/src/targets-provenance.ts predict(bytes32,address)': 1,
+  'e2e/spend/src/run.ts deposit(uint256,address,uint256)': 1,
+  'e2e/spend/src/run.ts error DestinationNotAuthorized(address)': 1,
+  'e2e/spend/src/run.ts event InputSpent(bytes32,address,uint256,uint256)': 1,
+  'e2e/spend/src/run.ts event Spent(address,address,uint256,uint256,bytes32)': 1,
+  'e2e/spend/src/run.ts spend((address,address,uint256,address,uint256,address,uint256,uint256,bytes32))': 1,
+}
 
 /** An ABI item's identity: its selector or topic, with a readable label. */
 function identify(item: Abi[number]): [string, string] | undefined {
@@ -302,11 +303,61 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
     }
   }
   const named = new Set([...ours.values()].map((label) => label.replace(/\(.*$/, '')))
-  const found = new Set<string>()
+  // Copies per file, so a second copy of a grandfathered fragment still needs a baseline edit.
+  const found: Record<string, number> = {}
+  const add = (entry: string) => (found[entry] = (found[entry] ?? 0) + 1)
+  type Node = { type?: string; [key: string]: unknown }
+  /** A constant string, seen through `as const`, `satisfies` and plain template literals. */
+  const text = (node: unknown): string | undefined => {
+    const { type, value, expression, expressions, quasis } = (node ?? {}) as Node
+    if (type === 'Literal') return typeof value === 'string' ? value : undefined
+    if (type === 'TemplateLiteral' && (expressions as unknown[]).length === 0) {
+      // A tagged template with an invalid escape has no cooked value.
+      const { cooked } = (quasis as { value: { cooked: string | null } }[])[0]!.value
+      return cooked ?? undefined
+    }
+    if (
+      /^(TSAsExpression|TSSatisfiesExpression|TSNonNullExpression|ParenthesizedExpression)$/.test(
+        type ?? '',
+      )
+    )
+      return text(expression)
+    return undefined
+  }
   for (const file of tracked('*.ts', ':!deployments/abis/**', ':!*.test.ts')) {
-    const fragments = [
-      ...read(file).matchAll(/['"\x60]((?:function|event|error|struct)\s+\w+[^'"\x60]*)['"\x60]/g),
-    ].map(([, fragment]) => fragment!.replace(/\s+/g, ' ').trim())
+    // String fragments and object-form items come from the syntax tree, so comments never count.
+    const strings: string[] = []
+    const visit = (node: unknown): void => {
+      if (Array.isArray(node)) return node.forEach(visit)
+      if (!node || typeof node !== 'object') return
+      const { type, properties } = node as Node
+      const value = type === 'Literal' || type === 'TemplateLiteral' ? text(node) : undefined
+      if (value !== undefined) strings.push(value)
+      // Object-form items, as pasted from generated.ts: matched by kind and name.
+      if (type === 'ObjectExpression') {
+        const keys = new Map<string, string>()
+        for (const property of properties as Node[]) {
+          if (property.type !== 'Property') continue
+          const { type: kind, name } = property.key as Node
+          const key = property.computed
+            ? text(property.key)
+            : kind === 'Identifier'
+              ? (name as string)
+              : text(property.key)
+          const value = text(property.value)
+          if (key && value) keys.set(key, value)
+        }
+        const item = keys.get('type')
+        const label = (item === 'function' ? '' : item + ' ') + keys.get('name')
+        if (/^(function|event|error)$/.test(item ?? '') && named.has(label))
+          add(file + ' ' + label + ' (object)')
+      }
+      for (const child of Object.values(node)) if (child && typeof child === 'object') visit(child)
+    }
+    visit(parseSync(file, read(file)).program)
+    const fragments = strings
+      .map((value) => value.replace(/\s+/g, ' ').trim())
+      .filter((value) => /^(function|event|error|struct) \w+/.test(value))
     // Only the structs that parse, so one broken struct string hides no fragment.
     let structs: string[] = []
     for (let pending = fragments.filter((f) => f.startsWith('struct ')), grew = true; grew;) {
@@ -336,54 +387,10 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
       if (!id) continue
       // A copy with our selector, or with our name and drifted parameters.
       const name = ours.get(id[0]) ?? (named.has(id[1].replace(/\(.*$/, '')) ? id[1] : undefined)
-      if (name) found.add(file + ' ' + name)
+      if (name) add(file + ' ' + name)
     }
   }
-  // Object-form items, as pasted from generated.ts: matched by kind and name.
-  for (const file of tracked('*.ts', ':!deployments/abis/**', ':!*.test.ts')) {
-    type Node = { type?: string; [key: string]: unknown }
-    /** A constant string, seen through `as const`, `satisfies` and plain template literals. */
-    const text = (node: unknown): string | undefined => {
-      const { type, value, expression, expressions, quasis } = (node ?? {}) as Node
-      if (type === 'Literal') return typeof value === 'string' ? value : undefined
-      if (type === 'TemplateLiteral' && (expressions as unknown[]).length === 0)
-        return (quasis as { value: { cooked: string } }[])[0]!.value.cooked
-      if (
-        /^(TSAsExpression|TSSatisfiesExpression|TSNonNullExpression|ParenthesizedExpression)$/.test(
-          type ?? '',
-        )
-      )
-        return text(expression)
-      return undefined
-    }
-    const visit = (node: unknown): void => {
-      if (Array.isArray(node)) return node.forEach(visit)
-      if (!node || typeof node !== 'object') return
-      const { type, properties } = node as Node
-      if (type === 'ObjectExpression') {
-        const keys = new Map<string, string>()
-        for (const property of properties as Node[]) {
-          if (property.type !== 'Property') continue
-          const { type: kind, name } = property.key as Node
-          const key = property.computed
-            ? text(property.key)
-            : kind === 'Identifier'
-              ? (name as string)
-              : text(property.key)
-          const value = text(property.value)
-          if (key && value) keys.set(key, value)
-        }
-        const item = keys.get('type')
-        const label = (item === 'function' ? '' : item + ' ') + keys.get('name')
-        if (/^(function|event|error)$/.test(item ?? '') && named.has(label))
-          found.add(file + ' ' + label + ' (object)')
-      }
-      for (const child of Object.values(node)) if (child && typeof child === 'object') visit(child)
-    }
-    visit(parseSync(file, read(file)).program)
-  }
-  expect([...found].filter((entry) => !handWrittenBaseline.has(entry)).sort()).toEqual([])
-  expect([...handWrittenBaseline].filter((entry) => !found.has(entry)).sort()).toEqual([])
+  expect(found).toEqual(handWrittenBaseline)
 })
 
 test('agent guidance is the one root AGENTS.md, kept short', () => {
@@ -421,4 +428,10 @@ test('accepted mutation survivors change only with this table', () => {
   const counts: Record<string, number> = {}
   for (const { contract } of survivors) counts[contract] = (counts[contract] ?? 0) + 1
   expect(counts).toEqual(acceptedSurvivors)
+})
+
+test('the nightly mutation run covers every contract', () => {
+  // The nightly run mutates only seeded contracts, so an unseeded one would go unreported.
+  const { contracts } = JSON.parse(read('test/mutation-survivors.json')) as { contracts: string[] }
+  expect([...contracts].sort()).toEqual(Object.keys(targets()).sort())
 })
