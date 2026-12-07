@@ -55,6 +55,7 @@ import {
   type EarnTarget,
   type Prepared,
   type RouterFlowsTarget,
+  routerFlowsDeposit,
 } from './targets.js'
 
 /** ZoneRouter.CallbackData, the callback data of ops 0 (deposit) and 1 (redeem). */
@@ -75,6 +76,7 @@ const OP_REDEEM = 1
 const vaultAbi = parseAbi([
   'function previewRedeem(uint256 earnShares) view returns (uint256)',
   'function previewWithdraw(uint256 assets) view returns (uint256)',
+  'function deposit(uint256 assets, address receiver, uint256 minEarnShares) returns (uint256)',
 ])
 const funderAbi = parseAbi(['function fund(address token, address receiver, uint256 amount)'])
 const poolAbi = parseAbi([
@@ -105,7 +107,7 @@ type Settlement = {
   callbackGas?: bigint
 }
 
-/** Steps 18 to 28. Returns each flow's router callback gas, for the run's report. */
+/** Steps 18 to 28, 25 to 27 only with the admin keys. Returns each flow's callback gas for the report. */
 export async function routerFlows(
   t: Prepared,
   run: string,
@@ -404,14 +406,49 @@ export async function routerFlows(
     privateStart + funded - depositFee,
     'the private stablecoin deposit',
   )
+  // The Earn deposit's own shares all go back out (step 20 redeems all but the converting send), so
+  // the Earn spend and sends draw on an Earn position deposited straight into the vault.
+  const earnFunded = 50_000_000n
+  await l1Write(cardholder, {
+    address: earn.funder,
+    abi: funderAbi,
+    functionName: 'fund',
+    args: [earn.asset, cardholder.address, earnFunded],
+  })
+  await l1Write(cardholder, {
+    address: earn.asset,
+    abi: erc20Abi,
+    functionName: 'approve',
+    args: [earn.vault, earnFunded],
+  })
+  const l1SharesBefore = await l1Balance(earn.earnShare, cardholder.address)
+  await l1Write(cardholder, {
+    address: earn.vault,
+    abi: vaultAbi,
+    functionName: 'deposit',
+    args: [earnFunded, cardholder.address, 1n],
+  })
+  const minted = (await l1Balance(earn.earnShare, cardholder.address)) - l1SharesBefore
+  const sharesStart = await zoneBalance(earn.earnShare)
+  const sharesDeposit = await depositIntoZone(cardholder, earn.earnShare, minted)
+  await Actions.zone.waitForTempoBlock(userZone, {
+    pollingInterval: 500,
+    tempoBlockNumber: sharesDeposit.blockNumber,
+    timeout: 180_000,
+  })
+  await zoneSettles(earn.earnShare, sharesStart + minted - depositFee, 'the EarnShare deposit')
   step(
     18,
-    `Cardholder moved ${usd(funded)} of the private stablecoin into the Zone; every-op router ${r.router}`,
+    `Cardholder moved ${usd(funded)} of the private stablecoin and ${usd(minted)} EarnShare into the Zone; every-op router ${r.router}`,
   )
+
+  // The pool is shared on testnet: the redeem returns the deposit less the converting send, so this
+  // run's conversions net to zero on it.
+  const send = 10_000_000n
 
   // Earn deposit: the private stablecoin converts to the vault asset at par, then into EarnShare.
   {
-    const amount = 100_000_000n
+    const amount = routerFlowsDeposit
     const [privateBefore, sharesBefore] = await Promise.all([
       zoneBalance(r.privateAsset),
       zoneBalance(earn.earnShare),
@@ -454,7 +491,12 @@ export async function routerFlows(
 
   // Earn redeem: EarnShare redeems to the vault asset, which converts back to the private stablecoin.
   {
-    const shares = (await zoneBalance(earn.earnShare)) / 4n
+    const shares = await l1Public.readContract({
+      address: earn.vault,
+      abi: vaultAbi,
+      functionName: 'previewWithdraw',
+      args: [routerFlowsDeposit - send],
+    })
     const expected = await l1Public.readContract({
       address: earn.vault,
       abi: vaultAbi,
@@ -568,7 +610,6 @@ export async function routerFlows(
 
   // Sends to a public address through the SendSpender.
   const recipient = privateKeyToAccount(generatePrivateKey()).address
-  const send = 10_000_000n
   {
     const s = await withdraw(
       r.privateAsset,
@@ -632,145 +673,159 @@ export async function routerFlows(
     )
   }
 
-  // Refund: the program wallet deposits back into the cardholder's Zone balance; no router involved.
-  {
-    const refund = 12_340_000n
-    await l1Write(r.programWallet, {
-      address: earn.funder,
-      abi: funderAbi,
-      functionName: 'fund',
-      args: [r.privateAsset, r.programWallet.address, refund],
-    })
-    const before = await zoneBalance(r.privateAsset)
-    await depositIntoZone(r.programWallet, r.privateAsset, refund)
-    await zoneSettles(r.privateAsset, before + refund - depositFee, 'the refund in the Zone')
-    step(
-      25,
-      `Refund: the program wallet deposited ${usd(refund)} back into the cardholder's Zone balance`,
-    )
-  }
-
-  // A paused pool bounces Earn ops back into the Zone in full; a stablecoin spend needs no pool.
-  {
-    await l1Write(r.poolOwner, {
-      address: r.pool,
-      abi: poolAbi,
-      functionName: 'setGuardian',
-      args: [r.poolOwner.address],
-    })
-    await l1Write(r.poolOwner, { address: r.pool, abi: poolAbi, functionName: 'pause' })
-    const amount = 10_000_000n
-    const before = await zoneBalance(r.privateAsset)
-    const bounced = await withdraw(
-      r.privateAsset,
-      amount,
-      await earnData(OP_DEPOSIT, amount, 0n, 'paused'),
-      'Earn deposit, pool paused',
-    )
-    assert(!bounced.ok, 'paused pool: the Earn deposit callback failed')
-    await zoneSettles(
-      r.privateAsset,
-      // A failed callback bounces the whole amount back, so only the withdrawal fee is spent.
-      before - bounced.fee,
-      'paused pool: the deposit bounced back into the Zone',
-    )
-    const s = await withdraw(
-      r.privateAsset,
-      spend + change,
-      await cardData(r.privateAsset, spend, zeroAddress, 0n, 'paused.card'),
-      'Card spend, pool paused',
-    )
-    assert(s.ok, 'paused pool: a stablecoin card spend still settles')
-    // The change must land before the closed-loop step reads its starting balance.
-    await zoneSettles(
-      r.privateAsset,
-      before - bounced.fee - spend - depositFee - s.fee,
-      'paused pool: the card spend change back in the Zone',
-    )
-    await l1Write(r.poolOwner, { address: r.pool, abi: poolAbi, functionName: 'unpause' })
-    step(
-      26,
-      'Paused pool: an Earn deposit bounced back into the Zone in full, a stablecoin card spend still settled',
-    )
-  }
-
-  // Closed loop, as a production Zone runs: only admitted accounts deposit, only the registered
-  // router takes callbacks, and a callback that returns nothing to the Zone bounces.
-  {
-    const admin = (functionName: string, args: readonly unknown[]) =>
-      l1Write(r.zoneAdmin, { address: t.zone.portal, abi: portalAdminAbi, functionName, args })
-    for (const account of [cardholder.address, refundRecipient, r.programWallet.address])
-      await admin('setAllowedAccount', [account, true])
-    await admin('setGateway', [r.router, true])
-    await admin('setGatewayMode', [true])
-    await admin('setAccessMode', [true])
-
-    const before = await zoneBalance(r.privateAsset)
-    const exact = await withdraw(
-      r.privateAsset,
-      spend,
-      await cardData(r.privateAsset, spend, zeroAddress, 0n, 'closed.exact'),
-      'Card spend without change, closed loop',
-    )
-    assert(!exact.ok, 'closed loop: a spend that returns nothing bounces')
-    await zoneSettles(
-      r.privateAsset,
-      before - exact.fee,
-      'closed loop: the spend bounced back into the Zone',
-    )
-
-    const amount = 10_000_000n
-    const sharesBefore = await zoneBalance(earn.earnShare)
-    const s = await withdraw(
-      r.privateAsset,
-      amount,
-      await earnData(OP_DEPOSIT, amount, 0n, 'closed.deposit'),
-      'Earn deposit, closed loop',
-    )
-    assert(s.ok, 'closed loop: an Earn deposit through the registered router settles')
-    await waitFor(
-      'closed loop: EarnShare back in the Zone',
-      () => zoneBalance(earn.earnShare),
-      (v) => v > sharesBefore,
-      500,
-    )
-
-    const stranger = privateKeyToAccount(generatePrivateKey())
-    await l1Public.faucet.fundSync({ account: stranger.address, timeout: 180_000 })
-    await l1Write(stranger, {
-      address: earn.funder,
-      abi: funderAbi,
-      functionName: 'fund',
-      args: [r.privateAsset, stranger.address, amount],
-    })
-    await l1Write(stranger, {
-      address: r.privateAsset,
-      abi: erc20Abi,
-      functionName: 'approve',
-      args: [t.zone.portal, amount],
-    })
-    const keyIndex = (await zoneReturn()).keyIndex
-    const refused = await l1Public
-      .simulateContract({
-        account: stranger,
-        address: t.zone.portal,
-        abi: portalAdminAbi,
-        functionName: 'depositEncrypted',
-        args: [r.privateAsset, amount, keyIndex, (await zoneReturn()).encrypted, stranger.address],
+  // Steps 25 to 27 refund from the program wallet, pause the pool and close the Zone, so they run
+  // only where the run holds those keys and owns the pool and Zone.
+  if (r.admin) {
+    const { poolOwner, programWallet, zoneAdmin } = r.admin
+    // Refund: the program wallet deposits back into the cardholder's Zone balance; no router involved.
+    {
+      const refund = 12_340_000n
+      await l1Write(programWallet, {
+        address: earn.funder,
+        abi: funderAbi,
+        functionName: 'fund',
+        args: [r.privateAsset, programWallet.address, refund],
       })
-      .then(
-        () => undefined,
-        (error: unknown) => error,
+      const before = await zoneBalance(r.privateAsset)
+      await depositIntoZone(programWallet, r.privateAsset, refund)
+      await zoneSettles(r.privateAsset, before + refund - depositFee, 'the refund in the Zone')
+      step(
+        25,
+        `Refund: the program wallet deposited ${usd(refund)} back into the cardholder's Zone balance`,
       )
-    assert(
-      revertData(refused)?.startsWith(toFunctionSelector('AccountNotAllowed(address)')),
-      'closed loop: a deposit from an unadmitted wallet is refused',
+    }
+
+    // A paused pool bounces Earn ops back into the Zone in full; a stablecoin spend needs no pool.
+    {
+      await l1Write(poolOwner, {
+        address: r.pool,
+        abi: poolAbi,
+        functionName: 'setGuardian',
+        args: [poolOwner.address],
+      })
+      await l1Write(poolOwner, { address: r.pool, abi: poolAbi, functionName: 'pause' })
+      const amount = 10_000_000n
+      const before = await zoneBalance(r.privateAsset)
+      const bounced = await withdraw(
+        r.privateAsset,
+        amount,
+        await earnData(OP_DEPOSIT, amount, 0n, 'paused'),
+        'Earn deposit, pool paused',
+      )
+      assert(!bounced.ok, 'paused pool: the Earn deposit callback failed')
+      await zoneSettles(
+        r.privateAsset,
+        // A failed callback bounces the whole amount back, so only the withdrawal fee is spent.
+        before - bounced.fee,
+        'paused pool: the deposit bounced back into the Zone',
+      )
+      const s = await withdraw(
+        r.privateAsset,
+        spend + change,
+        await cardData(r.privateAsset, spend, zeroAddress, 0n, 'paused.card'),
+        'Card spend, pool paused',
+      )
+      assert(s.ok, 'paused pool: a stablecoin card spend still settles')
+      // The change must land before the closed-loop step reads its starting balance.
+      await zoneSettles(
+        r.privateAsset,
+        before - bounced.fee - spend - depositFee - s.fee,
+        'paused pool: the card spend change back in the Zone',
+      )
+      await l1Write(poolOwner, { address: r.pool, abi: poolAbi, functionName: 'unpause' })
+      step(
+        26,
+        'Paused pool: an Earn deposit bounced back into the Zone in full, a stablecoin card spend still settled',
+      )
+    }
+
+    // Closed loop, as a production Zone runs: only admitted accounts deposit, only the registered
+    // router takes callbacks, and a callback that returns nothing to the Zone bounces.
+    {
+      const admin = (functionName: string, args: readonly unknown[]) =>
+        l1Write(zoneAdmin, { address: t.zone.portal, abi: portalAdminAbi, functionName, args })
+      for (const account of [cardholder.address, refundRecipient, programWallet.address])
+        await admin('setAllowedAccount', [account, true])
+      await admin('setGateway', [r.router, true])
+      await admin('setGatewayMode', [true])
+      await admin('setAccessMode', [true])
+
+      const before = await zoneBalance(r.privateAsset)
+      const exact = await withdraw(
+        r.privateAsset,
+        spend,
+        await cardData(r.privateAsset, spend, zeroAddress, 0n, 'closed.exact'),
+        'Card spend without change, closed loop',
+      )
+      assert(!exact.ok, 'closed loop: a spend that returns nothing bounces')
+      await zoneSettles(
+        r.privateAsset,
+        before - exact.fee,
+        'closed loop: the spend bounced back into the Zone',
+      )
+
+      const amount = 10_000_000n
+      const sharesBefore = await zoneBalance(earn.earnShare)
+      const s = await withdraw(
+        r.privateAsset,
+        amount,
+        await earnData(OP_DEPOSIT, amount, 0n, 'closed.deposit'),
+        'Earn deposit, closed loop',
+      )
+      assert(s.ok, 'closed loop: an Earn deposit through the registered router settles')
+      await waitFor(
+        'closed loop: EarnShare back in the Zone',
+        () => zoneBalance(earn.earnShare),
+        (v) => v > sharesBefore,
+        500,
+      )
+
+      const stranger = privateKeyToAccount(generatePrivateKey())
+      await l1Public.faucet.fundSync({ account: stranger.address, timeout: 180_000 })
+      await l1Write(stranger, {
+        address: earn.funder,
+        abi: funderAbi,
+        functionName: 'fund',
+        args: [r.privateAsset, stranger.address, amount],
+      })
+      await l1Write(stranger, {
+        address: r.privateAsset,
+        abi: erc20Abi,
+        functionName: 'approve',
+        args: [t.zone.portal, amount],
+      })
+      const keyIndex = (await zoneReturn()).keyIndex
+      const refused = await l1Public
+        .simulateContract({
+          account: stranger,
+          address: t.zone.portal,
+          abi: portalAdminAbi,
+          functionName: 'depositEncrypted',
+          args: [
+            r.privateAsset,
+            amount,
+            keyIndex,
+            (await zoneReturn()).encrypted,
+            stranger.address,
+          ],
+        })
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        )
+      assert(
+        revertData(refused)?.startsWith(toFunctionSelector('AccountNotAllowed(address)')),
+        'closed loop: a deposit from an unadmitted wallet is refused',
+      )
+      step(
+        27,
+        `Closed loop: a spend returning nothing bounced back into the Zone, an Earn deposit through the registered router settled${gasNote(s)}, and an unadmitted wallet's deposit is refused`,
+      )
+    }
+  } else
+    console.log(
+      '    router flow steps 25-27 skipped: the refund, paused pool and closed loop need a disposable pool and Zone',
     )
-    step(
-      27,
-      `Closed loop: a spend returning nothing bounced back into the Zone, an Earn deposit through the registered router settled${gasNote(s)}, and an unadmitted wallet's deposit is refused`,
-    )
-  }
 
   const report = resolve(root, `reports/zone-e2e-router-flows-${t.name}.json`)
   writeFileSync(

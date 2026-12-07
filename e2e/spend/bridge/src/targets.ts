@@ -6,7 +6,8 @@
 //   its accounts, then runs the deployment preflight against it.
 // - moderato: Tempo's testnet L1 and its hosted Zone 3, reached through Tempo API. The card program and
 //   its Spend router are the e2e-moderato profile's (pnpm earn deploy), read from its deployment record;
-//   targets/moderato.json holds the program's settlement, program wallet and refund recipient. A run
+//   targets/moderato.json holds the program's settlement, program wallet and refund recipient, and
+//   the every-op ZoneRouter and SendSpender the router flows use (ZoneE2ERouter.s.sol). A run
 //   changes the Zone's Portal only with `--admit`: otherwise, when the router, cardholder, program wallet or refund recipient
 //   lacks the role the Portal's current mode requires, or the router still holds the role of the previous
 //   mode, the private steps report BLOCKED with the call the Zone administrator must make.
@@ -29,7 +30,7 @@ import {
   type Transport,
 } from 'viem'
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts'
-import { zoneRouterFactoryAbi } from '@tempoxyz/contracts/abis'
+import { sendSpenderAbi, zoneRouterAbi, zoneRouterFactoryAbi } from '@tempoxyz/contracts/abis'
 import {
   guardedTransactionRequest,
   loadEarnProfileBundle,
@@ -101,7 +102,7 @@ export type Prepared = {
   disposable: boolean
   /** A Tempo Earn vault the program allows and whose EarnShare the Zone has enabled, if any. */
   earn?: EarnTarget
-  /** A ZoneRouter with every op over that vault, where the run controls its pool and Zone. */
+  /** A ZoneRouter with every op over that vault, and the pool and Zone admin keys where the run owns them. */
   routerFlows?: RouterFlowsTarget
   /** Why the private steps cannot run on this Zone, each with the fix; empty when they can. */
   blocked: string[]
@@ -122,10 +123,12 @@ export type EarnTarget = {
   funder: Address
 }
 
+/** The private stablecoin the router flows convert into the vault asset through the pool (step 19). */
+export const routerFlowsDeposit = 100_000_000n
+
 /**
  * A ZoneRouter with Earn deposit and redeem of a private stablecoin that converts to the vault asset at
- * par through a DirectPropAMM pool, and Spend through the program's CardSpender and a SendSpender,
- * with the keys that administer its pool and Zone.
+ * par through a DirectPropAMM pool, and Spend through the program's CardSpender and a SendSpender.
  */
 export type RouterFlowsTarget = {
   router: Address
@@ -133,6 +136,12 @@ export type RouterFlowsTarget = {
   /** The private stablecoin: the pool's other token, enabled on the Zone. */
   privateAsset: Address
   pool: Address
+  /** The keys that administer the pool and Zone, only where the run may change them (local). */
+  admin?: RouterFlowsAdmin
+}
+
+/** Keys for the router flows that refund, pause the pool or close the Zone's Portal. */
+export type RouterFlowsAdmin = {
   /** The pool's owner, which pauses it and admits takers. */
   poolOwner: PrivateKeyAccount
   zoneAdmin: PrivateKeyAccount
@@ -635,9 +644,11 @@ async function deployRouterFlows(
     sendSpender,
     privateAsset: conversion.privateAsset,
     pool: conversion.pool,
-    poolOwner: inputs.poolOwner,
-    zoneAdmin: inputs.zoneAdmin,
-    programWallet: inputs.programWallet,
+    admin: {
+      poolOwner: inputs.poolOwner,
+      zoneAdmin: inputs.zoneAdmin,
+      programWallet: inputs.programWallet,
+    },
   }
 }
 
@@ -798,6 +809,8 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
     refundRecipient: Address
     receiver?: Address
     settler?: Address
+    /** The every-op ZoneRouter and SendSpender the router flows use, deployed once for this program. */
+    routerFlows?: { router: Address; sendSpender: Address }
   }
   // The profile's card program and Spend router, for the record's own program.
   const { spenderFactory, spenderId, ...deployed } = stack.cards
@@ -808,7 +821,13 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
     throw new Error(
       `targets/moderato.json names program ${record.spenderId} on ${record.factory}, not e2e-moderato's ${spenderId} on ${spenderFactory}`,
     )
-  const { refundRecipient, receiver: _receiver, settler: _settler, ...recorded } = record
+  const {
+    refundRecipient,
+    receiver: _receiver,
+    settler: _settler,
+    routerFlows: recordedFlows,
+    ...recorded
+  } = record
   const program: Program = { ...recorded, ...deployed }
   step(
     2,
@@ -930,23 +949,81 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
       transition,
       zoneId: moderato.zone.id,
     })
+  // The router flows' own router needs the same Portal role as the Spend router; without it only
+  // the router flows skip, never the private steps.
+  const flows: { target: RouterFlowsTarget } | { skipped: string } = recordedFlows
+    ? await hostedRouterFlows(l1Public, program, stack.earn, recordedFlows).catch((error) => ({
+        skipped: `reading the recorded router failed (${String((error as Error).message ?? error).split('\n')[0]})`,
+      }))
+    : { skipped: 'targets/moderato.json records no every-op router' }
+  // A role the Portal's current mode rejects only the Zone admin can swap: the run never revokes one.
+  const flowsTransition =
+    'target' in flows
+      ? Safety.routerTransition({
+          router: flows.target.router,
+          portal,
+          gatewayOpen,
+          accessEnforced,
+          accountRole: await hasRole(flows.target.router, ROLE.account),
+          gatewayRole: await hasRole(flows.target.router, ROLE.callbackGateway),
+        })
+      : undefined
+  const flowGrants = async () => {
+    if (!('target' in flows) || flowsTransition) return []
+    const { router } = flows.target
+    if (!gatewayOpen && !(await hasRole(router, ROLE.callbackGateway)))
+      return [
+        {
+          functionName: 'setGateway',
+          account: router,
+          what: `router flows' router ${router} is not a callback gateway`,
+        },
+      ] satisfies Grant[]
+    if (gatewayOpen && accessEnforced && !(await hasRole(router, ROLE.account)))
+      return [
+        {
+          functionName: 'setAllowedAccount',
+          account: router,
+          what: `router flows' router ${router} is not admitted`,
+        },
+      ] satisfies Grant[]
+    return []
+  }
   let { blocked, grants } = await plan()
-  if (grants.length > 0 && options.admit) {
+  let missingFlowGrants = await flowGrants()
+  if ((grants.length > 0 || missingFlowGrants.length > 0) && options.admit) {
     const administrator = await zoneAdministrator(
       l1Public,
       l1Wallet,
       portal,
       required(env, 'ZONE_ADMIN_PRIVATE_KEY', 'moderato') as Hex,
     )
-    await administrator.send(grants)
-    for (const grant of grants)
+    await administrator.send([...grants, ...missingFlowGrants])
+    for (const grant of [...grants, ...missingFlowGrants])
       console.log(`    granted: ${grant.functionName}(${grant.account}, true) on portal ${portal}`)
     ;({ blocked, grants } = await plan())
+    missingFlowGrants = await flowGrants()
   }
   step(
     4,
     `Portal access ${accessEnforced ? 'enforced' : 'open'}, gateway ${gatewayOpen ? 'open' : 'closed'}; ${blocked.length === 0 ? 'router, cardholder, refund recipient and program wallet have the roles they need' : `${blocked.length} role(s) missing`}`,
   )
+
+  const routerFlows = (() => {
+    if (!('target' in flows)) return console.log(`    router flows: ${flows.skipped}`)
+    if (flowsTransition) return console.log(`    router flows: ${flowsTransition}`)
+    const [grant] = missingFlowGrants
+    if (grant)
+      return console.log(
+        `    router flows: ${grant.what}: the Zone ${moderato.zone.id} admin must call ${grant.functionName}(${grant.account}, true) on portal ${portal} (or rerun with --admit and ZONE_ADMIN_PRIVATE_KEY)`,
+      )
+    return flows.target
+  })()
+  if (routerFlows)
+    step(
+      4,
+      `Every-op ZoneRouter ${routerFlows.router} with SendSpender ${routerFlows.sendSpender}, admitted on pool ${routerFlows.pool}`,
+    )
 
   await l1Public.faucet.fundSync({ account: cardholder.address, timeout: 180_000 })
   // Earn is optional: a failed setup skips the Earn steps instead of the whole run.
@@ -967,6 +1044,7 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
   return {
     name: 'moderato',
     earn,
+    ...(routerFlows ? { routerFlows } : {}),
     l1: { chainId, rpcUrl: moderato.rpcUrl, tracesCalls: false },
     zone: { id: moderato.zone.id, chainId: moderato.zone.chainId, portal },
     program,
@@ -983,6 +1061,106 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
     },
     async close() {},
   }
+}
+
+const poolAdmissionAbi = parseAbi([
+  'function takerAllowed(address taker) view returns (bool)',
+  'function recipientAllowed(address recipient) view returns (bool)',
+])
+
+/**
+ * The recorded every-op router, once the chain shows it is the program's: deployed by the program's
+ * router factory over the profile's vault, spending through the CardSpender and the recorded SendSpender,
+ * and admitted on an unpaused pool at par. Otherwise says why the router flows skip.
+ */
+async function hostedRouterFlows(
+  l1Public: PublicClient,
+  program: Program,
+  earn: EarnTarget,
+  recorded: { router: Address; sendSpender: Address },
+): Promise<{ target: RouterFlowsTarget } | { skipped: string }> {
+  const { router, sendSpender } = recorded
+  const read = (
+    address: Address,
+    abi: readonly unknown[],
+    functionName: string,
+    args: readonly unknown[] = [],
+  ) => l1Public.readContract({ address, abi, functionName, args } as never) as Promise<unknown>
+  const [
+    deployed,
+    ops,
+    zoneId,
+    vault,
+    privateAsset,
+    pool,
+    spenders,
+    status,
+    factory,
+    sendVault,
+    sendPool,
+  ] = (await Promise.all([
+    read(program.routerFactory, zoneRouterFactoryAbi, 'isRouter', [router]),
+    read(router, zoneRouterAbi, 'enabledOps'),
+    read(router, zoneRouterAbi, 'allowedZoneId'),
+    read(router, zoneRouterAbi, 'earnVault'),
+    read(router, zoneRouterAbi, 'privateAsset'),
+    read(router, zoneRouterAbi, 'pool'),
+    read(router, zoneRouterAbi, 'spenders'),
+    read(router, zoneRouterAbi, 'liquidityStatus'),
+    read(sendSpender, sendSpenderAbi, 'ROUTER_FACTORY'),
+    read(sendSpender, sendSpenderAbi, 'convertVault'),
+    read(sendSpender, sendSpenderAbi, 'pool'),
+  ])) as [
+    boolean,
+    number,
+    number,
+    Address,
+    Address,
+    Address,
+    readonly Address[],
+    readonly [boolean, boolean, boolean, bigint, bigint],
+    Address,
+    Address,
+    Address,
+  ]
+  const same = (a: Address, b: Address) => getAddress(a) === getAddress(b)
+  if (!deployed) return { skipped: `router ${router} was not deployed by ${program.routerFactory}` }
+  if (ops !== 7 || zoneId !== moderato.zone.id || !same(vault, earn.vault))
+    return {
+      skipped: `router ${router} is not an every-op router over ${earn.vault} on Zone ${moderato.zone.id}`,
+    }
+  if (
+    spenders.length !== 2 ||
+    !same(spenders[0]!, program.program) ||
+    !same(spenders[1]!, sendSpender)
+  )
+    return {
+      skipped: `router ${router} does not spend through ${program.program} and ${sendSpender}`,
+    }
+  if (
+    !same(factory, program.routerFactory) ||
+    !same(sendVault, earn.vault) ||
+    !same(sendPool, pool)
+  )
+    return {
+      skipped: `SendSpender ${sendSpender} is not bound to the router's factory, vault and pool`,
+    }
+  const [paused, admitted, atPar, depositLiquidity] = status
+  if (paused || !atPar) return { skipped: `pool ${pool} is ${paused ? 'paused' : 'off par'}` }
+  // Later conversions pay the private stablecoin the deposit put in, so only the deposit needs liquidity.
+  if (depositLiquidity < routerFlowsDeposit)
+    return {
+      skipped: `pool ${pool} holds ${depositLiquidity} of the vault asset, short of the ${routerFlowsDeposit} the Earn deposit converts`,
+    }
+  const [sendTaker, sendRecipient] = (await Promise.all([
+    read(pool, poolAdmissionAbi, 'takerAllowed', [sendSpender]),
+    read(pool, poolAdmissionAbi, 'recipientAllowed', [sendSpender]),
+  ])) as [boolean, boolean]
+  if (!admitted || !sendTaker || !sendRecipient)
+    return {
+      skipped: `pool ${pool} has not admitted router ${router} and SendSpender ${sendSpender}: its owner must call setTakerAllowed and setRecipientAllowed for both`,
+    }
+  return { target: { router, sendSpender, privateAsset, pool } }
 }
 
 /**

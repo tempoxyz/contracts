@@ -114,7 +114,9 @@ It checks that:
 - a spend from Earn shares in the Zone redeems exactly the spend, within Bridge's share quote, and
   returns the unused shares (Moderato, against Tempo Earn's e2e-moderato vault on Zone 3; locally
   with `--earn`, which deploys that profile on the disposable chain, as CI does).
-- locally with `--earn`, every Zone router flow through one router with every op over that stack,
+- every Zone router flow through one router with every op over that stack (locally with `--earn`;
+  on Moderato through the router `targets/moderato.json` records, without the three flows that
+  need a disposable pool and Zone),
   whose private stablecoin converts to the vault asset at par through a DirectPropAMM pool
   ([`router.ts`](../../../e2e/spend/bridge/src/router.ts)): Earn deposit and redeem at par, card spends from the
   stablecoin and from Earn, sends of the stablecoin, the EarnShare, the vault asset redeemed from Earn
@@ -139,6 +141,10 @@ pnpm e2e:bridge -- --earn   # also the Earn spend steps and every router flow, o
 Moderato uses the card program and Spend router the `e2e-moderato` profile deploys
 ([card programs](../../../profiles/README.md#card-programs)), read from its deployment record, and the
 program's settlement, program wallet and refund recipient from `e2e/spend/bridge/targets/moderato.json`.
+That file also records the every-op ZoneRouter and SendSpender for the router flows, deployed once with
+`script/spend/bridge/ZoneE2ERouter.s.sol` and admitted on the pool by its owner; the run checks both
+on chain and skips the router flows, naming the missing step, when either is not ready. It never
+refunds from the program wallet, pauses the shared pool or closes Zone 3, so those flows run locally only.
 It reads `TEMPO_API_KEY` and `CARDHOLDER_PRIVATE_KEY` from
 `e2e/spend/bridge/.env.moderato` (see `.env.example`), and the optional
 `BRIDGE_SPENDER_GOVERNANCE_PRIVATE_KEY`, the SpenderFactory's test governance key, to allow the Earn

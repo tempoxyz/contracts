@@ -4,5 +4,9 @@
   "programWallet": "0xbbCb2EC1B271A4D05Bd3e4a2b33e71006084f7FB",
   "spenderId": "0x280787832f0123fd0b43e2a04e445714f11a1989b55195c3e59b8c1e39bde01f",
   "settlement": "0x59AaFC3e1f9103e7FFD068599151e428aB27449D",
-  "refundRecipient": "0x23f5fAe6DaDB5F12D9fD24AB2234C0cEE4ae1fa5"
+  "refundRecipient": "0x23f5fAe6DaDB5F12D9fD24AB2234C0cEE4ae1fa5",
+  "routerFlows": {
+    "router": "0x91601A979266f26d7C15f9fC5a69dBe36FE7d91a",
+    "sendSpender": "0x6f08cD04373Ed47821D52201094F6B0f71d82E85"
+  }
 }
