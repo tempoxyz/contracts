@@ -7,7 +7,6 @@ Usage: python3 script/spend/bridge/matrix.py [--out docs/spend/bridge/matrix.md]
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 from collections import OrderedDict
@@ -28,20 +27,30 @@ SETUPS = OrderedDict(
     ]
 )
 
+MATRIX = "test/spend/bridge/e2e/Matrix.t.sol"
+SCENARIOS = "test/spend/bridge/e2e/CardScenarios.sol:CardScenarios"
 
-def run_forge():
+
+def run_forge(*args):
     proc = subprocess.run(
-        ["forge", "test", "--match-path", "test/spend/bridge/e2e/Matrix.t.sol", "--json", "-vv"],
+        ["forge", *args, "--json"],
         capture_output=True,
         text=True,
         # The matrix runs on Tempo's real precompiles, which only the spend profile enables.
         env={**os.environ, "FOUNDRY_PROFILE": os.environ.get("FOUNDRY_PROFILE", "spend")},
     )
     start = proc.stdout.find("{")
-    if start < 0:
+    if proc.returncode or start < 0:
         sys.stderr.write(proc.stdout + proc.stderr)
         sys.exit(1)
     return json.loads(proc.stdout[start:])
+
+
+def require_exact(expected, actual, label):
+    actual = set(actual)
+    if expected != actual:
+        missing, extra = sorted(expected - actual), sorted(actual - expected)
+        sys.exit(f"missing {label}: {missing}; unexpected {label}: {extra}")
 
 
 def main():
@@ -49,19 +58,18 @@ def main():
     parser.add_argument("--out", default="docs/spend/bridge/matrix.md")
     args = parser.parse_args()
 
-    results = run_forge()
+    methods = run_forge("inspect", SCENARIOS, "methodIdentifiers")
+    expected = {name for name in methods if name.startswith("test")}
+    if not expected:
+        sys.exit(f"no scenarios declared by {SCENARIOS}")
+    results = run_forge("test", "--match-path", MATRIX, "-vv")
+    require_exact({f"{MATRIX}:{setup}" for setup in SETUPS}, results, "setups")
     cells = {}
     gaps = {}
-    scenarios = []
-    failures = 0
     for suite, data in results.items():
         setup = suite.split(":")[-1]
-        if setup not in SETUPS:
-            sys.exit(f"unknown test suite {suite}: add {setup} to SETUPS in script/spend/bridge/matrix.py")
+        require_exact(expected, data["test_results"], f"scenarios in {setup}")
         for name, result in data["test_results"].items():
-            scenario = re.sub(r"\(.*\)$", "", name)
-            if scenario not in scenarios:
-                scenarios.append(scenario)
             status = result["status"]
             notes = [
                 line[len("GAP: ") :]
@@ -71,16 +79,14 @@ def main():
             if status == "Skipped":
                 cell = "n/a"
             elif status != "Success":
-                cell = "FAIL"
-                failures += 1
+                sys.exit(f"{suite} {name}: {status}: {result.get('reason')}")
             elif notes:
                 cell = "gap"
-                gaps.setdefault(scenario, {})[setup] = notes[0]
+                gaps.setdefault(name, {})[setup] = notes[0]
             else:
                 cell = "pass"
-            cells[(scenario, setup)] = cell
+            cells[(name, setup)] = cell
 
-    scenarios.sort()
     lines = [
         "# Card scenario matrix",
         "",
@@ -93,21 +99,20 @@ def main():
         "| Scenario | " + " | ".join(SETUPS.values()) + " |",
         "| --- | " + " | ".join("---" for _ in SETUPS) + " |",
     ]
-    for scenario in scenarios:
-        row = [cells.get((scenario, s), "") for s in SETUPS]
-        lines.append(f"| `{scenario.removeprefix('test_')}` | " + " | ".join(row) + " |")
+    for scenario in sorted(expected):
+        row = [cells[scenario, s] for s in SETUPS]
+        lines.append(f"| `{scenario.removeprefix('test_').removesuffix('()')}` | " + " | ".join(row) + " |")
     lines += ["", "## Gaps", ""]
     for scenario in sorted(gaps):
-        for setup, note in gaps[scenario].items():
+        for setup, note in sorted(gaps[scenario].items()):
             label = SETUPS[setup].replace("<br>", " ")
-            lines.append(f"- `{scenario.removeprefix('test_')}`, {label}: {note}.")
+            lines.append(f"- `{scenario.removeprefix('test_').removesuffix('()')}`, {label}: {note}.")
     lines.append("")
 
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     with open(args.out, "w") as f:
         f.write("\n".join(lines))
-    print(f"wrote {args.out}: {len(scenarios)} scenarios x {len(SETUPS)} setups, {failures} failures")
-    sys.exit(1 if failures else 0)
+    print(f"wrote {args.out}: {len(expected)} scenarios x {len(SETUPS)} setups")
 
 
 if __name__ == "__main__":

@@ -144,6 +144,7 @@ jobs:
 
       - name: Bridge matrix is current
         run: |
+          python3 script/spend/bridge/test_matrix.py
           python3 script/spend/bridge/matrix.py --out reports/matrix.md
           diff -u docs/spend/bridge/matrix.md reports/matrix.md
 
