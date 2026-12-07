@@ -15,25 +15,9 @@ and return shapes used here are the same in released viem 2.55.10 and later, exc
 
 ## Read the deployment
 
-Every address the integration needs comes from the EarnVault:
-
-| Read                    | On        | Purpose                              |
-| ----------------------- | --------- | ------------------------------------ |
-| `asset()`               | EarnVault | Token to approve for a deposit       |
-| `earnShare()`           | EarnVault | Token to approve for an exit         |
-| `engine()`              | EarnVault | Approval target for in-kind deposits |
-| `depositsPaused()`      | EarnVault | Whether the deposit path is open     |
-| `isAccountingAligned()` | EarnVault | Whether supply matches its backing   |
-
-Deposit is always available. Every other action is optional, and the engine advertises it through
-ERC-165 `supportsInterface(bytes4)`:
-
-| Action           | Interface                  | ID           | `getVault` capability |
-| ---------------- | -------------------------- | ------------ | --------------------- |
-| Immediate redeem | `IEarnEngineRedeem`        | `0x94a2d467` | `syncRedeem`          |
-| Exact withdrawal | `IEarnEngineExactWithdraw` | `0x0adfb0b9` | `exactWithdraw`       |
-| In-kind deposit  | `IEarnEngineInKindDeposit` | `0xce4790a9` | `inKindDeposit`       |
-| Queued redeem    | `IEarnEngineAsyncRedeem`   | `0xa1a6a1d7` | `asyncRedeem`         |
+Read the base asset, EarnShare, engine and enabled exits from the vault before constructing
+approvals. The [engine interfaces](../../../src/interfaces/earn/engines/) define the optional
+capabilities; an ERC-165 result describes a supported path, not the venue's available liquidity.
 
 `Actions.earn.getVault` performs these reads and returns the capabilities as booleans. It throws
 `GetVaultEngineChangedError` if the engine changes between its reads. Later snippets reuse this
@@ -153,9 +137,7 @@ them: an end user's approval to that application does not authorize EarnVault to
 application's base assets or EarnShare. An asset allowance used for deposit does not cover a share
 burn on exit. Use `earnShare()` to identify the token and approve EarnVault before calling `redeem`,
 `withdrawExact`, or `requestRedeem`, bounding an exact withdrawal's allowance by its maximum
-EarnShare spend; keep the approval and action in the same composed transaction where possible. See
-the [agent integration guide](agent-guide.md#check-contract-owned-approvals-and-settlement) for
-application-level validation.
+EarnShare spend; keep the approval and action in the same composed transaction where possible.
 
 In-kind deposits are the exception: the engine pulls the venue token directly from the caller, so
 approve the address `engine()` returns.

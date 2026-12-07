@@ -252,104 +252,13 @@ and the router's `SpendData` and `SpendReturn` in [`ZoneRouter.sol`](../../../sr
 
 ## What each contract checks
 
-### SpenderTempoSpend
-
-- `publicCall` accepts only "PS". `publicGetCall` accepts only "GV", which reads the status of a
-  vault.
-- `spenderId` must be the ID that `createSpender` deployed this clone for. The handler calculates
-  this from the CREATE2 address. Other IDs on the same clone cannot spend, so a clone migrated from
-  another factory cannot use TS.
-- `destination` must be authorized for `spenderId` in the spender factory. The clone checks the pause.
-- `amount` must be more than zero. `fromVault` must not be more than `amount`.
-- The caller pays: the cardholder's `CardSpender` on both paths. `amount - fromVault` comes from the
-  caller in `token`. `fromVault` comes from an allowed Earn vault
-  whose asset is `token`. The vault burns at most `maxShares` (zero means no limit). Unused shares go
-  back to the caller.
-- The destination balance of `token` must increase by exactly `amount`. Fee-on-transfer and rebasing
-  tokens revert.
-- `transferToDestination` and `transferToDestinationStrict` always revert, so no standing allowance
-  can be pulled. Wallets that cannot use access keys stay on the EA and TF handlers.
-- Governance action "UV" (factory only) allows or disallows a vault, and sets or clears the clone's
-  share approval to that vault. It refuses the zero address (`InvalidVault`).
-- Only TIP-20 tokens settle (`UnsupportedToken`).
-- Unused shares go back to the payer, measured from the clone's own balance rather than the vault's
-  report, and the payer's balance must rise by exactly that amount (`RefundNotCredited`). A payer who
-  calls the clone directly is held to the same check as the program.
-- `availableBalance` reports the payer's balance of `token` plus the value of its shares in an
-  allowed vault that holds `token`: an upper bound, since a spend pays at the `previewWithdraw` cost.
-- A virtual destination (TIP-1022) is credited through its master. Unlike TIP-403, which authorizes the
-  master, the handler authorizes only the literal destination on the program's allowlist: a master may
-  hand out its virtual addresses as separate deposit accounts, so allowing a master does not allow them,
-  and allowing a virtual address pays its master. The handler checks the master's
-  balance, and redeems Earn shares for one to the clone and transfers them on, since Earn's engines
-  check the literal receiver.
-- Storage is at an ERC-7201 slot (`tempo.spend.SpenderTempoSpend`), so it cannot collide with the
-  clone's storage.
-
-### ZoneRouter (Spend op)
-
-- The caller must be the Zone messenger. The source Zone must be `allowedZoneId`. The source portal
-  must be the Zone factory's portal for that Zone.
-- The spender must be in the router's fixed list (`UnknownSpender`).
-- `maxInput` must be more than zero and not more than the withdrawn amount (`InvalidMaxInput`).
-- The router transfers `maxInput` to the spender. It gives the spender no allowance.
-- After `spendFrom`, the router must hold less input than before, and the used amount must not be more
-  than `maxInput` (`InvalidSpend`).
-- The router sends the change to the source portal with `depositEncrypted`. It reverts if the
-  portal's deposit fee is more than `maxDepositFee` (`DepositFeeTooHigh`).
-- At the end, the router's input balance must equal its balance before the withdrawal
-  (`ResidualBalance`). A transient lock stops reentry (`ReentrantCall`).
-
-### CardSpender and BridgeProvider
-
-The program's checks are the [core design's](../design.md#what-the-program-checks); for Bridge they
-are:
-
-- The `CardSpend` must name this program (`WrongProgram`), `amount` must be more than zero and
-  `fromVault` at most `amount` (`InvalidAmount`).
-- The pause, the destination and the vault are the clone's to enforce, in the same call, so the program
-  does not ask `BridgeProvider` first: the clone refuses a paused factory (`FactoryPaused`) and a "TS"
-  handler it would not route for the program (`SpenderHandlerDisabled`, `SpenderHandlerNotAllowed`), and
-  the handler a destination the factory does not authorize for `spenderId` (`DestinationNotAuthorized`),
-  a vault the clone does not allow, and one that does not hold `token` (`VaultNotAllowed`,
-  `IncorrectAssetForVault`). The program's `paused()` view still reads `factory.paused()` and the "TS"
-  routing through the provider, for Bridge's backend to check before it sends a spend.
-- Destinations serve both paths: the handler does not tell them apart, so Bridge governance must
-  authorize only settlement wallets every cardholder shares, which then serve private spends too.
-- The program pays through the clone (`BridgeProvider.CLONE`, read once in the program's constructor)
-  with `publicCall "TS" "PS" abi.encode(Spend)` as the payer, so the clone's routing, pause and
-  handler permissions apply, and the handler enforces `maxShares`.
-- `spend`: the program pulls `amount - fromVault` of `token` and, for Earn, the live
-  `previewWithdraw(fromVault)` of the EarnShare from the caller (`ShareCostExceeded` when a nonzero
-  `maxShares` is below it). The clone must use all of the stablecoin (`InputNotConsumed`) and can take
-  at most the share quote; the program returns the shares it did not use.
-- `spendFrom`: the input must be the spend token when `fromVault` is zero, or the vault's EarnShare when
-  `fromVault` equals `amount` (`WrongInputToken`), and `maxInput` more than zero and at most
-  `type(uint128).max` (`InvalidAmount`). The program must hold at least `maxInput`
-  (`InsufficientInput`) and uses its balance minus `maxInput` as its baseline. The clone must use some
-  input (`NothingSpent`) and no more than `maxInput` (the balance check reverts): exactly `amount` of a
-  stablecoin, and at most the `previewWithdraw(fromVault)` the program quoted before the call for shares
-  (`InputNotConsumed`), so a replaced handler cannot keep the rest or over-burn and keep the surplus. The program returns the unused input
-  to the caller, which leaves it at its baseline (a TIP-20 transfer debits the sender exactly). The provider is asked with no payer.
-- On both paths the destination must get exactly `amount` (`DestinationNotCredited`).
-- `spend` is permissionless. `spendFrom` accepts only a router the program's `ROUTER_FACTORY` deployed
-  whose mode lists the program (`NotRouter`). A transient lock stops reentry (`Reentrancy`).
-- `warm(token)` sets the program's standing maximum approval to the clone before the first spend.
-- It emits `CardSpent(ref, payer, destination, token, amount, fromVault, sharesUsed, isPrivate)` and,
-  on `spendFrom`, `InputSpent(ref, inputToken, inputConsumed, inputReturned)`. A private spend's payer
-  is the router, so neither names a cardholder or the `senderTag`.
-
-### CardFactory
-
-- The factory deploys a program at a CREATE2 address from `keccak256(programId, provider)` and an init
-  code carrying the provider and the factory's `ROUTER_FACTORY`, so one program has one address whoever
-  deploys it, and deploying it again returns it. `isDeployed(program)` and `ProgramDeployed` prove a
-  program's provenance. For Bridge, the program ID is the `spenderId`.
-
-### ZoneRouterFactory
-
-- The factory deploys a router at a CREATE2 address from the hash of its mode. The mode sets the
-  Zone, the ops and the spender list. To change the list, deploy a new router.
+- [Bridge handler](../../../src/spend/providers/bridge/SpenderTempoSpend.sol) and its
+  [program tests](../../../test/spend/bridge/unit/SpenderTempoSpend.t.sol).
+- [Router callback checks](../../../src/zone/ZoneRouter.sol) and
+  [router guard tests](../../../test/zone/ZoneRouterGuards.t.sol).
+- [Card program](../../../src/spend/CardSpender.sol), [provider](../../../src/spend/providers/bridge/BridgeProvider.sol)
+  and [core spend tests](../../../test/spend/core/).
+- [CardFactory](../../../src/spend/CardFactory.sol) and [ZoneRouterFactory](../../../src/zone/ZoneRouterFactory.sol).
 
 ## Trust boundaries
 

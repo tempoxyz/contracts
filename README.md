@@ -72,8 +72,3 @@ Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 Files carry their own SPDX license identifier, which governs that file. The repository is
 available under either the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE),
 at your option.
-
----
-
-Working with an AI agent? Tempo Earn integrators start at [SKILL.md](SKILL.md); contributors' agents
-follow [AGENTS.md](AGENTS.md).

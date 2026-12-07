@@ -81,3 +81,22 @@ test('local documentation links and anchors resolve', () => {
   }
   expect(problems).toEqual([])
 })
+
+test('first-party guides link to address records instead of freezing a network address', () => {
+  const copies = files
+    .filter(
+      (path) =>
+        path.endsWith('.md') &&
+        (path === 'README.md' || /^(docs|deployments|profiles)\//.test(path)) &&
+        path !== 'docs/audits.md' &&
+        !path.startsWith('docs/threat-models/'),
+    )
+    .flatMap((path) =>
+      readFileSync(join(root, path), 'utf8')
+        .split('\n')
+        .flatMap((line, index) =>
+          /\b0x[\da-f]{40}\b/i.test(line) ? [`${path}:${index + 1}`] : [],
+        ),
+    )
+  expect(copies).toEqual([])
+})

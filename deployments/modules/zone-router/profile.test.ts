@@ -243,6 +243,17 @@ describe('zoneRouter profile', () => {
     })
   })
 
+  test('only Earn modes require a resolved vault', () => {
+    const spend = parse({ ...presets.card, zoneId: 0xffff_ffff })
+    expect(zoneRouterMode(spend, {})).toMatchObject({
+      zoneId: 0xffff_ffff,
+      earnVault: zeroAddress,
+      spenders: presets.card.spenders,
+    })
+    expect(() => zoneRouterMode(parse(presets.earn), {})).toThrow('earnVault')
+    expect(() => zoneRouterMode(parse(), outputs)).toThrow('Zone router')
+  })
+
   test('keeps the intent of profiles without a router and hashes no factory component', () => {
     const without = componentDeploymentIntentHashes(parse())
     expect(without).toMatchObject({ zoneRouter: null })

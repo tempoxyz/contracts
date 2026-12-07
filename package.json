@@ -6,7 +6,7 @@
     "./localnet": "./localnet/src/layer.ts"
   },
   "scripts": {
-    "check": "pnpm --filter @tempoxyz/contracts check && vp lint --deny-warnings e2e localnet vite.config.ts && vp fmt --check '.github/**' README.md SKILL.md SECURITY.md CONTRIBUTING.md 'docs/**' '**/AGENTS.md' '!**/lib/**' 'profiles/**' 'e2e/**' 'localnet/**' vite.config.ts package.json pnpm-workspace.yaml",
+    "check": "pnpm --filter @tempoxyz/contracts check && vp lint --deny-warnings e2e localnet vite.config.ts && vp fmt --check '.github/**' README.md SECURITY.md CONTRIBUTING.md 'docs/**' '**/AGENTS.md' '!**/lib/**' 'profiles/**' 'e2e/**' 'localnet/**' vite.config.ts package.json pnpm-workspace.yaml",
     "check:types": "pnpm -r --parallel run '/^(typecheck|check:types)$/'",
     "earn": "pnpm --filter @tempoxyz/contracts exec tsx core/cli.ts",
     "release": "pnpm --filter @tempoxyz/contracts exec tsx core/release.ts",
@@ -26,7 +26,8 @@
     "test": "pnpm --filter @tempoxyz/contracts test --run && pnpm --filter localnet test --run && pnpm --filter e2e test --run",
     "test:contracts": "FOUNDRY_PROFILE=ci forge test && FOUNDRY_PROFILE=spend-ci forge test",
     "verify": "pnpm run '/^verify:/'",
-    "verify:contracts": "forge fmt --check && forge lint --deny warnings --out out/lint --cache-path cache/lint && pnpm lint:zone-spend && forge build src script test && pnpm --filter @tempoxyz/contracts abis:check && FOUNDRY_PROFILE=deploy forge build --sizes src/earn/core/EarnVault.sol && pnpm test:contracts && pnpm gas:snapshot",
+    "verify:contracts": "forge fmt --check && forge lint --deny warnings --out out/lint --cache-path cache/lint && pnpm lint:zone-spend && forge build src script test && pnpm --filter @tempoxyz/contracts abis:check && pnpm check:sizes && pnpm test:contracts && pnpm gas:snapshot",
+    "check:sizes": "FOUNDRY_PROFILE=deploy forge build --sizes src",
     "verify:typescript": "pnpm check && pnpm check:types && pnpm test",
     "deps": "scripts/solidity-deps.sh",
     "e2e:bridge": "pnpm --filter e2e run bridge",

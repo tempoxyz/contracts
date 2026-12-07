@@ -83,6 +83,25 @@ test('quotes a deposit at the NAV per receipt token, rounding down', async () =>
   ).rejects.toThrow('zero NAV')
 })
 
+test('quotes the pre-fee value of one receipt unit at the vault, not at the receipt token', async () => {
+  const shareScale = 10n ** 18n
+  const gross = 3_000_007n
+  const assets = 2n ** 120n + 1n
+  const rpc = client({ shareScale, previewRedemption: [gross, gross - 1n] })
+  const stack = { asset: address(2), engine, venue: address(3) }
+
+  expect(await upshift.quoteDeposit(rpc as never, stack, assets)).toBe(
+    (assets * shareScale) / gross,
+  )
+  expect(rpc.readContract).toHaveBeenCalledWith(
+    expect.objectContaining({
+      address: vault,
+      functionName: 'previewRedemption',
+      args: [shareScale, false],
+    }),
+  )
+})
+
 test('recognizes an Upshift engine by its receiver implementation', async () => {
   expect(await upshift.recognizes(client() as never, engine)).toBe(true)
 })

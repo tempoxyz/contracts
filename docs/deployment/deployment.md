@@ -506,10 +506,6 @@ pnpm live-state --network moderato  # one network
 
 ## Authority boundaries
 
-Steps run in the order of [`deploymentSteps`](../../deployments/modules/index.ts); a profile's plan
-is the enabled subset. Each [module page](../earn/README.md#capability-modules) owns its steps'
-preconditions and results.
-
 Before any step, `pnpm earn deploy` refuses a deployer or privileged role derived from a private
 key in the public `.env.example`, even when an explicit owner is safe. The guard covers core's roles (owner,
 including one defaulted from the deployer; emergency guardian; async janitor; every fee recipient;
@@ -605,8 +601,7 @@ Each release runs one Foundry entry point with the `deploy` profile, declared in
 or a Foundry profile other than `deploy`, and broadcasts with `DEPLOYER_PRIVATE_KEY`.
 
 Every release contract is created deterministically
-([`DeterministicRelease`](../../script/DeterministicRelease.sol)): through the CREATE2 deployer
-`0x4e59b44847b379578588920cA78FbF26c0B4956C`, present on every Tempo network and in localnet's
+([`DeterministicRelease`](../../script/DeterministicRelease.sol)): through the CREATE2 deployer present on every Tempo network and in localnet's
 genesis, with one fixed salt, so the same creation code and constructor arguments land at the same
 address on Moderato and mainnet, and an entry point reuses a contract that already exists there
 instead of creating it again. Changing the compiler, its settings, or a contract's source changes

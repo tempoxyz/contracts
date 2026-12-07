@@ -200,7 +200,7 @@ object with:
     "endTimestamp": 1790812800,
     "intervalSeconds": 60,
     "annualRate": {
-      "morphoVault": "0xbeeF010f9cb27031ad51e3333f9aF9C6B1228183",
+      "morphoVault": "0x...",
       "staleAfterSeconds": 300,
       "minBps": 0,
       "maxBps": 2000

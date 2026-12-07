@@ -43,6 +43,8 @@ New to the terms? See the [glossary](glossary.md). The
 Moderato testnet:
 
 ```ts
+import { getAddress } from 'viem'
+import deployment from '../../profiles/e2e-moderato/deployment.json' with { type: 'json' }
 import { createClient, http } from 'viem/tempo'
 import { tempoModerato } from 'viem/tempo/chains'
 
@@ -52,7 +54,7 @@ const client = createClient({
 })
 
 const earnVault = await client.earn.getVault({
-  vault: '0x0eb6bc4711Bf400684Df14616e049F4b889eb025',
+  vault: getAddress(deployment.addresses.earnVault),
 })
 
 console.log(earnVault.assetToken, earnVault.engine.totalAssets)
@@ -108,8 +110,3 @@ checklist.
 Files carry their own SPDX license identifier, which governs that file. The repository is
 available under either the [MIT License](../../LICENSE-MIT) or the [Apache License 2.0](../../LICENSE-APACHE),
 at your option.
-
----
-
-Working with an AI agent? Integrators start at [SKILL.md](../../SKILL.md); contributors' agents follow
-[AGENTS.md](../../AGENTS.md).

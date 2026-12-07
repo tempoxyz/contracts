@@ -394,10 +394,20 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
 })
 
 test('agent guidance is the one root AGENTS.md, kept short', () => {
-  // An ablation found nested guides and a longer root changed no outcome or made agents worse:
-  // put a rule in a test, or in the docs page that owns the behavior, instead.
-  expect(tracked('AGENTS.md', '**/AGENTS.md', 'CLAUDE.md', '**/CLAUDE.md')).toEqual(['AGENTS.md'])
-  expect(Buffer.byteLength(read('AGENTS.md'))).toBeLessThanOrEqual(2_500)
+  expect(
+    tracked(
+      'AGENTS.md',
+      'AGENTS.override.md',
+      'CLAUDE.md',
+      'SKILL.md',
+      '.cursorrules',
+      ':(glob)**/.cursor/rules/**',
+      ':(glob)**/.claude/rules/**',
+      '.github/copilot-instructions.md',
+      ':(glob)**/*.instructions.md',
+    ),
+  ).toEqual(['AGENTS.md'])
+  expect(Buffer.byteLength(read('AGENTS.md'))).toBeLessThanOrEqual(200)
 })
 
 /**

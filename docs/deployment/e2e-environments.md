@@ -41,42 +41,11 @@ A run takes at most one selector:
 `--earn-file <profile.json>` uses the profile's engine instead. `--shard <index>/<count>` splits the
 selection into `count` bins balanced by each case's `weight`.
 
-A run's target is its engine, environment, capabilities, access kind, recorded periphery, and
-active fees. Each case states what it needs from that target: a capability, protected access,
-periphery, active fees, an engine hook, or an environment. Selection keeps only supported cases,
-and naming an unsupported case with `--case` is an error. Module discovery rejects a default case
-that depends on the environment, so a hosted default run leaves one out only when its profile does
-not offer what the case needs. Before a `--launch` run, the launch cases the target supports must
-cover every dimension of each launch feature that applies to it (`validateLaunchFeatureCoverage` in
-`e2e/harness/modules.ts`, with each feature's `applies` predicate in its module). Unit tests require
-every committed profile and every local variant to pass that gate, and every case that can run
-locally to be selected by some variant's `--all` run, so CI cannot silently drop one.
-
-Every selected case reports `PASS`, `FAIL`, or `BLOCKED`; `BLOCKED` (`E2ePrerequisiteError`) is
-reserved for advertised behavior stopped by an external dependency. Cleanup runs in `finally`, and
-post-case integrity checks verify that the EarnVault's pause, operator, and guardian state, the
-EarnShare transfer policy, custody and accounting, and each module's `integrity` state are
-unchanged except for the tested economic result. Pre-existing raw vault residue is reported
-separately; case-induced custody changes or lost backing fail integrity checks. Every run writes a
-JSON result under `e2e/.results/` (`schemaVersion: 2`) with environment, engine, deployment,
-profile, source commit and dirty state, and per-case `id`, `status`, duration, and failure or
-blocker. `selectedCases` preserves the complete selected plan, and `completed: false` marks an
-interrupted run while retaining earlier case outcomes. Cases that run a public deposit or redemption, or a Zone deposit or redemption, also print
-`TIMING` lines and record those actions' [phases](benchmarks.md#phases) as `timings`, so every
-environment's run reports the same latency split as the benchmark.
-
-Local runs poll every 250 ms; hosted and devnet runs every two seconds. In CI, the `Local E2E`
-workflow (`local-zone.yml`) runs on pull requests whose change `.github/actions/e2e-scope` selects:
-`pnpm e2e:local -- --variant <kind> --all --shard <n>/2` for every engine kind and both shards,
-aggregated as `Required / Local E2E`.
-
-The `fees-pending-preview-transition` case covers only the validated disposable local ERC-4626
-venue, through its `pendingFeeGrowth` engine hook. It donates to the venue without checkpointing
-Earn, requires nonzero pending fees and unchanged supply and claims, then checks fee minting,
-redeem and withdraw previews, and the actual redemption. Run it with
-`pnpm e2e:local -- --variant erc4626 --group fees`, alongside the existing `fees-waterfall` claim
-and rollback checks. Hosted acceptance retains `fees-waterfall`; it does not claim this
-synthetic pending-fee proof, and unsupported or mismatched fixtures cannot run the new case.
+[Selection tests](../../e2e/harness/selection.test.ts) specify which cases a target supports;
+[launch coverage](../../e2e/harness/modules.test.ts) checks the release gate. The
+[runner](../../e2e/harness/runner.ts) writes [structured results](../../e2e/harness/results.ts).
+A blocked case means an external prerequisite stopped an advertised flow, not that it passed.
+[Integrity checks](../../e2e/harness/integrity.ts) distinguish pre-existing residue from changes made by the run.
 
 ## Profile acceptance
 

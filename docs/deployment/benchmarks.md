@@ -85,9 +85,4 @@ means the run stopped before completing every requested sample.
 
 ### CI
 
-The `Earn E2E Benchmarks` workflow (`e2e-benchmarks.yml`) runs daily at 06:17 UTC against the
-disposable [`e2e-moderato`](../../profiles/e2e-moderato/profile.json) Zone 3 stack with every
-group and 10 samples. A manual dispatch may choose the profile, group, and sample count. Public runs
-receive no secrets; private and all runs receive only `TEMPO_API_KEY`, which authenticates Tempo
-API's Zone RPC. Runs share the `hosted-contracts-moderato` concurrency group, which queues rather
-than replaces pending runs.
+[Benchmark workflow](../../.github/workflows/e2e-benchmarks.yml): schedule, dispatch inputs, credentials and concurrency.

@@ -15,27 +15,11 @@ views, so Earn clients can move to it.
 
 ## Modes
 
-A router has no owner and no setters. Its mode is fixed at deployment; a different mode is a new
-router.
-
-- **`zoneId`**, the only source Zone (`allowedZoneId`).
-- **`enabledOps`**, a bitmask of Deposit, Redeem and Spend. A disabled op reverts `OpDisabled`.
-- **`spenders`**, the `ISpender` contracts Spend may use, written once by the constructor.
-  Required when Spend is enabled, empty otherwise.
-- **`earnVault`, `privateAsset`, `pool`, `customerId`**, as `SingleZoneEarnRouter` binds them.
-  Required when Deposit or Redeem is enabled (`pool` and `customerId` only when the private asset is
-  not the vault asset), and all zero otherwise.
-
-The constructor rejects inconsistent combinations. A profile states its mode as `ops`, `earn` and
-`spenders`; the common modes are:
-
-| Mode                       | Ops                    | Spenders      | Vault |
-| -------------------------- | ---------------------- | ------------- | ----- |
-| Earn                       | Deposit, Redeem        | —             | Yes   |
-| Card, closed loop          | Spend                  | `CardSpender` | —     |
-| Card and Earn, closed loop | Deposit, Redeem, Spend | `CardSpender` | Yes   |
-
-One router per Zone can serve several programs by listing each one's `CardSpender`.
+The [profile parser and mode encoder](../../deployments/modules/zone-router/profile.ts) bind a Zone,
+its enabled operations, and its ordered spenders into the constructor. The
+[constructor tests](../../deployments/modules/zone-router/profile.test.ts) exercise Earn, Spend,
+same-asset and combined modes. A deployed mode cannot be edited; one router can serve several
+programs by listing each program's spender at creation.
 
 ## Factory
 
@@ -46,7 +30,6 @@ One router per Zone can serve several programs by listing each one's `CardSpende
   check that a gateway came from the factory, with the expected mode, before admitting it.
 - **One factory per router version.** A new version ships as a new factory; deployed routers keep
   working, and each customer moves by deploying its mode there and having its Zone admit it.
-- **Size.** The router's runtime is 10.7 KiB and the factory's 14.0 KiB, under the 24 KiB limit.
 
 Nobody can change a deployed router. Enabling a spender or op means deploying a new router through
 the factory and having the Zone's Portal admin admit it as a gateway; the old router stays deployed

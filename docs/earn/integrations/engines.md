@@ -22,65 +22,11 @@ immediate redemption but not exact withdrawal.
 
 ## Engine contract
 
-[`IEarnEngine`](../../../src/interfaces/earn/engines/IEarnEngine.sol) defines single-client custody and
-valuation:
-
-- `asset` and the `earnVault` binding;
-- `name` and `symbol`;
-- `shareScale`, the nonzero raw unit of one whole venue share;
-- `deposit(assets)`;
-- `totalShares`, the raw venue-share custody, and `totalAssets`, its value; and
-- `valueOf(engineShares)`.
-
-Every engine serves exactly one EarnVault with the same immutable base asset, and:
-
-- receives base assets from the EarnVault and deposits them into its venue: with
-  `IEarnEngineHeldDeposit` (every engine in this repository) the EarnVault transfers them from its
-  caller straight to the engine before `depositHeld`; otherwise, and when `migrateEngine` moves
-  backing into it, the engine pulls them through a standing maximum approval the EarnVault keeps to
-  its installed engine;
-- holds the resulting venue shares itself;
-- sends redeemed assets directly to the receiver the EarnVault selects; and
-- never mints or burns EarnShare.
-
-Its setup owner calls `initializeEarnVault(earnVault)` once, or
-`initializeEarnVault(earnVault, finalOwner)` to bind and transfer ownership to the final owner in
-one call. After binding, every mutating capability call is EarnVault-only, and the engine cannot
-serve a second EarnVault. These calls and `Ownable2Step` ownership (`owner`, `pendingOwner`,
-`transferOwnership`, `acceptOwnership`) are not in `IEarnEngine`, but deployment tooling calls them
-on every engine through `earnEngineBindingAbi`. ABI generation fails when a `*Engine` contract does
-not expose them with the same selectors, return types, and mutability.
-
-Optional behavior is advertised through ERC-165:
-
-| Interface                                                                                       | Capability                           |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------ |
-| [`IEarnEngineRedeem`](../../../src/interfaces/earn/engines/IEarnEngineRedeem.sol)               | Immediate preview and redemption     |
-| [`IEarnEngineExactWithdraw`](../../../src/interfaces/earn/engines/IEarnEngineExactWithdraw.sol) | Immediate exact-asset withdrawal     |
-| [`IEarnEngineAsyncRedeem`](../../../src/interfaces/earn/engines/IEarnEngineAsyncRedeem.sol)     | Request and cancel queued redemption |
-| [`IEarnEngineInKindDeposit`](../../../src/interfaces/earn/engines/IEarnEngineInKindDeposit.sol) | Current venue-share entry            |
-| [`IEarnEngineFeeValuation`](../../../src/interfaces/earn/engines/IEarnEngineFeeValuation.sol)   | Expiring fee valuation               |
-| [`IEarnEngineHeldDeposit`](../../../src/interfaces/earn/engines/IEarnEngineHeldDeposit.sol)     | Deposit assets the vault sent first  |
-
-Every installed engine must advertise `IEarnEngine` and at least one of `IEarnEngineRedeem`,
-`IEarnEngineExactWithdraw`, or `IEarnEngineAsyncRedeem`. `EarnVault.initialize`
-enforces this exit invariant: an engine that only accepts deposits, or adds only in-kind entry, would
-leave holders no discoverable path to recover backing. An engine without the fee-valuation
-capability is treated as never stale, so an engine backed by timestamped reports must advertise it.
-The EarnVault reads every capability except async redemption once, when it installs the engine, so an
-engine's answers for the others must never change. With `IEarnEngineHeldDeposit` (`HoldEngine`,
-`ERC4626Engine`, `VedaEngine` and `PropAMMEngine`) the EarnVault transfers a deposit from its caller straight to the engine and calls
-`depositHeld(assets)`, which saves a transfer and an allowance read.
-
-The EarnVault measures engine-share deltas rather than trusting return values, and uses
-`valueOf(engineShares())` for active managed NAV. The EarnVault, not the engine, tracks which part
-of raw `totalShares` is managed backing, so raw shares transferred directly to an engine stay
-quarantined from fees and conversion
-([accounting anchors](../architecture/system.md#accounting-anchors)). Immediate engines treat
-observed custody as authoritative. A redemption derives its asset result from the receiver's
-measured balance increase and verifies the requested venue-share decrease. An exact withdrawal
-verifies the receiver's exact increase and reports the measured venue-share decrease that sets the
-EarnShare burn.
+The [engine interfaces](../../../src/interfaces/earn/engines/) define custody, valuation and exits.
+[Binding checks](../../../deployments/modules/earn/engines/binding.test.ts) test installation;
+the [vault](../../../src/earn/core/EarnVault.sol) measures custody and receiver deltas instead of
+trusting a venue's returned amounts. The engine needs a discoverable exit, not just a deposit entry
+point. Cached capabilities must stay valid for the life of the binding.
 
 Fee-enabled deployments rely on the engine's NAV views to crystallize irreversible fee shares.
 Production valuations must be fresh, manipulation-resistant, and consistent with realistically
@@ -173,31 +119,10 @@ A kind whose engines the lifecycle provisions from a venue also adds:
 
 ### Definition fields
 
-A definition requires `label`, `engineContract`, `engineSource` (its Solidity path), `venueLabel`,
-a one-line `venueDetail`, `periphery`, `capabilities`, `readVenue`, and
-`quoteDeposit`. `exitSolver`, `readPeriphery`, `inspectBindings`, and `factory` are optional.
-
-- `capabilities` declares in-kind deposit and each exit (`redeem`, `boundedRedeem`,
-  `exactWithdraw`, `asyncRedeem`). A stack's advertised capabilities are these plus `deposit`,
-  which every stack offers, and any capability module adds.
-- `quoteDeposit` returns the engine shares a deposit mints at the current state;
-  `quoteEarnDeposit` converts them to EarnShare.
-- `inspectBindings` checks engine-specific bindings beyond the shared stack checks and throws on a
-  mismatch. It returns the kind's live deposit readiness (`EngineReadiness`) when it has one, and in
-  `ready` mode it also throws unless deposits are ready.
-- `factory` makes the kind provisionable from `engine.venue`: its `contract` and `source`,
-  `releaseKey`, `deployScript` (`path:Contract`), `deployInput`, `releaseInput`, `predictEngine`,
-  `engineConstructorArgs` for source verification, and `venueAsset`.
-- `periphery` names the contracts an engine relies on beside itself and its venue
-  ([`veda.ts`](../../../deployments/modules/earn/engines/veda.ts)). A stack records them in
-  `contracts.periphery` under those names, `readPeriphery` reads them from a deployed engine, and only the engine's own modules read a typed view
-  (`vedaPeriphery`).
-
-The registry derives `EngineKind`, `engineKinds`, `FactoryEngineKind`, the profile parser's
-accepted kinds, the local variants, and the literals that
-[`boundary.test.ts`](../../../deployments/modules/earn/engines/boundary.test.ts) rejects in generic code:
-outside test files, no file under `deployments/core`, `deployments/chain`, `e2e/harness`,
-`e2e/fixtures`, `e2e/modules`, or `localnet/src` (except `localnet/src/earn/engines`) may quote a kind name.
+The [engine type](../../../deployments/modules/earn/engines/engine.ts) defines the required reads,
+quotes and optional factory hooks. The [registry](../../../deployments/modules/earn/engines/index.ts)
+derives the supported kinds; the [boundary test](../../../deployments/modules/earn/engines/boundary.test.ts)
+keeps kind-specific logic out of generic code.
 
 ### Localnet and E2E
 
