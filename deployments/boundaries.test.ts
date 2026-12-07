@@ -2,7 +2,16 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { toFunctionSelector, toFunctionSignature, type Abi } from 'viem'
+import {
+  parseAbi,
+  toEventSelector,
+  toEventSignature,
+  toFunctionSelector,
+  toFunctionSignature,
+  type Abi,
+  type AbiEvent,
+  type AbiFunction,
+} from 'viem'
 import { describe, expect, test } from 'vitest'
 
 import * as generated from './abis/generated.js'
@@ -39,7 +48,9 @@ function imports(file: string) {
   })
 }
 
-const provider = (path: string) => /^src\/spend\/providers\/([^/]+)\//.exec(path)?.[1]
+/** The card provider a path belongs to, its vendored code included. */
+const provider = (path: string) =>
+  /^(?:src\/spend\/providers|vendor)\/(bridge|rain)\//.exec(path)?.[1]
 
 /** Why importing the target from the file crosses a domain boundary, if it does. */
 function crossing(file: string, target: string): string | undefined {
@@ -81,6 +92,7 @@ describe('Solidity domain boundaries', () => {
       crossing('src/spend/providers/rain/X.sol', 'src/spend/providers/bridge/Y.sol'),
     ).toBeDefined()
     expect(crossing('src/spend/providers/bridge/X.sol', 'vendor/bridge/Y.sol')).toBeUndefined()
+    expect(crossing('src/spend/providers/rain/X.sol', 'vendor/bridge/Y.sol')).toBeDefined()
     expect(crossing('src/spend/CardSpender.sol', 'src/zone/ZoneRouter.sol')).toBeUndefined()
     expect(crossing('src/earn/core/EarnVault.sol', 'src/demo/DemoParPool.sol')).toBeDefined()
   })
@@ -104,6 +116,14 @@ test('no contract names the Zone callback senderTag outside the external interfa
     /\bsenderTag\b/.test(withoutComments(read(file)).replace(/"(?:[^"\\\n]|\\.)*"/g, '""')),
   )
   expect(hits).toEqual([])
+  // Nor names it under another name: every callback leaves the tag parameter unnamed.
+  const callbacks = tracked('src/**.sol', ':!src/interfaces/**').flatMap((file) =>
+    [...withoutComments(read(file)).matchAll(/function\s+onWithdrawalReceived\s*\(([^)]*)\)/g)].map(
+      ([, params]) => file + ': ' + params!.split(',')[2]!.trim(),
+    ),
+  )
+  expect(callbacks.length).toBeGreaterThan(0)
+  expect(callbacks.filter((entry) => !entry.endsWith(': bytes32'))).toEqual([])
 })
 
 test('routers, spenders and card programs are immutable: no owner, setter, pause or upgrade', () => {
@@ -124,6 +144,24 @@ test('routers, spenders and card programs are immutable: no owner, setter, pause
     ),
   )
   expect(found).toEqual([])
+  // The ABIs above miss contracts with no generated ABI, so also read every router and spend source.
+  const declared = tracked('src/zone/**.sol', 'src/spend/**.sol', 'src/earn/router/**.sol')
+    .filter((file) => !/\/I[A-Z]\w*\.sol$/.test(file))
+    .flatMap((file) => {
+      const source = withoutComments(read(file))
+      const functions = [
+        ...source.matchAll(/function\s+(\w+)\s*\([^)]*\)[^{;]*\b(external|public)\b/g),
+      ]
+        .filter(([, name]) => administrative.test(name!))
+        .map(([, name]) => file + ' ' + name)
+      const bases = [...source.matchAll(/\b(?:abstract\s+)?contract\s+\w+\s+is\s+([^{]+)\{/g)]
+        .filter(([, list]) =>
+          /\b(Ownable|Pausable|UUPS|AccessControl|Initializable)\w*/.test(list!),
+        )
+        .map(([, list]) => file + ' is ' + list!.trim())
+      return [...functions, ...bases]
+    })
+  expect(declared).toEqual([])
 })
 
 test('the EarnVault proxy implementation has no upgrade entrypoint', () => {
@@ -134,7 +172,7 @@ test('the EarnVault proxy implementation has no upgrade entrypoint', () => {
 })
 
 /**
- * Hand-written fragments of this repository's own ABIs, which drift from the build. The baseline
+ * Hand-written fragments (functions, events, errors) of this repository's own ABIs, which drift from the build. The baseline
  * holds those that predate this check; remove an entry by importing the ABI from
  * '@tempoxyz/contracts/abis' instead. Generic ERC-20 and ownership reads are not ours alone.
  */
@@ -148,9 +186,13 @@ const handWrittenBaseline = new Set([
   'deployments/modules/zone-router/seeds.ts convertAsset()',
   'deployments/modules/zone-router/seeds.ts parToken()',
   'e2e/spend/bridge/src/router.ts deposit(uint256,address,uint256)',
+  'e2e/spend/bridge/src/router.ts event Deposited(address,address,uint256,uint256)',
   'e2e/spend/bridge/src/router.ts fund(address,address,uint256)',
   'e2e/spend/bridge/src/run.ts deposit(uint256,address,uint256)',
   'e2e/spend/bridge/src/run.ts fund(address,address,uint256)',
+  'e2e/spend/bridge/src/support.ts event CardSpent(bytes32,address,address,address,uint256,uint256,uint256,bool)',
+  'e2e/spend/bridge/src/support.ts event InputSpent(bytes32,address,uint256,uint256)',
+  'e2e/spend/bridge/src/support.ts spend((address,address,uint256,address,uint256,address,uint256,uint256,bytes32))',
   'e2e/spend/bridge/src/targets-provenance.ts CLONE()',
   'e2e/spend/bridge/src/targets-provenance.ts FACTORY()',
   'e2e/spend/bridge/src/targets-provenance.ts PAYOUT_TARGET()',
@@ -161,11 +203,31 @@ const handWrittenBaseline = new Set([
   'e2e/spend/bridge/src/targets-provenance.ts portal()',
   'e2e/spend/bridge/src/targets-provenance.ts predict(bytes32,address)',
   'e2e/spend/src/run.ts deposit(uint256,address,uint256)',
+  'e2e/spend/src/run.ts error DestinationNotAuthorized(address)',
+  'e2e/spend/src/run.ts event InputSpent(bytes32,address,uint256,uint256)',
+  'e2e/spend/src/run.ts event Spent(address,address,uint256,uint256,bytes32)',
+  'e2e/spend/src/run.ts spend((address,address,uint256,address,uint256,address,uint256,uint256,bytes32))',
 ])
 
+/** An ABI item's identity: its selector or topic, with a readable label. */
+function identify(item: Abi[number]): [string, string] | undefined {
+  if (item.type === 'function') return [toFunctionSelector(item), toFunctionSignature(item)]
+  if (item.type === 'event') return [toEventSelector(item), 'event ' + toEventSignature(item)]
+  if (item.type === 'error') {
+    const asFunction = {
+      ...item,
+      type: 'function',
+      outputs: [],
+      stateMutability: 'view',
+    } as AbiFunction
+    return [toFunctionSelector(asFunction), 'error ' + toFunctionSignature(asFunction)]
+  }
+  return undefined
+}
+
 test('TypeScript imports this repository ABIs rather than hand-writing them', () => {
-  const generic = new Set(
-    [
+  const generic = new Set<string>([
+    ...[
       'owner()',
       'paused()',
       'treasury()',
@@ -177,29 +239,37 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
       'previewRedeem(uint256)',
       'previewWithdraw(uint256)',
     ].map((signature) => toFunctionSelector('function ' + signature)),
-  )
+    ...[
+      'Transfer(address indexed,address indexed,uint256)',
+      'Approval(address indexed,address indexed,uint256)',
+    ].map((signature) => toEventSelector(parseAbi(['event ' + signature])[0] as AbiEvent)),
+  ])
   const ours = new Map<string, string>()
   for (const [name, abi] of Object.entries(generated)) {
     if (!Array.isArray(abi) || /Script|bridgeSpenderFactory/.test(name)) continue
-    for (const item of abi as Abi)
-      if (item.type === 'function' && !generic.has(toFunctionSelector(item)))
-        ours.set(toFunctionSelector(item), toFunctionSignature(item))
+    for (const item of abi as Abi) {
+      const id = identify(item)
+      if (id && !generic.has(id[0])) ours.set(id[0], id[1])
+    }
   }
   const found = new Set<string>()
   for (const file of tracked('*.ts', ':!deployments/abis/**', ':!*.test.ts')) {
-    for (const [, fragment] of read(file).matchAll(
-      /['"\x60](function\s+\w+\s*\([^'"\x60]*?\)[^'"\x60]*)['"\x60]/g,
-    )) {
-      const signature = fragment!
-        .replace(/\s+returns\s*\(.*\)$/, '')
-        .replace(/\s+(external|public|view|pure|payable|nonpayable)\b/g, '')
-      let selector: string
+    const fragments = [
+      ...read(file).matchAll(/['"\x60]((?:function|event|error|struct)\s+\w+[^'"\x60]*)['"\x60]/g),
+    ].map(([, fragment]) => fragment!.replace(/\s+/g, ' ').trim())
+    const structs = fragments.filter((fragment) => fragment.startsWith('struct '))
+    for (const fragment of fragments) {
+      if (fragment.startsWith('struct ')) continue
+      let item: Abi[number] | undefined
       try {
-        selector = toFunctionSelector(signature)
+        item = (parseAbi([...structs, fragment]) as Abi).find(
+          (entry) => entry.type !== 'constructor',
+        )
       } catch {
         continue
       }
-      const name = ours.get(selector)
+      const id = item && identify(item)
+      const name = id && ours.get(id[0])
       if (name) found.add(file + ' ' + name)
     }
   }
