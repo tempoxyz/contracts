@@ -174,7 +174,10 @@ This keeps venue precision that pooling makes representable, for example after a
 position, classified as principal rather than accrual.
 
 When a configuration starts fees from an inactive or disabled state, the module resets the
-high-water mark, and any excess target, to the current value. When an active configuration is
+high-water mark, and any excess target, to the current value. If the pool has EarnShare supply but
+no value at that moment, it sets `feeBaselinesPending` instead, and the next fresh checkpoint that
+finds value sets both baselines without charging: a fee measured from a zero mark could claim all
+of the pool's value, which no EarnShare mint represents. When an active configuration is
 replaced by another that charges fees, the high-water mark is kept; an existing excess target keeps
 its grown value and restarts its clock there, a newly added excess target starts at the current
 value, and a configuration without an excess fee clears the target. A configuration without fees

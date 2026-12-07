@@ -1293,11 +1293,13 @@
           "postcondition not satisfied: result == _specFeesActive()"
         ],
         "EarnFees._initializeFeeBaselines": [
-          "postcondition not satisfied: !_feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == 0 && targetStartedAt == 0",
-          "postcondition not satisfied: _feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == highWaterMark()",
-          "postcondition not satisfied: earnShareSupply != 0 ==> highWaterMark() == EarnFeeMath.ceilDiv(activeAssets * _valueScale(), earnShareSupply)",
-          "postcondition not satisfied: highWaterMark() == 0 || targetBase() == 0 || targetStartedAt == uint40(block.timestamp)",
-          "postcondition not satisfied: targetStartedAt == 0 || targetStartedAt == uint40(block.timestamp)"
+          "postcondition not satisfied: (earnShareSupply != 0 && activeAssets != 0) ==> highWaterMark() == EarnFeeMath.ceilDiv(activeAssets * _valueScale(), earnShareSupply)",
+          "postcondition not satisfied: (earnShareSupply != 0 && activeAssets == 0) ==> feeBaselinesPending && _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))",
+          "postcondition not satisfied: (earnShareSupply == 0 || activeAssets != 0) && !_feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == 0 && targetStartedAt == 0",
+          "postcondition not satisfied: (earnShareSupply == 0 || activeAssets != 0) && _feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == highWaterMark()",
+          "postcondition not satisfied: (earnShareSupply == 0 || activeAssets != 0) ==> feeBaselinesPending == old(feeBaselinesPending)",
+          "postcondition not satisfied: highWaterMark() == 0 || targetBase() == 0 || targetStartedAt == uint40(block.timestamp) || feeBaselinesPending",
+          "postcondition not satisfied: targetStartedAt == 0 || targetStartedAt == uint40(block.timestamp) || targetStartedAt == old(targetStartedAt)"
         ],
         "EarnFees._initializeReopenedBaselines": [
           "postcondition not satisfied: (normalization != 0 && !_feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetBase() == 0 && targetStartedAt == 0",
@@ -1786,7 +1788,7 @@
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
           "postcondition not satisfied: !_configHasFees(config) ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))",
-          "postcondition not satisfied: (_configHasFees(config) && !config.excess.enabled) ==> targetBase() == 0 && targetStartedAt == 0",
+          "postcondition not satisfied: (_configHasFees(config) && !config.excess.enabled && !feeBaselinesPending) ==> targetBase() == 0 && targetStartedAt == 0",
           "postcondition not satisfied: (_configHasFees(config) && old(_specFeesActive())) ==> highWaterMark() == old(highWaterMark())",
           "postcondition not satisfied: (config.excess.enabled && old(_specFeesActive() && _feeConfigs[_currentFeeConfigId].excess.enabled)) ==> targetBase() == old(_specTargetNow())",
           "postcondition not satisfied: (config.excess.enabled && old(_specFeesActive())) ==> targetStartedAt == uint40(block.timestamp)",
@@ -1997,11 +1999,13 @@
           "@custom:ensures result == _specFeesActive()"
         ],
         "EarnFees._initializeFeeBaselines": [
-          "@custom:ensures !_feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == 0 && targetStartedAt == 0",
-          "@custom:ensures _feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == highWaterMark()",
-          "@custom:ensures earnShareSupply != 0 ==> highWaterMark() == EarnFeeMath.ceilDiv(activeAssets * _valueScale(), earnShareSupply)",
-          "@custom:ensures highWaterMark() == 0 || targetBase() == 0 || targetStartedAt == uint40(block.timestamp)",
-          "@custom:ensures targetStartedAt == 0 || targetStartedAt == uint40(block.timestamp)"
+          "@custom:ensures (earnShareSupply != 0 && activeAssets != 0) ==> highWaterMark() == EarnFeeMath.ceilDiv(activeAssets * _valueScale(), earnShareSupply)",
+          "@custom:ensures (earnShareSupply != 0 && activeAssets == 0) ==> feeBaselinesPending && _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))",
+          "@custom:ensures (earnShareSupply == 0 || activeAssets != 0) && !_feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == 0 && targetStartedAt == 0",
+          "@custom:ensures (earnShareSupply == 0 || activeAssets != 0) && _feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == highWaterMark()",
+          "@custom:ensures (earnShareSupply == 0 || activeAssets != 0) ==> feeBaselinesPending == old(feeBaselinesPending)",
+          "@custom:ensures highWaterMark() == 0 || targetBase() == 0 || targetStartedAt == uint40(block.timestamp) || feeBaselinesPending",
+          "@custom:ensures targetStartedAt == 0 || targetStartedAt == uint40(block.timestamp) || targetStartedAt == old(targetStartedAt)"
         ],
         "EarnFees._initializeReopenedBaselines": [
           "@custom:ensures (normalization != 0 && !_feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetBase() == 0 && targetStartedAt == 0",
@@ -2473,7 +2477,7 @@
         ],
         "EarnFees.setFeeConfig": [
           "@custom:ensures !_configHasFees(config) ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))",
-          "@custom:ensures (_configHasFees(config) && !config.excess.enabled) ==> targetBase() == 0 && targetStartedAt == 0",
+          "@custom:ensures (_configHasFees(config) && !config.excess.enabled && !feeBaselinesPending) ==> targetBase() == 0 && targetStartedAt == 0",
           "@custom:ensures (_configHasFees(config) && old(_specFeesActive())) ==> highWaterMark() == old(highWaterMark())",
           "@custom:ensures (config.excess.enabled && old(_specFeesActive() && _feeConfigs[_currentFeeConfigId].excess.enabled)) ==> targetBase() == old(_specTargetNow())",
           "@custom:ensures (config.excess.enabled && old(_specFeesActive())) ==> targetStartedAt == uint40(block.timestamp)",

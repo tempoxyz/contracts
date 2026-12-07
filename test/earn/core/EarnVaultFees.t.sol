@@ -882,6 +882,39 @@ contract EarnVaultFeesTest is Test {
         assertGt(fees.claimableEarnShares(fixedRecipient), 0);
     }
 
+    function testReactivationAtZeroValueDefersBaselinesUntilValueReturns() public {
+        _deposit(user, 100 ether);
+        earnVault.disableFees();
+        vm.prank(address(venue));
+        asset.burn(100 ether);
+
+        // Supply with no value has no value per EarnShare to start from, so the baselines wait.
+        earnVault.setFeeConfig(_fixedConfig(fixedRecipient, 10_000));
+        assertTrue(fees.feesActive());
+        assertTrue(fees.feeBaselinesPending());
+
+        // A checkpoint that still finds no value keeps waiting.
+        (uint256 feeAssets, uint256 feeEarnShares) = earnVault.accrueFees();
+        assertEq(feeAssets, 0);
+        assertEq(feeEarnShares, 0);
+        assertTrue(fees.feeBaselinesPending());
+
+        // The first checkpoint that finds value sets the baselines there without charging.
+        asset.mint(address(venue), 100 ether);
+        (feeAssets, feeEarnShares) = earnVault.accrueFees();
+        assertEq(feeAssets, 0);
+        assertEq(feeEarnShares, 0);
+        assertFalse(fees.feeBaselinesPending());
+        assertEq(fees.highWaterMark(), 1 ether * VALUE_PRECISION);
+
+        // Growth after that is charged and minted.
+        asset.mint(address(venue), 10 ether);
+        (feeAssets, feeEarnShares) = earnVault.accrueFees();
+        assertApproxEqAbs(feeAssets, 10 ether, 2);
+        assertGt(feeEarnShares, 0);
+        assertEq(fees.claimableEarnShares(fixedRecipient), feeEarnShares);
+    }
+
     function testFeeConfigOnZeroFeeVaultStartsBaselinesAtCurrentValue() public {
         FeeConfig memory noFees;
         _deploy(noFees);

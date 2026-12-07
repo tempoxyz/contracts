@@ -371,7 +371,7 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures _specStored(configId, config) && !feesDisabled
     /// @custom:ensures totalClaimableEarnShares() == old(totalClaimableEarnShares())
     /// @custom:ensures !_configHasFees(config) ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))
-    /// @custom:ensures (_configHasFees(config) && !config.excess.enabled) ==> targetBase() == 0 && targetStartedAt == 0
+    /// @custom:ensures (_configHasFees(config) && !config.excess.enabled && !feeBaselinesPending) ==> targetBase() == 0 && targetStartedAt == 0
     /// @custom:ensures (_configHasFees(config) && old(_specFeesActive())) ==> highWaterMark() == old(highWaterMark())
     /// @custom:ensures (old(_specFeesActive()) || !_configHasFees(config)) ==> feeBaselinesPending == old(feeBaselinesPending)
     /// @custom:ensures (config.excess.enabled && old(_specFeesActive())) ==> targetStartedAt == uint40(block.timestamp)
@@ -1058,15 +1058,23 @@ contract EarnFees is IEarnFees {
         emit FeeBaselinesInitialized(currentValue, base, targetStartedAt);
     }
 
-    /// @custom:ensures _feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == highWaterMark()
-    /// @custom:ensures !_feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == 0 && targetStartedAt == 0
-    /// @custom:ensures earnShareSupply != 0 ==> highWaterMark() == EarnFeeMath.ceilDiv(activeAssets * _valueScale(), earnShareSupply)
-    /// @custom:ensures targetStartedAt == 0 || targetStartedAt == uint40(block.timestamp)
-    /// @custom:ensures highWaterMark() == 0 || targetBase() == 0 || targetStartedAt == uint40(block.timestamp)
+    /// @notice A nonzero supply with no value defers both baselines to the next checkpoint that finds value: a fee
+    ///         measured from a zero mark could claim all of the pool's value, which no EarnShare mint represents.
+    /// @custom:ensures (earnShareSupply != 0 && activeAssets == 0) ==> feeBaselinesPending && _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))
+    /// @custom:ensures (earnShareSupply == 0 || activeAssets != 0) ==> feeBaselinesPending == old(feeBaselinesPending)
+    /// @custom:ensures (earnShareSupply == 0 || activeAssets != 0) && _feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == highWaterMark()
+    /// @custom:ensures (earnShareSupply == 0 || activeAssets != 0) && !_feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == 0 && targetStartedAt == 0
+    /// @custom:ensures (earnShareSupply != 0 && activeAssets != 0) ==> highWaterMark() == EarnFeeMath.ceilDiv(activeAssets * _valueScale(), earnShareSupply)
+    /// @custom:ensures targetStartedAt == 0 || targetStartedAt == uint40(block.timestamp) || targetStartedAt == old(targetStartedAt)
+    /// @custom:ensures highWaterMark() == 0 || targetBase() == 0 || targetStartedAt == uint40(block.timestamp) || feeBaselinesPending
     function _initializeFeeBaselines(uint256 earnShareSupply, uint256 activeAssets) internal {
         if (earnShareSupply == 0) {
             _setBaselines(0, 0);
             targetStartedAt = 0;
+            return;
+        }
+        if (activeAssets == 0) {
+            feeBaselinesPending = true;
             return;
         }
         uint256 valuePerShare = EarnFeeMath.valuePerEarnShareUp(activeAssets, _valueScale(), earnShareSupply);
