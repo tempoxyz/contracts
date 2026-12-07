@@ -55,6 +55,7 @@ import {
   type EarnTarget,
   type Prepared,
   type RouterFlowsTarget,
+  routerFlowsDeposit,
 } from './targets.js'
 
 /** ZoneRouter.CallbackData, the callback data of ops 0 (deposit) and 1 (redeem). */
@@ -409,9 +410,13 @@ export async function routerFlows(
     `Cardholder moved ${usd(funded)} of the private stablecoin into the Zone; every-op router ${r.router}`,
   )
 
+  // The pool is shared on testnet: the redeem returns the deposit less the converting send, so this
+  // run's conversions net to zero on it.
+  const send = 10_000_000n
+
   // Earn deposit: the private stablecoin converts to the vault asset at par, then into EarnShare.
   {
-    const amount = 100_000_000n
+    const amount = routerFlowsDeposit
     const [privateBefore, sharesBefore] = await Promise.all([
       zoneBalance(r.privateAsset),
       zoneBalance(earn.earnShare),
@@ -454,7 +459,12 @@ export async function routerFlows(
 
   // Earn redeem: EarnShare redeems to the vault asset, which converts back to the private stablecoin.
   {
-    const shares = (await zoneBalance(earn.earnShare)) / 4n
+    const shares = await l1Public.readContract({
+      address: earn.vault,
+      abi: vaultAbi,
+      functionName: 'previewWithdraw',
+      args: [routerFlowsDeposit - send],
+    })
     const expected = await l1Public.readContract({
       address: earn.vault,
       abi: vaultAbi,
@@ -568,7 +578,6 @@ export async function routerFlows(
 
   // Sends to a public address through the SendSpender.
   const recipient = privateKeyToAccount(generatePrivateKey()).address
-  const send = 10_000_000n
   {
     const s = await withdraw(
       r.privateAsset,

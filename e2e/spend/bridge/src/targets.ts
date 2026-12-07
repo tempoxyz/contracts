@@ -123,6 +123,9 @@ export type EarnTarget = {
   funder: Address
 }
 
+/** The private stablecoin the router flows convert into the vault asset through the pool (step 19). */
+export const routerFlowsDeposit = 100_000_000n
+
 /**
  * A ZoneRouter with Earn deposit and redeem of a private stablecoin that converts to the vault asset at
  * par through a DirectPropAMM pool, and Spend through the program's CardSpender and a SendSpender.
@@ -948,11 +951,25 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
     })
   // The router flows' own router needs the same Portal role as the Spend router; without it only
   // the router flows skip, never the private steps.
-  const flows = recordedFlows
-    ? await hostedRouterFlows(l1Public, program, stack.earn, recordedFlows)
+  const flows: { target: RouterFlowsTarget } | { skipped: string } = recordedFlows
+    ? await hostedRouterFlows(l1Public, program, stack.earn, recordedFlows).catch((error) => ({
+        skipped: `reading the recorded router failed (${String((error as Error).message ?? error).split('\n')[0]})`,
+      }))
     : { skipped: 'targets/moderato.json records no every-op router' }
+  // A role the Portal's current mode rejects only the Zone admin can swap: the run never revokes one.
+  const flowsTransition =
+    'target' in flows
+      ? Safety.routerTransition({
+          router: flows.target.router,
+          portal,
+          gatewayOpen,
+          accessEnforced,
+          accountRole: await hasRole(flows.target.router, ROLE.account),
+          gatewayRole: await hasRole(flows.target.router, ROLE.callbackGateway),
+        })
+      : undefined
   const flowGrants = async () => {
-    if (!('target' in flows)) return []
+    if (!('target' in flows) || flowsTransition) return []
     const { router } = flows.target
     if (!gatewayOpen && !(await hasRole(router, ROLE.callbackGateway)))
       return [
@@ -994,6 +1011,7 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
 
   const routerFlows = (() => {
     if (!('target' in flows)) return console.log(`    router flows: ${flows.skipped}`)
+    if (flowsTransition) return console.log(`    router flows: ${flowsTransition}`)
     const [grant] = missingFlowGrants
     if (grant)
       return console.log(
@@ -1127,8 +1145,13 @@ async function hostedRouterFlows(
     return {
       skipped: `SendSpender ${sendSpender} is not bound to the router's factory, vault and pool`,
     }
-  const [paused, admitted, atPar] = status
+  const [paused, admitted, atPar, depositLiquidity] = status
   if (paused || !atPar) return { skipped: `pool ${pool} is ${paused ? 'paused' : 'off par'}` }
+  // Later conversions pay the private stablecoin the deposit put in, so only the deposit needs liquidity.
+  if (depositLiquidity < routerFlowsDeposit)
+    return {
+      skipped: `pool ${pool} holds ${depositLiquidity} of the vault asset, short of the ${routerFlowsDeposit} the Earn deposit converts`,
+    }
   const [sendTaker, sendRecipient] = (await Promise.all([
     read(pool, poolAdmissionAbi, 'takerAllowed', [sendSpender]),
     read(pool, poolAdmissionAbi, 'recipientAllowed', [sendSpender]),
