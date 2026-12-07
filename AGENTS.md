@@ -2,9 +2,9 @@
 
 Tempo's contracts (Foundry, compiled by the solar release `solar.lock` pins) and the TypeScript
 tooling that deploys and tests them. Run `pnpm deps`, then every `forge` command from the root;
-`pnpm verify` runs the checks CI runs. Tests already enforce the domain import boundaries, immutable
-routers and card programs, vendored sources, ABIs, the proof, mutation and gas baselines, and
-documentation links. What they cannot check:
+`pnpm verify` runs CI's checks except solar-verify (`pnpm solar-verify`). Tests already enforce
+the domain import boundaries, immutable routers and card programs, vendored sources, ABIs, the
+proof, mutation and gas baselines, and documentation links. What they cannot check:
 
 - **The build is the deployment identity.** The compiler pin, `foundry.toml` remappings and settings,
   and each contract's source path feed its metadata hash and deterministic address. Change them only
