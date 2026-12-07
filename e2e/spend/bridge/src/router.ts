@@ -77,6 +77,7 @@ const vaultAbi = parseAbi([
   'function previewRedeem(uint256 earnShares) view returns (uint256)',
   'function previewWithdraw(uint256 assets) view returns (uint256)',
   'function deposit(uint256 assets, address receiver, uint256 minEarnShares) returns (uint256)',
+  'event Deposited(address indexed caller, address indexed receiver, uint256 assets, uint256 earnShares)',
 ])
 const funderAbi = parseAbi(['function fund(address token, address receiver, uint256 amount)'])
 const poolAbi = parseAbi([
@@ -103,7 +104,6 @@ type Settlement = {
   /** The outbox withdrawal fee, taken from the withdrawn token on top of the amount. */
   fee: bigint
   logs: Log[]
-  blockNumber: bigint
   callbackGas?: bigint
 }
 
@@ -127,19 +127,18 @@ export async function routerFlows(
       functionName: 'balanceOf',
       args: [cardholder.address],
     })
-  const l1Balance = (token: Address, account: Address, blockNumber?: bigint) =>
+  const l1Balance = (token: Address, account: Address) =>
     l1Public.readContract({
       address: token,
       abi: erc20Abi,
       functionName: 'balanceOf',
       args: [account],
-      ...(blockNumber === undefined ? {} : { blockNumber }),
     })
+  // Sent, then awaited by hash: a synchronous send can outlast the public RPC proxy's 1 s limit.
   const l1Write = async (account: PrivateKeyAccount, request: object) => {
-    const receipt = await t
-      .l1Wallet(account)
-      .writeContractSync({ ...request, feeToken: pathUsd } as never)
-    assert(receipt.status === 'success', `L1 transaction ${receipt.transactionHash} succeeded`)
+    const hash = await t.l1Wallet(account).writeContract({ ...request, feeToken: pathUsd } as never)
+    const receipt = await l1Public.waitForTransactionReceipt({ hash, timeout: 180_000 })
+    assert(receipt.status === 'success', `L1 transaction ${hash} succeeded`)
     return receipt
   }
   const [depositFee, bouncebackFee] = await Promise.all([
@@ -337,7 +336,6 @@ export async function routerFlows(
         withdrawal,
         processed!.args.callbackSuccess === true,
       ),
-      blockNumber: receipt.blockNumber,
     }
     if (t.l1.tracesCalls && settlement.ok) {
       const trace = (await l1Public.request({
@@ -363,10 +361,22 @@ export async function routerFlows(
     return settlement
   }
 
-  /** The change in account's token balance across the settlement's block. */
-  const moved = async (token: Address, account: Address, s: Settlement) =>
-    (await l1Balance(token, account, s.blockNumber)) -
-    (await l1Balance(token, account, s.blockNumber - 1n))
+  /**
+   * The net token the settlement's own transfers moved into account. Read from its logs, not balances,
+   * so other transfers to a shared account (testnet's pool and settlement wallet) never count.
+   */
+  const moved = (token: Address, account: Address, s: Settlement) =>
+    parseEventLogs({
+      abi: erc20Abi,
+      eventName: 'Transfer',
+      logs: s.logs.filter((log) => isAddressEqual(log.address, token)),
+    }).reduce(
+      (net, { args }) =>
+        net +
+        (isAddressEqual(args.to, account) ? args.value : 0n) -
+        (isAddressEqual(args.from, account) ? args.value : 0n),
+      0n,
+    )
   const routerEvent = (s: Settlement, eventName: 'EarnDeposit' | 'EarnRedeem' | 'Spent') => {
     const events = parseEventLogs({
       abi: artifact('ZoneRouter').abi,
@@ -421,14 +431,26 @@ export async function routerFlows(
     functionName: 'approve',
     args: [earn.vault, earnFunded],
   })
-  const l1SharesBefore = await l1Balance(earn.earnShare, cardholder.address)
-  await l1Write(cardholder, {
+  const vaultDeposit = await l1Write(cardholder, {
     address: earn.vault,
     abi: vaultAbi,
     functionName: 'deposit',
     args: [earnFunded, cardholder.address, 1n],
   })
-  const minted = (await l1Balance(earn.earnShare, cardholder.address)) - l1SharesBefore
+  // Only this deposit's shares move into the Zone, never another credit to the cardholder.
+  const deposited = parseEventLogs({
+    abi: vaultAbi,
+    eventName: 'Deposited',
+    logs: vaultDeposit.logs.filter((log) => isAddressEqual(log.address, earn.vault)),
+  })
+  assert(
+    deposited.length === 1 &&
+      isAddressEqual(deposited[0]!.args.caller, cardholder.address) &&
+      isAddressEqual(deposited[0]!.args.receiver, cardholder.address) &&
+      deposited[0]!.args.assets === earnFunded,
+    'the vault recorded the Earn position deposit',
+  )
+  const minted = deposited[0]!.args.earnShares
   const sharesStart = await zoneBalance(earn.earnShare)
   const sharesDeposit = await depositIntoZone(cardholder, earn.earnShare, minted)
   await Actions.zone.waitForTempoBlock(userZone, {
@@ -442,9 +464,10 @@ export async function routerFlows(
     `Cardholder moved ${usd(funded)} of the private stablecoin and ${usd(minted)} EarnShare into the Zone; every-op router ${r.router}`,
   )
 
-  // The pool is shared on testnet: the redeem returns the deposit less the converting send, so this
-  // run's conversions net to zero on it.
+  // The pool is shared on testnet: the redeem returns about the deposit less a send, and the
+  // converting send in step 24 converts exactly the rest, so this run's conversions net to zero on it.
   const send = 10_000_000n
+  let redeemed = 0n
 
   // Earn deposit: the private stablecoin converts to the vault asset at par, then into EarnShare.
   {
@@ -465,10 +488,7 @@ export async function routerFlows(
       event.inputAmount === amount && event.vaultAssets === amount,
       'Earn deposit: converted 1:1 at par',
     )
-    const [poolIn, poolOut] = await Promise.all([
-      moved(r.privateAsset, r.pool, s),
-      moved(earn.asset, r.pool, s),
-    ])
+    const [poolIn, poolOut] = [moved(r.privateAsset, r.pool, s), moved(earn.asset, r.pool, s)]
     assert(
       poolIn === amount && poolOut === -amount,
       'Earn deposit: the pool took the stablecoin and paid the vault asset 1:1',
@@ -517,14 +537,12 @@ export async function routerFlows(
       out === event.vaultAssets && out >= expected,
       'Earn redeem: converted 1:1 at par, at least the preview',
     )
-    const [poolIn, poolOut] = await Promise.all([
-      moved(earn.asset, r.pool, s),
-      moved(r.privateAsset, r.pool, s),
-    ])
+    const [poolIn, poolOut] = [moved(earn.asset, r.pool, s), moved(r.privateAsset, r.pool, s)]
     assert(
       poolIn === out && poolOut === -out,
       'Earn redeem: the pool took the vault asset and paid the stablecoin 1:1',
     )
+    redeemed = out
     await zoneSettles(
       r.privateAsset,
       privateBefore + out - depositFee,
@@ -539,7 +557,6 @@ export async function routerFlows(
   // Card spends through the same router: the CardSpender, as its spender, pays through Bridge's clone.
   const spend = 20_000_000n
   {
-    const paidBefore = await l1Balance(r.privateAsset, program.settlement)
     const privateBefore = await zoneBalance(r.privateAsset)
     const s = await withdraw(
       r.privateAsset,
@@ -561,7 +578,7 @@ export async function routerFlows(
       'stablecoin card spend: the CardSpender recorded a private spend paid by the router',
     )
     assert(
-      (await l1Balance(r.privateAsset, program.settlement)) - paidBefore === spend,
+      moved(r.privateAsset, program.settlement, s) === spend,
       'stablecoin card spend: settlement wallet paid',
     )
     await zoneSettles(
@@ -576,7 +593,6 @@ export async function routerFlows(
   }
   {
     const quote = await maxShares(spend)
-    const paidBefore = await l1Balance(earn.asset, program.settlement)
     const sharesBefore = await zoneBalance(earn.earnShare)
     const s = await withdraw(
       earn.earnShare,
@@ -594,7 +610,7 @@ export async function routerFlows(
       'Earn card spend: the CardSpender recorded a private spend of the shares the router used',
     )
     assert(
-      (await l1Balance(earn.asset, program.settlement)) - paidBefore === spend,
+      moved(earn.asset, program.settlement, s) === spend,
       'Earn card spend: settlement wallet paid in the vault asset',
     )
     await zoneSettles(
@@ -649,27 +665,33 @@ export async function routerFlows(
       s.ok && (await l1Balance(earn.asset, recipient)) === send,
       'Earn send: recipient paid the vault asset',
     )
-    assert((await moved(earn.asset, r.pool, s)) === 0n, 'Earn send: no conversion')
-    const quote2 = await maxShares(send)
+    assert(moved(earn.asset, r.pool, s) === 0n, 'Earn send: no conversion')
+    // The redeem's share quote rounds up, so it may return a little more than the deposit less a send.
+    const converted = routerFlowsDeposit - redeemed
+    assert(
+      converted > 0n && converted <= send,
+      'converting send: the redeem left a send to convert',
+    )
+    const quote2 = await maxShares(converted)
     const before = await l1Balance(r.privateAsset, recipient)
     const s2 = await withdraw(
       earn.earnShare,
       quote2 + change,
-      await sendData(recipient, r.privateAsset, send, earn.vault, quote2, 'send.convert'),
+      await sendData(recipient, r.privateAsset, converted, earn.vault, quote2, 'send.convert'),
       'Send, Earn converted at par',
     )
     assert(
-      s2.ok && (await l1Balance(r.privateAsset, recipient)) - before === send,
+      s2.ok && (await l1Balance(r.privateAsset, recipient)) - before === converted,
       'converting send: recipient paid the stablecoin',
     )
-    const [poolIn, poolOut] = await Promise.all([
-      moved(earn.asset, r.pool, s2),
-      moved(r.privateAsset, r.pool, s2),
-    ])
-    assert(poolIn === send && poolOut === -send, 'converting send: the pool converted 1:1 at par')
+    const [poolIn, poolOut] = [moved(earn.asset, r.pool, s2), moved(r.privateAsset, r.pool, s2)]
+    assert(
+      poolIn === converted && poolOut === -converted,
+      'converting send: the pool converted 1:1 at par',
+    )
     step(
       24,
-      `Sends from Earn: ${usd(send)} of the vault asset, and ${usd(send)} converted to the private stablecoin at par${gasNote(s2)}`,
+      `Sends from Earn: ${usd(send)} of the vault asset, and ${usd(converted)} converted to the private stablecoin at par${gasNote(s2)}`,
     )
   }
 
