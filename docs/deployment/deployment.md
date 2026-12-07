@@ -288,22 +288,10 @@ to `"verified"` once source verification succeeds. Neither file contains secrets
 profile and record together, but treat the record as complete only once `contractVerification` is
 `verified`. Never edit generated addresses into the profile or hand-copy them into E2E arguments.
 
-The record (`version: 4`) contains:
-
-- `deploymentId`, `deployer`, `owner`, and `factories`, the resolved shared factory release;
-- `deploymentIntentHash` and `componentDeploymentIntentHashes`, one hash per intent component
-  (`core`, `engine`, `zone`, `targetYield`, `boostRewards`, `zoneRouter`, `cards`, `null` when not
-  configured; a record written before a component existed omits it, and one written while profiles
-  deployed their own `ZoneRouterFactory` keeps that retired `zoneRouterFactory` hash, which owns
-  nothing);
-- `target`: the chain ID, L1 genesis hash, and each capability's external identity, such as the
-  Zone's ID, chain ID, Portal, and Messenger;
-- `addresses`, `assetDecimals`, and `deploymentBlock`, the earliest block of a deployment
-  transaction;
-- `actions`: each completed deployment step with its transaction hashes;
-- `runtimeCodeHashes` for every recorded address with code;
-- `source`: the factory deployment ID, Git commit and dirty state, Foundry version, verifier URL,
-  and per-contract source verification.
+The record ([`EarnDeploymentRecord`](../../deployments/core/record.ts)) holds `componentDeploymentIntentHashes`, one hash per intent component (`null` when not
+configured; a record written before a component existed omits it, and one written while profiles
+deployed their own `ZoneRouterFactory` keeps that retired `zoneRouterFactory` hash, which owns
+nothing).
 
 Changing intent, replacing code, or restoring state across a regenesis therefore cannot silently
 reuse stale addresses. Publication is strict: the record must contain exactly the addresses and
@@ -528,29 +516,6 @@ including one defaulted from the deployer; emergency guardian; async janitor; ev
 fee distributor) and every role a capability slice declares through `privilegedPrincipals`, such as
 the reward treasury.
 
-| Step                             | Phase      | Authority (signer)                                                                     | Owner                                                                           |
-| -------------------------------- | ---------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `deploy-engine`                  | deployment | deployer (`DEPLOYER_PRIVATE_KEY`)                                                      | [Factory-provisioned engine](../earn/modules/erc4626-engine.md#deployment)      |
-| `deploy-core`                    | deployment | deployer                                                                               | EarnShare, EarnVault, and EarnFees with the exact configuration                 |
-| `bind-core`                      | deployment | current engine owner (`DEPLOYER_PRIVATE_KEY` when it holds the role)                   | Bind EarnVault and atomically transfer the engine to the configured final owner |
-| `deploy-router`                  | deployment | deployer                                                                               | [Zones](../earn/modules/zone-router.md#deployment-and-activation)               |
-| `deploy-card-provider`           | deployment | deployer                                                                               | [Card programs](#card-programs)                                                 |
-| `deploy-card-program`            | deployment | deployer                                                                               | [Card programs](#card-programs)                                                 |
-| `deploy-zone-router`             | deployment | deployer                                                                               | [Zone router](../zone/zone-router.md#deployment)                                |
-| `deploy-merkle-distributor`      | deployment | deployer                                                                               | [Rewards](../earn/modules/rewards.md#installation)                              |
-| `validate-access`                | deployment | deployer                                                                               | [Access policy](../earn/modules/access.md#deployment-and-operations)            |
-| `deploy-contribution-controller` | deployment | deployer                                                                               | [Rewards](../earn/modules/rewards.md#installation)                              |
-| `authorize-router`               | activation | PropAMM pool owner (`DEPLOYER_PRIVATE_KEY` when it holds the role)                     | [Zones](../earn/modules/zone-router.md#deployment-and-activation)               |
-| `enable-zone-tokens`             | activation | Zone Portal administrator (`ZONE_ADMIN_PRIVATE_KEY`)                                   | [Zones](../earn/modules/zone-router.md#deployment-and-activation)               |
-| `register-zone-gateway`          | activation | Zone Portal administrator (`ZONE_ADMIN_PRIVATE_KEY`)                                   | [Zones](../earn/modules/zone-router.md#deployment-and-activation)               |
-| `authorize-zone-router`          | activation | PropAMM pool owner (`DEPLOYER_PRIVATE_KEY` when it holds the role)                     | [Zone router](../zone/zone-router.md#deployment)                                |
-| `enable-zone-router-tokens`      | activation | Zone Portal administrator (`ZONE_ADMIN_PRIVATE_KEY`)                                   | [Zone router](../zone/zone-router.md#deployment)                                |
-| `register-zone-router-gateway`   | activation | Zone Portal administrator (`ZONE_ADMIN_PRIVATE_KEY`)                                   | [Zone router](../zone/zone-router.md#deployment)                                |
-| `admit-zone-router-account`      | activation | Zone Portal administrator (`ZONE_ADMIN_PRIVATE_KEY`)                                   | [Zone router](../zone/zone-router.md#deployment)                                |
-| `enable-card-program`            | activation | Bridge `SpenderFactory` admin and governance (never configured here; always a handoff) | [Bridge deploy runbook](../spend/bridge/deploy.md#deploying-from-a-profile)     |
-| `seed-zone-router`               | activation | deployer (`DEPLOYER_PRIVATE_KEY`)                                                      | [Zone router](../zone/zone-router.md#deployment)                                |
-| `seed-engine`                    | activation | deployer (`DEPLOYER_PRIVATE_KEY`)                                                      | [Gas residue after deployment](#gas-residue-after-deployment)                   |
-
 Deployment scripts receive only `DEPLOYER_PRIVATE_KEY`; Forge never receives another authority
 key. Read-only version, build, provenance, source-verification, and formatting subprocesses receive
 no signing keys. The Foundry project's `.env` is refused, and its effective compiler configuration
@@ -577,18 +542,7 @@ an adapter may satisfy only authority it legitimately owns before invoking it ag
 Every shared contract is a release: ownerless and immutable, created once per network at its
 deterministic address, and named in that network's entry of the
 [release registry](../../deployments/core/releases.ts). `pnpm release <network>`
-([`core/release.ts`](../../deployments/core/release.ts)) deploys or reuses all of them, in this
-order:
-
-| Release             | Registry key        | Creates                                                                                                               |
-| ------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `core`              | `earn`              | The EarnVault and EarnFees implementations and the `EarnFactory` bound to them                                        |
-| `rewards`           | `rewards`           | The `EarnRewardsFactory`                                                                                              |
-| `<releaseKey>`      | `<releaseKey>`      | Each engine factory, such as `erc4626Engine`                                                                          |
-| `zoneRouterFactory` | `zoneRouterFactory` | The `ZoneRouterFactory` every profile's Zone router deploys through                                                   |
-| `sendSpender`       | `sendSpender`       | The `SendSpender` that never converts, bound to the release `ZoneRouterFactory`                                       |
-| `cardFactory`       | `cardFactory`       | The `CardFactory` bound to the release `ZoneRouterFactory`, on a network that declares Bridge's `SpenderFactory`      |
-| `tempoSpend`        | `tempoSpend`        | Bridge's "TS" handler (`SpenderTempoSpend`) for the network's Bridge `SpenderFactory`, on a network that declares one |
+([`core/release.ts`](../../deployments/core/release.ts)) deploys or reuses all of them, in the order it lists; each registry key is in `releaseKeys` of [`releases.ts`](../../deployments/core/releases.ts).
 
 Profiles never create a shared contract: `pnpm earn deploy` reads each one it uses from the registry
 and fails, naming `pnpm release`, when the network has none. A registry entry is `null` until its
@@ -647,15 +601,7 @@ Source verification passes Forge the solar build (`--compiler-version`, from
 
 ### Release entry points
 
-Each release runs one Foundry entry point with the `deploy` profile:
-[`DeployFactoryRelease`](../../script/earn/deploy/DeployFactoryRelease.s.sol) holds the core
-(`earnFactoryRelease`) and rewards (`earnRewardsFactory`) entry points, each engine factory's
-`<releaseKey>Factory` entry point lives in that engine's deploy script (for example
-`erc4626EngineFactory` in `DeployERC4626Engine`),
-[`DeployRouterRelease`](../../script/zone/deploy/DeployRouterRelease.s.sol) holds
-`zoneRouterFactory` and `sendSpender`, and
-[`DeployBridgeCards`](../../script/spend/bridge/lifecycle/DeployBridgeCards.s.sol) holds
-`cardFactory` and `tempoSpend`. Every entry point takes the expected chain ID, refuses another chain
+Each release runs one Foundry entry point with the `deploy` profile, declared in the scripts under [`script/`](../../script/). Every entry point takes the expected chain ID, refuses another chain
 or a Foundry profile other than `deploy`, and broadcasts with `DEPLOYER_PRIVATE_KEY`.
 
 Every release contract is created deterministically

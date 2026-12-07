@@ -22,8 +22,7 @@ The vault (`vault()`), its receipt token (`shareToken()`), the base asset (the v
 the receiver implementation are immutable; the EarnVault binding is set once; `maxNavAge` is nonzero.
 One engine share is one raw receipt token.
 
-The engine advertises `IEarnEngineRedeem`, `IEarnEngineAsyncRedeem`, `IEarnEngineFeeValuation`, and
-`IEarnEngineHeldDeposit`. It does not advertise `IEarnEngineExactWithdraw` or
+The engine does not advertise `IEarnEngineExactWithdraw` or
 `IEarnEngineInKindDeposit`, so the EarnVault's exact-asset withdrawal and in-kind entry revert on
 this engine.
 
@@ -39,14 +38,6 @@ minimal proxy of it per request. `sweep(token, to)` sends the receiver's whole b
 to `to`, and only the engine that deployed the implementation can call it, for every proxy.
 
 ## Valuation and freshness
-
-| Read                | Value                                                                                  |
-| ------------------- | -------------------------------------------------------------------------------------- |
-| `totalShares()`     | Receipt tokens the engine holds. Queued shares are excluded: the vault has taken them. |
-| `valueOf(s)`        | `previewRedemption(s, false)` after the vault's lagged withdrawal fee                  |
-| `totalAssets()`     | `valueOf(totalShares())`                                                               |
-| `previewRedeem(s)`  | `previewRedemption(s, true)` after the vault's instant redemption fee                  |
-| `assetsUpdatedOn()` | Read from the vault: when its NAV report was last updated                              |
 
 Active NAV is therefore the lagged redemption value, and an immediate redemption pays less than
 `valueOf` whenever the instant fee is above the withdrawal fee.
@@ -192,33 +183,9 @@ exactly what the vault paid.
 
 ## Tests
 
-Foundry, in
-[`UpshiftEngine.t.sol`](../../../test/earn/engines/upshift/UpshiftEngine.t.sol): capabilities,
-binding, access, deposit custody, valuation net of fees, NAV freshness, whitelist gating, immediate
-redemption, the queued request, settlement at the claim-time price after a gain and after a loss,
-settlement after the vault's operator already paid, blocked receivers, paused withdrawals,
-third-party top-ups, standing allowances, and a custody-conservation fuzz test against a real
-EarnVault.
-
-[`UpshiftEngineInvariant.t.sol`](../../../test/earn/engines/upshift/UpshiftEngineInvariant.t.sol)
-runs stateful invariants over deposits, immediate and queued exits, operator payouts, settlement,
-NAV reports and gains, fees, blocked receivers, and paused withdrawals: the base asset never rests
-on the engine or a settled receiver, both allowances stay at the standing unit, open claims match
-the EarnVault's open requests, the EarnVault's engine shares match the engine's receipt tokens, and
-every settlement pays its stored receiver exactly what the vault paid that request.
-[`UpshiftEngineGas.t.sol`](../../../test/earn/gas/UpshiftEngineGas.t.sol) records steady deposit,
-immediate redemption, request and settlement gas in `.gas-snapshot`, and
-[`EarnUpshiftTip20Gas.t.sol`](../../../test/spend/gas/EarnUpshiftTip20Gas.t.sol) measures the same
-paths on a real TIP-20 base asset under Tempo's hardfork in
-[`snapshots/earn-upshift-tip20.json`](../../../snapshots/earn-upshift-tip20.json), beside the
-EarnVault's cost over a mock async engine.
-
-[`EarnVaultAccountingInvariant.t.sol`](../../../test/earn/core/EarnVaultAccountingInvariant.t.sol)
-runs the shared fee and accounting model over the engine with several depositors, NAV gains and
-losses, NAV reports and active fees, as it does for the Hold and PropAMM engines; it leaves out
-exact-withdrawal actions, which the engine does not support.
-[`upshift.test.ts`](../../../deployments/modules/earn/engines/upshift.test.ts) covers the
-definition's binding inspection, deposit readiness and deposit quote.
+See [`test/earn/engines/upshift/`](../../../test/earn/engines/upshift/), [`UpshiftEngineGas.t.sol`](../../../test/earn/gas/UpshiftEngineGas.t.sol),
+[`EarnVaultAccountingInvariant.t.sol`](../../../test/earn/core/EarnVaultAccountingInvariant.t.sol), and
+[`upshift.test.ts`](../../../deployments/modules/earn/engines/upshift.test.ts).
 
 The suite runs against
 [`MockUpshiftVault`](../../../test/earn/helpers/UpshiftEngineMocks.sol), a fixture that follows the

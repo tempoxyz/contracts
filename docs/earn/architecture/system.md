@@ -306,8 +306,7 @@ keeps that reset baseline. The reopened rate matches it, so the cycle creates no
 
 When `maxManagedAssets` is nonzero, `deposit`, `depositVenueShares`, `contribute`, and
 `absorbEngineShareSurplus` revert with `MaxManagedAssetsExceeded` if managed backing would end above
-it. The operator may change it at any time; zero means unlimited, and a limit above 2^96 − 1 reverts
-with `MaxManagedAssetsTooLarge` at initialization or in `setMaxManagedAssets`. A limit below current backing
+it. The operator may change it at any time; zero means unlimited. A limit below current backing
 forces no exit; voluntary inflows stop until exits create room or the operator raises or removes
 it. Passive yield may carry backing above the limit. Redemption, exact withdrawal, async requests
 and cancellation never check it. `remainingDepositCapacity()` quotes the room left.
@@ -388,23 +387,3 @@ call; the E2E case runs against a deployed stack ([E2E environments](../../deplo
 | 14  | Invariant | [`EarnVaultInvariant.t.sol`](../../../test/earn/core/EarnVaultInvariant.t.sol): `FeeEarnVaultInvariantTest.invariant_previewNeverChargesMoreThanPositiveAccrual`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 14  | Fuzz      | [`EarnFeeMathFuzz.t.sol`](../../../test/earn/core/EarnFeeMathFuzz.t.sol): `testFuzzPreviewFeesStayWithinPositiveAccrualAndAllocateExactly`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | 14  | Unit      | [`EarnFeeMathFuzz.t.sol`](../../../test/earn/core/EarnFeeMathFuzz.t.sol): `testCarriedFixedFeesCannotExceedPositiveAccrual`, `testPreviewCapsAggregateWhenCarriedRoundingExceedsAccrual`; [`EarnVaultVenueShares.t.sol`](../../../test/earn/core/EarnVaultVenueShares.t.sol): `testExistingVenueSharesArePrincipalNotFeeableAccrual` (principal entry)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-
-## Configuration boundaries
-
-Fixed per stack:
-
-- the EarnShare, EarnVault, and `EarnFees` pairing;
-- the base asset;
-- the EarnVault implementation, engine migration mode, and distributor update delay; and
-- each engine's EarnVault, venue, and base asset.
-
-Changeable only through the named role:
-
-- the operator, through its two-step handoff;
-- the current engine, only by the operator under `OperatorEnabled` and the
-  [whole-pool migration checks](#whole-pool-engine-migration);
-- the managed-assets limit, deposit pause, and emergency seats;
-- ordinary fee configuration, prospectively;
-- the distributor, through its two-step handoff, and its protected fee item, through delayed
-  updates; and
-- global fee disablement, by the operator, only on stacks without a distributor.

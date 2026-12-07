@@ -247,45 +247,8 @@ examples):
 `BridgeProvider` turns it into the handler's `Spend`, with the program's `spenderId`; `destinationHint`
 is unused for Bridge.
 
-```solidity
-struct CardSpend {
-    address program;
-    address token;
-    uint256 amount;
-    address destination;
-    uint256 destinationHint;
-    address vault;
-    uint256 fromVault;
-    uint256 maxShares;
-    bytes32 ref;
-}
-
-struct Spend {
-    bytes32 spenderId;
-    address token;
-    uint256 amount;
-    address destination;
-    address vault;
-    uint256 fromVault;
-    uint256 maxShares;
-    bytes32 ref;
-}
-
-struct SpendData {
-    Op op; // 2 = Spend
-    address spender; // the CardSpender
-    uint128 maxInput;
-    bytes spenderData; // abi.encode(CardSpend)
-    SpendReturn zoneReturn;
-}
-
-struct SpendReturn {
-    uint256 keyIndex;
-    EncryptedDepositPayload encrypted;
-    address refundRecipient;
-    uint128 maxDepositFee;
-}
-```
+Structs: [`CardSpend`](../../../src/spend/CardSpend.sol), [`Spend`](../../../src/spend/providers/bridge/interfaces/IBridgeSpender.sol)
+and the router's `SpendData` and `SpendReturn` in [`ZoneRouter.sol`](../../../src/zone/ZoneRouter.sol).
 
 ## What each contract checks
 

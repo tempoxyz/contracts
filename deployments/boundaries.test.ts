@@ -1,0 +1,424 @@
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { dirname, join, normalize } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  parseAbi,
+  toEventSelector,
+  toEventSignature,
+  toFunctionSelector,
+  toFunctionSignature,
+  type Abi,
+  type AbiEvent,
+  type AbiFunction,
+} from 'viem'
+import { parseSync } from 'vp'
+import { describe, expect, test } from 'vitest'
+
+import * as generated from './abis/generated.js'
+
+/*
+ * Repository boundaries that used to live only in the agent guides. Each test names the rule it
+ * holds; a failure means the change crosses the boundary, not that the test needs widening.
+ */
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const tracked = (...patterns: string[]) =>
+  execFileSync('git', ['ls-files', '--', ...patterns], { cwd: root, encoding: 'utf8' })
+    .split('\n')
+    .filter(Boolean)
+const read = (path: string) => readFileSync(join(root, path), 'utf8')
+
+/**
+ * Lexes Solidity: the code with comments and string contents blanked (line breaks kept), and the
+ * path string of every import directive. Strings and comments can hide neither code nor imports.
+ */
+function lex(source: string) {
+  const unescape = (contents: string) =>
+    contents.replace(
+      /\\(?:x([\da-fA-F]{2})|u([\da-fA-F]{4})|(\r\n|[\n\r])|([\s\S]))/g,
+      (_, hex?: string, unicode?: string, newline?: string, other?: string) => {
+        if (hex || unicode) return String.fromCharCode(parseInt((hex ?? unicode)!, 16))
+        if (newline) return ''
+        return { n: '\n', r: '\r', t: '\t' }[other!] ?? other!
+      },
+    )
+  const tokens =
+    /\/\/[^\n\r]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:[^"\\\n\r]|\\[\s\S])*"|'(?:[^'\\\n\r]|\\[\s\S])*'|[A-Za-z_$][\w$]*|\s+|[\s\S]/gy
+  let code = ''
+  const paths: string[] = []
+  let importing = false
+  let previous = ''
+  for (const [token] of source.matchAll(tokens)) {
+    if (/^\s|^\/[/*]/.test(token)) {
+      code += token.replace(/[^\n\r]/g, ' ')
+      continue
+    }
+    if (token.length > 1 && (token[0] === '"' || token[0] === "'")) {
+      const contents = token.slice(1, -1)
+      if (importing) paths.push(unescape(contents))
+      code += token[0] + contents.replace(/[^\n\r]/g, ' ') + token[0]
+    } else {
+      if (token === 'import' && previous !== '.') importing = true
+      if (token === ';') importing = false
+      code += token
+    }
+    previous = token
+  }
+  return { code, paths }
+}
+const withoutComments = (source: string) => lex(source).code
+
+const remappings = [...read('foundry.toml').matchAll(/^\s*"([^"=]+)=([^"]+)",?$/gm)].map(
+  ([, from, to]) => [from!, to!] as const,
+)
+
+/** Every import of a Solidity file, resolved to a repository path. */
+function imports(file: string) {
+  return lex(read(file)).paths.map((path) => {
+    if (path.startsWith('.')) return normalize(join(dirname(file), path))
+    const mapping = remappings.find(([from]) => path.startsWith(from))
+    return normalize(mapping ? mapping[1] + path.slice(mapping[0].length) : path)
+  })
+}
+
+/** The card provider a path belongs to, its vendored code included. */
+const provider = (path: string) =>
+  /^(?:src\/spend\/providers|vendor)\/(bridge|rain)\//.exec(path)?.[1]
+
+/** Why importing the target from the file crosses a domain boundary, if it does. */
+function crossing(file: string, target: string): string | undefined {
+  if (
+    /^src\/(earn|interfaces\/earn)\//.test(file) &&
+    /^src\/(zone|spend|interfaces\/(zone|spend))\//.test(target)
+  )
+    return 'Earn imports neither the Zone router nor card spend'
+  if (
+    /^src\/(zone|interfaces\/zone)\//.test(file) &&
+    /^src\/(earn|spend|interfaces\/spend)\//.test(target)
+  )
+    return 'the Zone router imports only Earn interfaces'
+  if (
+    /^src\/(spend\/(?!providers\/)|interfaces\/spend\/)/.test(file) &&
+    /^(src\/spend\/providers|vendor)\//.test(target)
+  )
+    return 'the card spend core names no provider'
+  if (provider(file) && provider(target) && provider(file) !== provider(target))
+    return 'one provider never imports another'
+  if (/^src\/(earn|zone|interfaces)\//.test(file) && target.startsWith('vendor/'))
+    return 'vendored provider code is reachable only from its provider'
+  if (!file.startsWith('src/demo/') && target.startsWith('src/demo/'))
+    return 'demo contracts are test scaffolding, never deployed'
+  return undefined
+}
+
+describe('Solidity domain boundaries', () => {
+  test('classifies crossings', () => {
+    expect(crossing('src/earn/core/EarnVault.sol', 'src/zone/ZoneRouter.sol')).toBeDefined()
+    expect(
+      crossing('src/zone/ZoneRouter.sol', 'src/interfaces/earn/IEarnVault.sol'),
+    ).toBeUndefined()
+    expect(crossing('src/zone/ZoneRouter.sol', 'src/earn/core/EarnVault.sol')).toBeDefined()
+    expect(
+      crossing('src/spend/CardSpender.sol', 'src/spend/providers/rain/RainProvider.sol'),
+    ).toBeDefined()
+    expect(
+      crossing('src/spend/providers/rain/X.sol', 'src/spend/providers/bridge/Y.sol'),
+    ).toBeDefined()
+    expect(crossing('src/spend/providers/bridge/X.sol', 'vendor/bridge/Y.sol')).toBeUndefined()
+    expect(crossing('src/spend/providers/rain/X.sol', 'vendor/bridge/Y.sol')).toBeDefined()
+    expect(crossing('src/spend/CardSpender.sol', 'src/zone/ZoneRouter.sol')).toBeUndefined()
+    expect(crossing('src/earn/core/EarnVault.sol', 'src/demo/DemoParPool.sol')).toBeDefined()
+  })
+
+  test('finds every import directive, whatever surrounds it', () => {
+    const source = [
+      'string constant A = "import x";',
+      "import { B } from '../zone/B.sol';",
+      '// import "c.sol";',
+      'import "./D.sol" as D;',
+      'bytes constant E = hex"00"; /* import "f.sol"; */ import {G} from "g/G.sol";',
+      'string constant H = "a\\',
+      '"; import {I} from "./I\\',
+      '.sol"; uint x = y.import;',
+      '// comment\rimport "\\x2e/J\\u002esol";',
+    ].join('\n')
+    expect(lex(source).paths).toEqual(['../zone/B.sol', './D.sol', 'g/G.sol', './I.sol', './J.sol'])
+  })
+
+  test('imports flow from spend to Zone to Earn, with providers kept apart', () => {
+    const files = tracked('src/**.sol')
+    expect(files.length).toBeGreaterThan(50)
+    const problems = files.flatMap((file) =>
+      imports(file).flatMap((target) => {
+        const why = crossing(file, target)
+        return why ? [file + ' imports ' + target + ': ' + why] : []
+      }),
+    )
+    expect(problems).toEqual([])
+  })
+})
+
+test('no contract names the Zone callback senderTag outside the external interface', () => {
+  // Zones hide activity from outsiders: a contract that names the tag can emit or store it.
+  const hits = tracked('src/**.sol', ':!src/interfaces/external/**').filter((file) =>
+    /\bsenderTag\b/.test(withoutComments(read(file))),
+  )
+  expect(hits).toEqual([])
+  // Nor names it under another name: every callback leaves the tag parameter unnamed.
+  const callbacks = tracked('src/**.sol', ':!src/interfaces/**').flatMap((file) =>
+    [...withoutComments(read(file)).matchAll(/function\s+onWithdrawalReceived\s*\(([^)]*)\)/g)].map(
+      ([, params]) => file + ': ' + params!.split(',')[2]!.trim(),
+    ),
+  )
+  expect(callbacks.length).toBeGreaterThan(0)
+  expect(callbacks.filter((entry) => !entry.endsWith(': bytes32'))).toEqual([])
+})
+
+test('routers, spenders and card programs are immutable: no owner, setter, pause or upgrade', () => {
+  const administrative =
+    /^(owner|pendingOwner|transferOwnership|acceptOwnership|renounceOwnership|set[A-Z]\w*|pause|unpause|upgrade\w*|initialize|migrate\w*|grantRole|revokeRole)$/
+  const immutable: Record<string, Abi> = {
+    zoneRouterAbi: generated.zoneRouterAbi,
+    zoneRouterFactoryAbi: generated.zoneRouterFactoryAbi,
+    sendSpenderAbi: generated.sendSpenderAbi,
+    earnRouterAbi: generated.earnRouterAbi,
+    cardFactoryAbi: generated.cardFactoryAbi,
+    cardSpenderAbi: generated.cardSpenderAbi,
+    bridgeProviderAbi: generated.bridgeProviderAbi,
+  }
+  const found = Object.entries(immutable).flatMap(([name, abi]) =>
+    abi.flatMap((item) =>
+      item.type === 'function' && administrative.test(item.name) ? [name + '.' + item.name] : [],
+    ),
+  )
+  expect(found).toEqual([])
+  // The ABIs above miss contracts with no generated ABI, so also read every router and spend source.
+  const declared = tracked('src/zone/**.sol', 'src/spend/**.sol', 'src/earn/router/**.sol')
+    .filter((file) => !/\/I[A-Z]\w*\.sol$/.test(file))
+    .flatMap((file) => {
+      const source = withoutComments(read(file))
+      const functions = [
+        ...source.matchAll(/function\s+(\w+)\s*\([^)]*\)[^{;]*\b(external|public)\b/g),
+      ]
+        .filter(([, name]) => administrative.test(name!))
+        .map(([, name]) => file + ' ' + name)
+      const bases = [...source.matchAll(/\b(?:abstract\s+)?contract\s+\w+\s+is\s+([^{]+)\{/g)]
+        .filter(([, list]) =>
+          /\b(Ownable|Pausable|UUPS|AccessControl|Initializable)\w*/.test(list!),
+        )
+        .map(([, list]) => file + ' is ' + list!.trim())
+      return [...functions, ...bases]
+    })
+  expect(declared).toEqual([])
+})
+
+test('the EarnVault proxy implementation has no upgrade entrypoint', () => {
+  const names = (generated.earnVaultAbi as Abi).flatMap((item) =>
+    item.type === 'function' ? [item.name] : [],
+  )
+  expect(names.filter((name) => /upgrade|proxiable/i.test(name))).toEqual([])
+})
+
+/**
+ * Hand-written fragments (functions, events, errors) of this repository's own ABIs, which drift from the build. The baseline
+ * holds those that predate this check; remove an entry by importing the ABI from
+ * '@tempoxyz/contracts/abis' instead. Generic ERC-20 and ownership reads are not ours alone.
+ */
+const handWrittenBaseline = new Set([
+  'deployments/modules/zone-router/inspection.ts PROVIDER()',
+  'deployments/modules/zone-router/inspection.ts ROUTER_FACTORY()',
+  'deployments/modules/zone-router/inspection.ts convertVault()',
+  'deployments/modules/zone-router/inspection.ts customerId()',
+  'deployments/modules/zone-router/inspection.ts isDeployed(address)',
+  'deployments/modules/zone-router/inspection.ts pool()',
+  'deployments/modules/zone-router/seeds.ts convertAsset()',
+  'deployments/modules/zone-router/seeds.ts parToken()',
+  'e2e/spend/bridge/src/router.ts deposit(uint256,address,uint256)',
+  'e2e/spend/bridge/src/router.ts event Deposited(address,address,uint256,uint256)',
+  'e2e/spend/bridge/src/router.ts fund(address,address,uint256)',
+  'e2e/spend/bridge/src/run.ts deposit(uint256,address,uint256)',
+  'e2e/spend/bridge/src/run.ts fund(address,address,uint256)',
+  'e2e/spend/bridge/src/support.ts event CardSpent(bytes32,address,address,address,uint256,uint256,uint256,bool)',
+  'e2e/spend/bridge/src/support.ts event InputSpent(bytes32,address,uint256,uint256)',
+  'e2e/spend/bridge/src/support.ts spend((address,address,uint256,address,uint256,address,uint256,uint256,bytes32))',
+  'e2e/spend/bridge/src/targets-provenance.ts CLONE()',
+  'e2e/spend/bridge/src/targets-provenance.ts FACTORY()',
+  'e2e/spend/bridge/src/targets-provenance.ts PAYOUT_TARGET()',
+  'e2e/spend/bridge/src/targets-provenance.ts PROVIDER()',
+  'e2e/spend/bridge/src/targets-provenance.ts ROUTER_FACTORY()',
+  'e2e/spend/bridge/src/targets-provenance.ts SPENDER_ID()',
+  'e2e/spend/bridge/src/targets-provenance.ts isDeployed(address)',
+  'e2e/spend/bridge/src/targets-provenance.ts portal()',
+  'e2e/spend/bridge/src/targets-provenance.ts predict(bytes32,address)',
+  'e2e/spend/src/run.ts deposit(uint256,address,uint256)',
+  'e2e/spend/src/run.ts error DestinationNotAuthorized(address)',
+  'e2e/spend/src/run.ts event InputSpent(bytes32,address,uint256,uint256)',
+  'e2e/spend/src/run.ts event Spent(address,address,uint256,uint256,bytes32)',
+  'e2e/spend/src/run.ts spend((address,address,uint256,address,uint256,address,uint256,uint256,bytes32))',
+])
+
+/** An ABI item's identity: its selector or topic, with a readable label. */
+function identify(item: Abi[number]): [string, string] | undefined {
+  if (item.type === 'function') return [toFunctionSelector(item), toFunctionSignature(item)]
+  if (item.type === 'event') return [toEventSelector(item), 'event ' + toEventSignature(item)]
+  if (item.type === 'error') {
+    const asFunction = {
+      ...item,
+      type: 'function',
+      outputs: [],
+      stateMutability: 'view',
+    } as AbiFunction
+    return [toFunctionSelector(asFunction), 'error ' + toFunctionSignature(asFunction)]
+  }
+  return undefined
+}
+
+test('TypeScript imports this repository ABIs rather than hand-writing them', () => {
+  const generic = new Set<string>([
+    ...[
+      'owner()',
+      'paused()',
+      'treasury()',
+      'transfer(address,uint256)',
+      'approve(address,uint256)',
+      'transferFrom(address,address,uint256)',
+      'balanceOf(address)',
+      'allowance(address,address)',
+      'previewRedeem(uint256)',
+      'previewWithdraw(uint256)',
+    ].map((signature) => toFunctionSelector('function ' + signature)),
+    ...[
+      'Transfer(address indexed,address indexed,uint256)',
+      'Approval(address indexed,address indexed,uint256)',
+    ].map((signature) => toEventSelector(parseAbi(['event ' + signature])[0] as AbiEvent)),
+  ])
+  const ours = new Map<string, string>()
+  for (const [name, abi] of Object.entries(generated)) {
+    if (!Array.isArray(abi) || /Script|bridgeSpenderFactory/.test(name)) continue
+    for (const item of abi as Abi) {
+      const id = identify(item)
+      if (id && !generic.has(id[0])) ours.set(id[0], id[1])
+    }
+  }
+  const named = new Set([...ours.values()].map((label) => label.replace(/\(.*$/, '')))
+  const found = new Set<string>()
+  for (const file of tracked('*.ts', ':!deployments/abis/**', ':!*.test.ts')) {
+    const fragments = [
+      ...read(file).matchAll(/['"\x60]((?:function|event|error|struct)\s+\w+[^'"\x60]*)['"\x60]/g),
+    ].map(([, fragment]) => fragment!.replace(/\s+/g, ' ').trim())
+    // Only the structs that parse, so one broken struct string hides no fragment.
+    let structs: string[] = []
+    for (let pending = fragments.filter((f) => f.startsWith('struct ')), grew = true; grew;) {
+      grew = false
+      for (const struct of pending) {
+        try {
+          parseAbi([...structs, struct, 'function probe()'])
+        } catch {
+          continue
+        }
+        structs = [...structs, struct]
+        pending = pending.filter((other) => other !== struct)
+        grew = true
+      }
+    }
+    for (const fragment of fragments) {
+      if (fragment.startsWith('struct ')) continue
+      let item: Abi[number] | undefined
+      try {
+        item = (parseAbi([...structs, fragment]) as Abi).find(
+          (entry) => entry.type !== 'constructor',
+        )
+      } catch {
+        continue
+      }
+      const id = item && identify(item)
+      if (!id) continue
+      // A copy with our selector, or with our name and drifted parameters.
+      const name = ours.get(id[0]) ?? (named.has(id[1].replace(/\(.*$/, '')) ? id[1] : undefined)
+      if (name) found.add(file + ' ' + name)
+    }
+  }
+  // Object-form items, as pasted from generated.ts: matched by kind and name.
+  for (const file of tracked('*.ts', ':!deployments/abis/**', ':!*.test.ts')) {
+    type Node = { type?: string; [key: string]: unknown }
+    /** A constant string, seen through `as const`, `satisfies` and plain template literals. */
+    const text = (node: unknown): string | undefined => {
+      const { type, value, expression, expressions, quasis } = (node ?? {}) as Node
+      if (type === 'Literal') return typeof value === 'string' ? value : undefined
+      if (type === 'TemplateLiteral' && (expressions as unknown[]).length === 0)
+        return (quasis as { value: { cooked: string } }[])[0]!.value.cooked
+      if (
+        /^(TSAsExpression|TSSatisfiesExpression|TSNonNullExpression|ParenthesizedExpression)$/.test(
+          type ?? '',
+        )
+      )
+        return text(expression)
+      return undefined
+    }
+    const visit = (node: unknown): void => {
+      if (Array.isArray(node)) return node.forEach(visit)
+      if (!node || typeof node !== 'object') return
+      const { type, properties } = node as Node
+      if (type === 'ObjectExpression') {
+        const keys = new Map<string, string>()
+        for (const property of properties as Node[]) {
+          if (property.type !== 'Property') continue
+          const { type: kind, name } = property.key as Node
+          const key = property.computed
+            ? text(property.key)
+            : kind === 'Identifier'
+              ? (name as string)
+              : text(property.key)
+          const value = text(property.value)
+          if (key && value) keys.set(key, value)
+        }
+        const item = keys.get('type')
+        const label = (item === 'function' ? '' : item + ' ') + keys.get('name')
+        if (/^(function|event|error)$/.test(item ?? '') && named.has(label))
+          found.add(file + ' ' + label + ' (object)')
+      }
+      for (const child of Object.values(node)) if (child && typeof child === 'object') visit(child)
+    }
+    visit(parseSync(file, read(file)).program)
+  }
+  expect([...found].filter((entry) => !handWrittenBaseline.has(entry)).sort()).toEqual([])
+  expect([...handWrittenBaseline].filter((entry) => !found.has(entry)).sort()).toEqual([])
+})
+
+test('agent guidance is the one root AGENTS.md, kept short', () => {
+  // An ablation found nested guides and a longer root changed no outcome or made agents worse:
+  // put a rule in a test, or in the docs page that owns the behavior, instead.
+  expect(tracked('AGENTS.md', '**/AGENTS.md', 'CLAUDE.md', '**/CLAUDE.md')).toEqual(['AGENTS.md'])
+  expect(Buffer.byteLength(read('AGENTS.md'))).toBeLessThanOrEqual(2_500)
+})
+
+/**
+ * Accepted mutation survivors per contract. Accepting a survivor instead of killing it with a test
+ * is a review decision, so growing a count means editing this table; lower it when survivors die.
+ */
+const acceptedSurvivors: Record<string, number> = {
+  CardSpender: 1,
+  ERC4626Engine: 2,
+  EarnFeeMath: 7,
+  EarnFees: 23,
+  EarnRewardsFactory: 2,
+  EarnVault: 19,
+  PropAMMEngine: 2,
+  RainProvider: 3,
+  SingleZoneEarnRouter: 6,
+  SpenderTempoSpend: 4,
+  UpshiftEngine: 3,
+  VedaEngine: 6,
+  VedaForwardingSolver: 3,
+  ZoneRouter: 4,
+}
+
+test('accepted mutation survivors change only with this table', () => {
+  const { survivors } = JSON.parse(read('test/mutation-survivors.json')) as {
+    survivors: { contract: string }[]
+  }
+  const counts: Record<string, number> = {}
+  for (const { contract } of survivors) counts[contract] = (counts[contract] ?? 0) + 1
+  expect(counts).toEqual(acceptedSurvivors)
+})

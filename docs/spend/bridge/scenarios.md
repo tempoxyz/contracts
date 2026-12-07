@@ -13,22 +13,7 @@ are decisions for the Tempo handler ([`design.md`](design.md#decisions)).
 
 ## Purchases
 
-| Scenario                                  | Situation                              | Expected                              |
-| ----------------------------------------- | -------------------------------------- | ------------------------------------- |
-| `purchase_captureSettlesExactAmount`      | $42.50 grocery auth and capture        | Charged once, settlement +$42.50      |
-| `purchase_reversalReturnsHold`            | Merchant cancels before capture        | Full hold returned                    |
-| `purchase_expiryReleasesHold`             | Uncaptured auth reaches 7 days         | Hold returned, not before expiry      |
-| `purchase_partialCaptureReturnsRemainder` | $100 auth, $60 capture                 | $40 returned                          |
-| `purchase_multipleCaptures`               | Split shipment: $30 then $50           | Charged $80                           |
-| `restaurant_tipWithinHold`                | $50 auth holds $60, $58 capture        | Charged $58, $2 returned              |
-| `restaurant_tipBeyondHoldPullsDifference` | $65 capture on a $60 hold              | Extra $5 pulled                       |
-| `overcapture_withoutFunds_reserveCovers`  | $1,100 capture, $200 left              | Reserve pays $300, cardholder owes it |
-| `hotel_incrementalAuthorization`          | $200 lodging auth, +$150, $320 capture | 31-day window, charged $320           |
-| `fuelPump_preauthorizationThenActual`     | $1 pump auth, $47.23 capture           | $100 hold, charged $47.23             |
-| `crossBorder_feePulledWithPrincipal`      | $110 with a 1.5% fee                   | $111.65 in one pull                   |
-| `atm_withdrawalWithFee`                   | $200 plus a $3 fee                     | Charged $203                          |
-| `forceCapture_withoutAuthorization`       | Offline capture, no auth               | Pulled at capture                     |
-| `forceCapture_withoutFunds_reserveCovers` | Offline capture on an empty wallet     | Reserve pays, cardholder owes         |
+See [`CardScenarios.sol`](../../../test/spend/bridge/e2e/CardScenarios.sol).
 
 ## Refunds and disputes
 

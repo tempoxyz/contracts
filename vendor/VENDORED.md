@@ -47,9 +47,8 @@ tests and E2E runs.
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
 | `rain/`   | Rain's verified sources on Polygon (chain 137), from [Sourcify](https://sourcify.dev), with their original paths, OpenZeppelin 4.8 files included | `RainCollateral` [`0x31EBf70312f488D0bdAc374b340f0D01dBf153B5`](https://polygonscan.com/address/0x31EBf70312f488D0bdAc374b340f0D01dBf153B5#code), `RainCollateralController` [`0x5d5Cef756412045617415FC78D510003238EAfFd`](https://polygonscan.com/address/0x5d5Cef756412045617415FC78D510003238EAfFd#code), `RainCollateralFactory` (with `RainCollateralBeacon`) [`0x389c6f04D39fF038cC99F94BcE338D2f5Eb64a67`](https://polygonscan.com/address/0x389c6f04D39fF038cC99F94BcE338D2f5Eb64a67#code) | Unlicense (Rain); MIT (OpenZeppelin) |
 
-Sourcify reports an exact creation and runtime match for all three. They compile with solc 0.8.17,
-optimizer off, EVM version london. [`script/spend/rain/build-fixture.sh`](../script/spend/rain/build-fixture.sh)
-builds them with those settings into `test/spend/rain/fixtures/rain.json`; with `--verify` it checks each
+Sourcify reports an exact creation and runtime match for all three. [`script/spend/rain/build-fixture.sh`](../script/spend/rain/build-fixture.sh)
+builds them into `test/spend/rain/fixtures/rain.json`; with `--verify` it checks each
 build against Polygon's deployed bytecode, which it matches apart from the CBOR metadata hashes
 (they hash source paths). Rain may run newer versions on other chains, such as its real-time
 funding contracts, which are not public. Local modifications: none.
@@ -60,8 +59,7 @@ funding contracts, which are not public. Local modifications: none.
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ----------------- |
 | `tempo-zones/src/runtime` | [tempoxyz/tempo](https://github.com/tempoxyz/tempo) `crates/zones/contracts/src/runtime/{interfaces,libraries}` and `tempo/{ZonePortal,ZoneMessenger,Verifier}.sol` (Zones moved into the Tempo monorepo; tempoxyz/zones is archived at `d62366c`) | `ce9998460dad466d0d36c05c971c988dc7e67582` | MIT or Apache-2.0 |
 
-`lib/tempo-std` (installed by `scripts/solidity-deps.sh` from `foundry.lock`) is pinned to
-`96f882963ce3b0e0abc7ec2b41d03d42457877bb`, the revision the vendored Zones contracts compile against.
+`lib/tempo-std` (installed by `scripts/solidity-deps.sh` from `foundry.lock`) is the revision the vendored Zones contracts compile against.
 
 Tempo Earn is not vendored: card spend imports `src/earn/` by relative path. The
 E2E runs (`e2e/spend/`) and `script/spend/bridge/smoke.sh` read the L1 and Zone images and the TIP-1091

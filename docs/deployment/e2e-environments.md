@@ -5,12 +5,6 @@ runner. Hosted availability and troubleshooting are in the
 [hosted environments runbook](hosted-environments.md), and latency measurements in
 [benchmarks](benchmarks.md).
 
-| Environment                                 | Command                           | Stack                                             | Purpose                                 |
-| ------------------------------------------- | --------------------------------- | ------------------------------------------------- | --------------------------------------- |
-| `local`                                     | `pnpm e2e:local`                  | disposable chains and stack from `localnet/`      | deterministic full L1 + Zone validation |
-| each hosted network (`moderato`, `mainnet`) | `pnpm e2e:profile <profile.json>` | one deployed profile                              | hosted public and private validation    |
-| `devnet`                                    | `pnpm e2e:devnet`                 | a fresh localnet stack on an existing L1 and Zone | Zone protocol acceptance on a devnet    |
-
 Hosted E2E has one environment per [hosted network](hosted-environments.md#adding-a-hosted-network)
 and always runs against one deployed profile: `e2e/harness/hosted.ts` builds the run's `EarnStack`
 from the profile, its generated `deployment.json`, an optional `fixture.json`, and live reads
@@ -33,15 +27,6 @@ Per-engine behavior lives in `e2e/engines/<kind>/engine.ts`, whose folder names 
 engine registry's kinds. Hosted test-fixture tooling is in `e2e/fixtures/`; the runner,
 environments, selection, and context are in `e2e/harness/`, with shared helpers in
 `e2e/harness/support/`. The harness imports a module only to discover it.
-
-```bash
-pnpm e2e:local -- --list       # every case ID, group, and description
-pnpm e2e:local -- --case public-withdraw-exact-third-party
-pnpm e2e:local -- --variant veda --all
-pnpm e2e:local -- --variant all --launch
-pnpm e2e:profile profiles/<profile-id>/profile.json --group zone
-pnpm e2e:profile profiles/<profile-id>/profile.json --launch
-```
 
 A run takes at most one selector:
 
@@ -260,16 +245,7 @@ hold the `Account` role. A relative `--out` resolves from the directory the comm
 checkout needs what a local run needs ([development](../development/README.md)).
 
 After deploying, it writes one file per value to `--out`, each holding the bare value without a
-trailing newline:
-
-| File                   | Value                                                 |
-| ---------------------- | ----------------------------------------------------- |
-| `earn-input-token`     | the router's private input stablecoin                 |
-| `earn-funding-helper`  | the `DemoStablecoinFunder` that mints the input token |
-| `earn-token`           | the EarnShare                                         |
-| `earn-vault`           | the EarnVault                                         |
-| `earn-router`          | the Zone router                                       |
-| `earn-source-revision` | the Earn commit that deployed the stack               |
+trailing newline, named in `outputFiles` of [`localnet/src/devnet.ts`](../../localnet/src/devnet.ts).
 
 `e2e/harness/workflows-contract.test.ts` pins both entry points, the `zone` group, these files, and
 the run result's case `id` and `status`. Changing them, or the inputs above, is a breaking change for

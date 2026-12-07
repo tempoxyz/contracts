@@ -16,10 +16,6 @@ allowance for its immutable venue, set once (reset to zero first, for USDT-style
 Tempo charges every zero-to-nonzero allowance as a new storage slot; it holds no base asset between
 calls.
 
-The constructor `ERC4626Engine(vault, owner, nameOverride, symbolOverride)` takes the base asset and
-share decimals from the vault and reverts `EmptyMetadata` when the effective name or symbol (the
-override, or else the vault's own) is empty.
-
 Venue requirements:
 
 - `vault.asset()` must equal `EarnVault.asset()`;
@@ -87,13 +83,5 @@ venue must be dedicated or gated and reviewed against the
 
 ## Tests
 
-- Foundry, under [`test/earn/engines/erc4626/`](../../../test/earn/engines/erc4626/): the engine, the factory,
-  and a composition invariant suite.
-- Fork: [`ERC4626EngineFork.t.sol`](../../../test/earn/engines/erc4626/ERC4626EngineFork.t.sol) runs the
-  live mainnet EarnVault, and this checkout's engine and EarnVault, over the real Morpho Vault V2,
-  including an in-kind entry ([mainnet fork](../../development/README.md#mainnet-fork)).
-- E2E: `erc4626` is the default local variant (`pnpm e2e:local`), so every shared case runs over it.
-  `public-deposit-existing-venue-shares` (requires `inKindDeposit`) covers in-kind entry, and the
-  local fixture adds a fee wrapper over the venue for
-  [`migration-morpho-fee-wrapper-to-private-earn`](migration.md#wrapped-positions). On a persistent
-  chain the fixture venue holds locked seed liquidity instead.
+See [`test/earn/engines/erc4626/`](../../../test/earn/engines/erc4626/), including the
+[mainnet fork](../../development/README.md#mainnet-fork) test, and the E2E `erc4626` local variant.

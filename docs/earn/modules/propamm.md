@@ -16,22 +16,8 @@ an exact base quantity, and exact withdrawals sell enough base to deliver the re
 amount. Exits follow the normal measured-balance
 [sequence](../architecture/flows.md#direct-public-redemption-and-exact-withdrawal).
 
-The constructor `PropAMMEngine(pool, owner, maxOracleAge, customerId)` reads the base token, quote
-token, and oracle from the pool and fixes them with `maxOracleAge` and `customerId` (the pool route
-that carries the engine's rounding credit). It reverts `InvalidConfiguration` unless the pool, both
-tokens, and the oracle have code, the tokens differ, `maxOracleAge` and `customerId` are nonzero,
-and the base-token decimals and the price-scale exponent `baseDecimals + oracleDecimals -
-quoteDecimals` each fit in 0–77. Engine shares use the base token's decimals (`shareScale`), and
-valuation divides by `priceScale = 10 ** exponent`. The oracle address and its decimals are pinned;
-a pool oracle change is never adopted.
-
-Beyond the shared engine contract it exposes `baseToken`, `pool`, `priceOracle`, `maxOracleAge`,
-`priceScale`, `customerId`, `oracleObservationTime`, and `liquidityStatus()`, which returns
-`(paused, admitted, idleCash, venueCash, venueBase)`: the pool pause flag, whether the pool admits
-the engine as taker and recipient and resolves it to itself, and the quote balance held by the
-engine and the quote and base inventory held by the pool. Onchain metadata is `PropAMM Engine` /
-`propAMM-engine`, so EarnFactory names the EarnShare `PropAMM Engine (Earn)` / `propAMM-engineE`. A
-stack's `contracts.venue` is the base token; `engine.pool()` is the pool.
+The oracle address and its decimals are pinned; a pool oracle change is never adopted. A stack's
+`contracts.venue` is the base token; `engine.pool()` is the pool.
 
 Capabilities: immediate redeem with a bound, exact withdrawal, and fee valuation. There is no in-kind
 entry or async redemption, the engine has no setters for its venue bindings, and it has no dust
@@ -122,20 +108,9 @@ force an exit.
 
 ## Tests
 
-```bash
-forge test --match-path 'test/earn/engines/propamm/*'
-pnpm --filter @tempoxyz/contracts abis:check
-pnpm e2e:local -- --variant propamm --all
-```
-
-Foundry (`PropAMMEngine.t.sol`, and `PropAMMIntegration.t.sol` against the pinned pool) covers
-future and zero prices, oracle replacement, fee-on-transfer tokens, reentrancy and mid-trade reads,
-decimal configurations, the two freshness windows, rounding credit, donations and quarantined
-surplus, illiquidity, revoked admission, pause and recipient blocks,
-price-anchor discontinuity, and repeated tiny round trips.
-[`PropAMMEngineFork.t.sol`](../../../test/earn/engines/propamm/PropAMMEngineFork.t.sol) runs the live
-mainnet EarnVault through its real pool, after checking the pool admits the engine and holds
-inventory for the test's trades ([mainnet fork](../../development/README.md#mainnet-fork)).
+See [`test/earn/engines/propamm/`](../../../test/earn/engines/propamm/), including
+[`PropAMMEngineFork.t.sol`](../../../test/earn/engines/propamm/PropAMMEngineFork.t.sol) against the
+live mainnet EarnVault ([mainnet fork](../../development/README.md#mainnet-fork)).
 
 The `propamm` local variant runs every shared E2E case its capabilities allow over the pinned pool,
 a disposable 6-decimal base token, an always-fresh oracle, and a recipient registry
@@ -162,18 +137,7 @@ Building and testing Earn never needs the PropAMM source repository.
 contract, and compiler of that build.
 
 To move the pin, change `commit` in `source.json` and regenerate the fixture with
-[`update.sh`](../../../test/earn/fixtures/propamm/update.sh), which needs Git, Foundry, and `jq`; the source
-repository is public, so no GitHub credentials are needed:
-
-```bash
-test/earn/fixtures/propamm/update.sh                             # fetch the pinned commit anonymously over HTTPS
-test/earn/fixtures/propamm/update.sh ../tempo-propamm            # or build a clean checkout already at that commit
-test/earn/fixtures/propamm/update.sh --check [../tempo-propamm]  # fail on any difference, rewriting nothing
-```
-
-The `PropAMM fixture` job in the Verify workflow runs the `--check` form, without a token, for every
-pull request, including those from forks, and `main`
-([CI](../../development/README.md#continuous-integration)).
+[`update.sh`](../../../test/earn/fixtures/propamm/update.sh) (usage in its header; `--check` is what CI runs).
 
 ## Review
 

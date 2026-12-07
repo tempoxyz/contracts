@@ -3,7 +3,7 @@
 `localnet/` starts a disposable Tempo L1 and Zone in Docker, deploys Earn onto them through the
 shared profile lifecycle, and hands the running environment to a consumer: local E2E, and downstream localnet consumers. This page owns its
 API and the constraints behind it; [development](README.md#local-tempo-and-zone) has the
-commands, and the [localnet guide](../../localnet/AGENTS.md) the package rules. Exact image and
+commands. Exact image and
 protocol versions are owned by `localnet/src/config.ts` and `localnet/fixtures/runtime-lock.json`.
 Deploying onto an existing devnet instead is documented in
 [existing devnet chains](../deployment/e2e-environments.md#existing-devnet-chains).
@@ -20,19 +20,11 @@ deposits, and the Outbox queues withdrawals back to L1.
 
 ## Consumer API
 
-`localnet/src/index.ts`, the `localnet` workspace package's entry, exports the `Deployment`,
-`Environment`, `Foundry`, and `Devnet` namespaces, `localEngines`, `defaultEngineKind`, and
-`localStack`. A consumer calls `Environment.run(options)`:
+A consumer calls `Environment.run(options)`, typed in `localnet/src/environment.ts`:
 
-| Option           | Meaning                                                                                                                                                                      |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `consumer`       | Required name, printed when the environment is ready.                                                                                                                        |
-| `ready`          | Required `async (environment) => result`. The containers stop and the run directory is removed when it settles, so the environment is valid only inside it.                  |
-| `engineKind`     | The [engine kind](../earn/integrations/engines.md) whose venue fixtures to deploy; `erc4626` by default. With `earnProfile`, it must match the profile's kind or be omitted. |
-| `access`         | `'tip403-whitelist'` (default) or `'open'` EarnShare for the default profile. Not allowed with `earnProfile`, which defines its own access.                                  |
-| `earnProfile`    | An authored `EarnDeploymentProfile` to deploy instead of the default ([profiles](#profiles-and-the-shared-lifecycle)).                                                       |
-| `sameAssetRoute` | Also deploy a PATHUSD stack with a pool-less router (off by default).                                                                                                        |
-| `containers`     | `{ name?, labels? }`: name the containers `<name>.l1` and `<name>.zone` and label the L1 container (Prool does not expose Zone container labels).                            |
+| Option  | Meaning                                                                                                                                                     |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ready` | Required `async (environment) => result`. The containers stop and the run directory is removed when it settles, so the environment is valid only inside it. |
 
 `ready(environment)` receives:
 
@@ -42,10 +34,6 @@ deposits, and the Outbox queues withdrawals back to L1.
   `zoneAdministrator` is the L1 genesis Zone Factory owner, which enables Portal tokens, admits
   accounts, registers gateways, and holds the `setAccessMode`/`setGatewayMode` switches in
   `zonePortalAbi`, for consumer-specific setup.
-- `deployment`: `Deployment.State`, with the chain, Zone, and Portal identity, the base asset and
-  fixtures, the primary stack's contracts and `earnRouter` (present only when its profile configures
-  one), `earnProfile` (the localized profile that was deployed), `engineFixtures`, and
-  `sameAssetRoute` when requested.
 - `l1 { image, rpcUrl }` and `zone { image, publicRpcUrl, rpcUrl }`, where `zone.rpcUrl` is the
   authenticated private RPC.
 
@@ -68,19 +56,10 @@ policy-membership transactions, and its EarnShare is enabled and mirrored before
 
 ## Localnet layer
 
-`localnet/src/layer.ts` exports `earn(options)`, a v0 layer for `@tempoxyz/localnet`, as the
-repository root's `./localnet` export. The root package (`tempo-contracts`) is not published, so a consumer
-links a checkout of this repository under a dependency name of its choice. The layer accepts `access`,
-`earnProfile`, `engineKind`, and `sameAssetRoute` and runs `Environment.run` with them. `up({ runId })`
-resolves inside `ready`; `down()` or the run's abort signal releases it, which stops the containers.
-The containers are named `tempo-localnet.<runId>.{l1,zone}`, and the L1 container carries the
-`tempo.localnet.run=<runId>` and `tempo.localnet.layer=earn` labels.
-
-The layer writes two manifest sections:
-
-- `network`: `l1 { chainId, rpcUrl, wsUrl }`, `zones[]` with one `{ id, chainId, portal, rpcUrl,
-  privateRpcUrl }` (public and private RPC), the run's `accounts`, and `images { l1, zone }`.
-- `earn`: `{ version: 1, deployment }`, the `Deployment.State` with bigints as decimal strings.
+`localnet/src/layer.ts` exports `earn(options)`, a v0 layer for `@tempoxyz/localnet`. The root package
+(`tempo-contracts`) is not published, so a consumer links a checkout of this repository under a
+dependency name of its choice. Its `network` and `earn` manifest sections are typed in
+`localnet/src/layer.ts`.
 
 A consumer needs everything a local run needs: this checkout, its `pnpm install`, Foundry, and Docker.
 Localnet installs Earn's pinned Solidity dependencies on first use; Prool supplies only containers.
@@ -144,11 +123,7 @@ checked before any chain write and again before certifying the deployment. Dispo
 
 `pnpm deps` runs the [dependency installer](../../scripts/solidity-deps.sh), which builds solar,
 Earn's Solidity compiler invoked by Forge, in a temporary directory. It writes `install-receipt.json`
-with the requested source revision and executable SHA-256 only after Cargo succeeds. It reuses an
-existing compiler only when that receipt matches its pin and executable bytes. Missing or mismatched
-receipts trigger a fresh pinned rebuild; a failed build preserves the previous installation.
-The temporary build replaces the previous installation only after success, with rollback if that
-replacement fails.
+with the requested source revision and executable SHA-256 only after Cargo succeeds.
 
 Devnet bootstrap rebuilds an unreceipted or changed compiler before resolving credentials, then
 requires the matching receipt. In the directory selected by `--out`, `earn-source-revision` identifies
@@ -211,8 +186,7 @@ between deployed runtime and independently rebuilt source.
   EIP-2935 history account installed, and the content is copied directly into each L1 container.
   Never use a shared on-disk genesis path; app and E2E environments may start concurrently. The
   unpatched dev genesis makes Zone `submitBatch` revert with `InvalidTempoBlockNumber`.
-- Both images are pinned by immutable digest in `localnet/fixtures/runtime-lock.json`, which
-  `Environment.run` checks, with the runtime fixture's hash, at import. Docker pulls the L1 image
+- Both images are pinned by digest in `localnet/fixtures/runtime-lock.json`. Docker pulls the L1 image
   only when it is missing; Prool re-pulls the Zone image by that digest at each start. The lock
   binds the image pair to TIP-1091, the Zone protocol revision, and its nine-field
   `ZoneFactory.zones` metadata response. Upgrade the L1
@@ -306,8 +280,6 @@ source review and rebuild, and both private Bridge legs must still pass on the r
   already-correct role is left alone. Consumers changing modes through
   `environment.accounts.zoneAdministrator` must reconcile router admission for the new mode.
   Inspect hosted Portal admission and gateway policy independently, not from disposable defaults.
-- The router's `onWithdrawalReceived` callback takes six arguments
-  `(zoneId, sourcePortal, senderTag, token, amount, data)`, part of the locked protocol ABI.
 - Setup and E2E progress print as numbered trees. Successful Forge output is buffered into receipt
   summaries; raw Forge output is shown, delimited, only on failure.
 

@@ -195,11 +195,7 @@ value without a liquidity dependency.
 
 Allocations are calculated in asset terms first. Each fee carries its sub-unit remainder in
 `EarnFees` storage per configuration and slot, so checkpoint cadence cannot erase or increase fees
-through rounding. A configuration's five remainders share one storage slot, which keeps a marker
-bit once a remainder is carried, so the slot stays nonzero while the configuration can still
-accrue. Waiving clears the slot, since a waived configuration never accrues again. Each remainder
-stays within a small multiple of `BPS_DENOMINATOR` (the cap never raises their sum), far inside its
-packed field; a value that would not fit reverts rather than truncating. The aggregate converts to
+through rounding. The aggregate converts to
 EarnShare once, and each nonzero allocation receives its proportional share rounded down, except
 the last nonzero allocation in configured order (the excess fee follows the fixed fees), which
 receives the rounding residual.
@@ -248,14 +244,8 @@ treated as non-expiring. `setFeeConfig` and `executeDistributorFeeUpdate` revert
 ## Claims
 
 A checkpoint increases `claimableEarnShares(recipient)`; the recipient then calls
-`EarnFees.claim(to, earnShares)`. Only the recorded recipient can spend its ledger, and `to` cannot
-be zero, `EarnFees`, or the EarnVault. Removing a recipient affects only future accrual; earned
+`EarnFees.claim(to, earnShares)`. Removing a recipient affects only future accrual; earned
 EarnShare stays claimable.
-
-Each recipient's ledger and the total are stored one above their value once first credited, so a
-full claim leaves both slots nonzero. The next checkpoint, paid by whoever deposits or exits,
-rewrites them instead of creating new slots (Tempo charges 250,000 gas for each slot first written
-nonzero).
 
 Recipients are never called during accrual, so a blocked or reverting recipient cannot stop
 deposits, exits, contributions, or other recipients; only its own claim fails. Claimed and unclaimed

@@ -100,14 +100,7 @@ The [card spend threat model](../../threat-models/card-spend.md#accepted-risks) 
 
 ## Evidence
 
-- [`test/spend/rain/unit/`](../../../test/spend/rain/unit/): public spends into a cardholder's collateral
-  from stablecoin and Earn; refusals for another cardholder's collateral, one handed over while another
-  admin remains (including one the previous owner added before the handover), a collateral the factory
-  did not create, the beacon, a wrong or out-of-range index and an
-  unaccepted token; private settlement into the pooled collateral and refusal of a cardholder's own,
-  even one handed to the program, asked with no payer; pooled collateral closed to public spends; the
-  program reporting no pause; Rain's payment, refund, replay, expiry and
-  liquidation against its real controller. The core's own checks run without Rain in
+- [`test/spend/rain/unit/`](../../../test/spend/rain/unit/), and the core's own checks, which run without Rain, in
   [`test/spend/core/`](../../../test/spend/core/).
 - [`e2e/spend`](../../../e2e/spend/) (`pnpm e2e:cards -- --earn`), on a disposable Tempo L1 and Zone:
   public spends with an access key, from stablecoin and Earn (one L1 transaction, about 490 ms to the

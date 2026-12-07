@@ -133,7 +133,7 @@ New files:
 | File                                       | Contents                                                                                                                                 |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/earn/engines/<kind>/<Name>Engine.sol` | The engine and any periphery contracts                                                                                                   |
-| `test/earn/engines/<kind>/*.t.sol`         | Foundry tests ([test guide](../../../test/earn/AGENTS.md))                                                                               |
+| `test/earn/engines/<kind>/*.t.sol`         | Foundry tests                                                                                                                            |
 | `deployments/modules/engines/<kind>.ts`    | One `defineEngine` ([fields](#definition-fields))                                                                                        |
 | `localnet/src/earn/engines/<kind>.ts`      | Its `LocalEngine` ([fields](#localnet-and-e2e))                                                                                          |
 | `localnet/script/DeployLocal<Kind>.s.sol`  | Contract `DeployLocal<Kind>Script is FixtureScript`, one `broadcast` function per fixture; local fixture contracts go in `localnet/src/` |

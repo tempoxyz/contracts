@@ -134,17 +134,8 @@ path.
 
 `parPrice()` is `10 ** decimals` of the pool oracle, read once at construction: DirectPropAMM keeps its
 oracle's decimals fixed, and a price that no longer matched would only make the zero-tolerance swap
-revert. With equal token units it is the only price at which input converts to identical output. For
-each conversion the router:
-
-1. selects the direction from the flow and the immutable pair;
-2. records its output balance and, for a redemption, its vault-asset input balance;
-3. relies on the standing maximum pool allowance set at construction;
-4. calls `swapExactInput` with `minAmountOut = amountIn`, the current block as deadline, `actionId` as
-   the trade ID, `parPrice()` as the expected price, zero tolerance, and no minimum observation time;
-5. takes `amountOut` from the measured output-balance delta and requires `amountOut == amountIn`; and
-6. requires its input balance to return to the operation baseline: a redemption checks its vault-asset
-   input right after the swap, and a deposit's private-asset input is checked when the callback ends.
+revert. With equal token units it is the only price at which input converts to identical output. For each conversion the router follows `_swap` in
+[`SingleZoneEarnRouter.sol`](../../../src/earn/router/SingleZoneEarnRouter.sol).
 
 There are no partial fills. A paused pool, revoked admission or redirected recipient, an off-par or
 (by the pool's own window) stale oracle report, or insufficient inventory reverts the callback and
@@ -319,23 +310,13 @@ administrator or pool owner key.
 
 ## Tests
 
-- Foundry, under [`test/earn/router/`](../../../test/earn/router/): callback authentication and flows
-  (`SingleZoneEarnRouter.t.sol`), par conversion including off-par and stale-oracle rejection
-  (`SingleZoneEarnRouterConversion.t.sol`), custody and residual balances
-  (`SingleZoneEarnRouterCustody.t.sol`), the same-asset mode (`SingleZoneEarnRouterSameAsset.t.sol`),
-  and callback ABI fuzzing (`SingleZoneEarnRouterAbiFuzz.t.sol`, repeated over brutalized memory on
-  pull requests that change `src/`).
-- E2E, in [`e2e/modules/zone`](../../../e2e/modules/zone/module.ts) (group `zone`, cases requiring the
-  `privateRouting` capability): `zone-lifecycle-swapped`, `zone-third-party-recipient`,
-  `zone-swap-slippage-bounces`, the protected-policy cases `zone-ineligible-private-transfer-blocked`
-  and `zone-ineligible-private-deposit-bounces`, and the migration cases in
-  [existing vault migration](migration.md). Every local stack runs a conversion router over the
-  DirectPropAMM fixture ([localnet PropAMM fixtures](../../development/localnet.md#propamm-fixtures));
-  localnet's optional same-asset route deploys a second, pool-less router for consumers.
-- Unit tests: Zone discovery and the `--skip-zone` and RPC-selection rules
-  ([`outputs.test.ts`](../../../deployments/modules/earn/zone-router/outputs.test.ts)), and the pool-owner,
-  rebalance-controller, and threshold-1 Safe authority adapters
-  ([`authority.test.ts`](../../../deployments/modules/authority.test.ts)).
+- Foundry: [`test/earn/router/`](../../../test/earn/router/).
+- E2E: [`e2e/modules/zone`](../../../e2e/modules/zone/module.ts) (group `zone`, cases requiring the
+  `privateRouting` capability). Every local stack runs a conversion router over the DirectPropAMM fixture
+  ([localnet PropAMM fixtures](../../development/localnet.md#propamm-fixtures)); localnet's optional
+  same-asset route deploys a second, pool-less router for consumers.
+- Unit: [`outputs.test.ts`](../../../deployments/modules/earn/zone-router/outputs.test.ts) and
+  [`authority.test.ts`](../../../deployments/modules/authority.test.ts).
 
 ## Go-live checklist
 

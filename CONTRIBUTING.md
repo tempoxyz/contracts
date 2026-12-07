@@ -7,27 +7,16 @@ an issue or pull request.
 ## Set up
 
 Install the tools in the [toolchain](docs/development/README.md#toolchain): Foundry at the pinned version,
-Node.js 22, and pnpm 11. Local end-to-end runs also need Docker.
+Node.js, and pnpm. Local end-to-end runs also need Docker.
 
-```bash
-git clone https://github.com/tempoxyz/contracts
-cd contracts
-pnpm install
-pnpm deps   # Solidity dependencies at the foundry.lock revisions, and the solar compiler
-```
+Clone, then run `pnpm install` and `pnpm deps` ([get started](README.md#get-started)).
 
 The clone needs no private access: Solidity dependencies are public repositories, and contract tests
 and local stacks deploy a committed [DirectPropAMM fixture](docs/earn/modules/propamm.md#pinned-directpropamm-fixture).
 
 ## Work on one area
 
-| Area                                                                  | Commands                                                                               |
-| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Earn contracts ([`src/earn/`](src/earn/), [`test/earn/`](test/earn/)) | `pnpm test:contracts`, or `forge test --match-path <path> -vvv`                        |
-| Deployment tooling ([`deployments/`](deployments/))                   | `pnpm --filter @tempoxyz/contracts test --run`, `check`, and `typecheck`               |
-| Local end-to-end ([`e2e/`](e2e/), [`localnet/`](localnet/)), Docker   | `pnpm e2e:local`                                                                       |
-| Zone router ([`src/zone/`](src/zone/), [`test/zone/`](test/zone/))    | `forge test --match-path 'test/zone/**'`; see [src/zone/AGENTS.md](src/zone/AGENTS.md) |
-| Card spend ([`src/spend/`](src/spend/), [`test/spend/`](test/spend/)) | `FOUNDRY_PROFILE=spend forge test`; see [src/spend/AGENTS.md](src/spend/AGENTS.md)     |
+Commands: the scripts in [`package.json`](package.json).
 
 The local commands need no credentials.
 The [test map](docs/development/README.md#test-map) shows where existing coverage lives, and
@@ -35,10 +24,7 @@ The [test map](docs/development/README.md#test-map) shows where existing coverag
 
 ## Before you open a pull request
 
-1. Run `pnpm verify`. It runs formatting, lint, the contract build, size check, and tests, the ABI
-   and gas snapshots, TypeScript checks and tests, and the documentation link check.
-   CI adds the symbolic proofs, the PropAMM fixture rebuild, and local E2E
-   ([required checks](docs/development/README.md#required-checks)).
+1. Run `pnpm verify` ([required checks](docs/development/README.md#required-checks)).
 2. Update the one page that owns the behavior you changed; the
    [documentation index](docs/README.md) names it. Document current behavior
    only.
@@ -48,9 +34,7 @@ The [test map](docs/development/README.md#test-map) shows where existing coverag
 
 ## Continuous integration
 
-Pull requests run the secretless verification, security scan, and local end-to-end workflows
-described in [continuous integration](docs/development/README.md#continuous-integration), and a pull
-request from a fork can pass every required check. A change to `test/earn/fixtures/propamm/` from a fork fails CI until a maintainer re-verifies it from a branch in
+CI is described in [continuous integration](docs/development/README.md#continuous-integration). A change to `test/earn/fixtures/propamm/` from a fork fails CI until a maintainer re-verifies it from a branch in
 this repository.
 
 ## Commits and pull requests

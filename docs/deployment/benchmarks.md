@@ -91,9 +91,3 @@ group and 10 samples. A manual dispatch may choose the profile, group, and sampl
 receive no secrets; private and all runs receive only `TEMPO_API_KEY`, which authenticates Tempo
 API's Zone RPC. Runs share the `hosted-contracts-moderato` concurrency group, which queues rather
 than replaces pending runs.
-
-```bash
-gh workflow run e2e-benchmarks.yml --repo tempoxyz/contracts --ref main -f group=all -f samples=10
-gh run list --repo tempoxyz/contracts --workflow e2e-benchmarks.yml --limit 1
-gh run download <run-id> --repo tempoxyz/contracts --name earn-e2e-benchmarks-<environment>-<group>-<run-id>
-```

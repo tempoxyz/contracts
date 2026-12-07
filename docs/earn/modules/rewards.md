@@ -53,14 +53,6 @@ not Merkle reward registration.
 [`EarnContributionController`](../../../src/earn/rewards/EarnContributionController.sol) is immutable to one
 EarnVault and its base asset and uses `Ownable2Step` ownership.
 
-| Function                                                       | Authority             | Behavior                                                   |
-| -------------------------------------------------------------- | --------------------- | ---------------------------------------------------------- |
-| `fund(funder, requestedAssets, maxEarnShareSupply)`            | Owner                 | Best-effort pull and contribution; a failed leg funds zero |
-| `fundBatchExact(funders, requestedAssets, maxEarnShareSupply)` | Owner                 | All-or-nothing contribution from two or more funders       |
-| `executeFunding(...)`                                          | The controller itself | `fund`'s isolated leg                                      |
-| `setActive(active)`                                            | Owner                 | Stops or resumes funding                                   |
-| `transferOwnership` / `acceptOwnership`                        | Owner / pending owner | Two-step ownership                                         |
-
 The funder keeps custody and approves the controller; there is no escrow or guaranteed-funding
 layer, because rewards are additive and contractually operated. Each funding call first checkpoints
 pending fees and requires the fee-inclusive EarnShare supply to be nonzero and at most
@@ -86,11 +78,7 @@ Providers can always call `EarnVault.contribute` directly.
 [`EarnMerkleRewardDistributor`](../../../src/earn/rewards/EarnMerkleRewardDistributor.sol) is immutable to
 one EarnVault, its base asset and EarnShare, a treasury, a nonzero campaign ID, and a future claim
 deadline. It pays only EarnShare. Leaves are cumulative and domain-separated by chain, distributor,
-campaign, leaf index, recipient, and cumulative amount (leaf version 2, reported by `leafVersion()`):
-
-```text
-keccak256(keccak256(abi.encode(chainId, distributor, campaignId, index, recipient, cumulativeEarnShares)))
-```
+campaign, leaf index, recipient, and cumulative amount (leaf version 2, reported by `leafVersion()`; the leaf is `leaf()` in the contract).
 
 Payouts are recorded per leaf index, not per recipient: `cumulativePaid(index)` holds what the index
 has received, and two indexes share one storage slot (index `2k` in the low 128 bits, `2k + 1` in the
@@ -106,16 +94,6 @@ Distributors deployed before leaf version 2 (those from the first rewards factor
 earlier leaf without an index, `abi.encode(chainId, distributor, campaignId, recipient,
 cumulativeEarnShares)`, record payouts per recipient, and have no `leafVersion()`, which lets
 offchain code tell the two apart.
-
-| Function                                                                                              | Authority             | Behavior                                                                                                                                               |
-| ----------------------------------------------------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `fundAndPublishRoot(settlementId, expectedVersion, funder, assets, minEarnShares, root, total, hash)` | Owner                 | Refuse the previous settlement ID, compare-and-set the root version, deposit with a mint floor, publish a fully funded root, and log the settlement ID |
-| `publishRoot(expectedVersion, root, total, statementHash)`                                            | Owner                 | Compare-and-set a fully funded cumulative root and its reconciliation hash                                                                             |
-| `claim(index, recipient, cumulativeAmount, proof)`                                                    | Anyone                | Pay the leaf's recipient the index's newly owed cumulative difference                                                                                  |
-| `pushBatch(version, indexes, recipients, amounts, multiproof, flags)`                                 | Anyone                | Verify the whole batch, then push each cumulative delta, skipping failed transfers                                                                     |
-| `setPaused(paused)`                                                                                   | Owner                 | Stop or resume funding, pushes, and claims; while paused, a new root may only restate the same total                                                   |
-| `returnUnspent()`                                                                                     | Anyone after deadline | Send the remaining EarnShare to the immutable treasury                                                                                                 |
-| `transferOwnership` / `acceptOwnership`                                                               | Owner / pending owner | Two-step ownership; renunciation is disabled                                                                                                           |
 
 Each interval starts from a cumulative statement computed by Tempo API. When the distributor's
 unreserved EarnShare covers the new liability, the owner calls `publishRoot`; otherwise
@@ -223,9 +201,6 @@ need not share one hash.
 
 - Controller `fund` reverts `Inactive` while paused, and otherwise records zero for a failed leg,
   including `EarnShareSupplyOutOfBounds`; `fundBatchExact` reverts on any failure.
-- The distributor reverts `Paused`, `ClaimsExpired`, `StaleRootVersion`,
-  `SettlementAlreadyConsumed`, `EntitlementTooLarge`, `InsufficientFunding`, `RootTotalDecreased`, or
-  `PausedLiabilityIncrease` rather than publishing an unsafe root.
 - Contributions benefit whoever holds active EarnShare when they are recognized; there is no
   time-weighted or per-user attribution, and direct permissionless contributions have no supply
   bound.
@@ -239,11 +214,5 @@ distributor's EarnShare, treasury, campaign ID, deadline, and funder allowance. 
 root-version replay protection, recipient deferral and recovery, pause behavior, and post-deadline
 treasury return.
 
-Foundry tests in [`test/earn/rewards/`](../../../test/earn/rewards/) cover both contracts and the factory;
-[`EarnMerkleRewardDistributorInvariant.t.sol`](../../../test/earn/rewards/EarnMerkleRewardDistributorInvariant.t.sol)
-checks, across root updates, claims, and batches that repeat an index, that each payout is exactly its
-index's unpaid entitlement and that the balance covers the unpaid total. In E2E,
-[`rewards-controller`](../../../e2e/modules/rewards/module.ts) (group `rewards`) runs on any stack
-with a contribution controller, `fees-waterfall` shows contributed growth following the configured
-fee waterfall, and `access-ineligible-contributor-does-not-earn` shows an ineligible contributor
-receives no position.
+See [`test/earn/rewards/`](../../../test/earn/rewards/), including the invariant suite, and
+[`e2e/modules/rewards`](../../../e2e/modules/rewards/module.ts) (group `rewards`).
