@@ -311,8 +311,11 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
   const text = (node: unknown): string | undefined => {
     const { type, value, expression, expressions, quasis } = (node ?? {}) as Node
     if (type === 'Literal') return typeof value === 'string' ? value : undefined
-    if (type === 'TemplateLiteral' && (expressions as unknown[]).length === 0)
-      return (quasis as { value: { cooked: string } }[])[0]!.value.cooked
+    if (type === 'TemplateLiteral' && (expressions as unknown[]).length === 0) {
+      // A tagged template with an invalid escape has no cooked value.
+      const { cooked } = (quasis as { value: { cooked: string | null } }[])[0]!.value
+      return cooked ?? undefined
+    }
     if (
       /^(TSAsExpression|TSSatisfiesExpression|TSNonNullExpression|ParenthesizedExpression)$/.test(
         type ?? '',
