@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, test, vi } from 'vitest'
 
 import { main } from './cli.js'
+import { parseArguments } from './cli-arguments.js'
 import { loadEarnProfile, loadEarnProfileBundle, loadEarnProfileForEnvironment } from './bundle.js'
 import {
   componentDeploymentIntentHashes,
@@ -14,6 +15,43 @@ import {
 import { loadPendingDeployment, savePendingDeployment } from './pending.js'
 
 describe('earn CLI', () => {
+  test('help shows only the requested command and distinguishes a deposit quote from a broadcast', async () => {
+    async function help(command: string) {
+      const output = { log: vi.fn(), warn: vi.fn() }
+      await main([command, '--help'], output)
+      return String(output.log.mock.calls[0]![0]).trim().split('\n')
+    }
+    const plan = await help('plan')
+    expect(plan).toHaveLength(1)
+    expect(plan[0]).toContain('pnpm earn plan <profile.json>')
+    expect(plan[0]).not.toContain('--watch')
+    expect((await help('deploy'))[0]).toContain('--watch')
+    expect((await help('status'))[0]).not.toContain('--rpc-url')
+    const deposit = await help('deposit')
+    expect(deposit).toHaveLength(2)
+    expect(deposit[0]).not.toMatch(/--broadcast|--skip-/)
+    expect(deposit[1]).toContain('--broadcast')
+    expect(deposit[1]).toContain('--skip-zone')
+
+    // Parse both forms without opening a profile or invoking any deployment action.
+    for (const command of ['plan', 'status', 'deploy', 'verify', 'deposit'] as const) {
+      for (const line of await help(command)) {
+        for (const form of [line, line.replace(/\[[^\]]*\]/g, '')]) {
+          const args = form
+            .split('pnpm earn ')[1]!
+            .replaceAll('[', '')
+            .replaceAll(']', '')
+            .replace(/<bps>|<amount>/g, '1')
+            .replace(/<[^>]+>/g, 'missing-profile.json')
+            .trim()
+            .split(/\s+/)
+          expect(args.slice(0, 2)).toEqual([command, 'missing-profile.json'])
+          expect(() => parseArguments(command, args.slice(2))).not.toThrow()
+        }
+      }
+    }
+  })
+
   // An unset shell variable must fail instead of silently defaulting the receiver to the depositor.
   test('rejects an empty option value', async () => {
     await expect(

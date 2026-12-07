@@ -13,20 +13,10 @@ manifest. Local E2E consumes the typed localnet state directly.
 
 ## Cases and selection
 
-Each capability is one module folder, [`e2e/modules/<group>/`](../../e2e/modules/), whose folder
-name is its cases' group (`access`, `controls`, `fees`, `public`, `rewards`, `veda`, `zone`). Its
-`module.ts` exports `cases` and may export `launchFeatures` (the launch features it owns),
-`benchmark` (its part in the [latency benchmark](benchmarks.md)), `validate` (read-only checks of
-what its cases assume, run before any case signs), and `integrity` (state every case must restore).
-The Zone module's checks cover the router's flows, custody, allowances, conversion readiness, and
-pool admission. The harness discovers every folder, so adding a module means adding its folder and
-nothing else. Cases model one externally meaningful interaction: reusable actions contain
-transaction mechanics, and cases own setup, assertions, and the coverage they declare.
-
-Per-engine behavior lives in `e2e/engines/<kind>/engine.ts`, whose folder names must equal the
-engine registry's kinds. Hosted test-fixture tooling is in `e2e/fixtures/`; the runner,
-environments, selection, and context are in `e2e/harness/`, with shared helpers in
-`e2e/harness/support/`. The harness imports a module only to discover it.
+Run `pnpm e2e:local -- --list` to print case IDs, groups and descriptions without starting a
+network. Each [module folder](../../e2e/modules/) is a group; the [registry](../../e2e/harness/modules.ts)
+discovers its cases. A case owns the setup and assertions for one user interaction; shared actions
+perform the transactions.
 
 A run takes at most one selector:
 

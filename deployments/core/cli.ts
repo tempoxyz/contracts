@@ -2,17 +2,16 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
 
 import { formatUnits } from 'viem'
 
 import { capabilityCommands } from '../../deployments/modules/commands.js'
 import {
-  capabilityModules,
   deploymentStep,
   provenSigners,
   type EarnDeploymentActionId,
 } from '../../deployments/modules/index.js'
+import { isCommand, lifecycleUsage, parseArguments, type Command } from './cli-arguments.js'
 import { deployEarnProfile, verifyEarnProfile } from './deploy.js'
 import type { InspectionReport } from '../../deployments/modules/module.js'
 import { depositEarnProfile, type ProfileDepositResult } from './deposit.js'
@@ -34,20 +33,12 @@ import {
   resolveProfilePath,
 } from './bundle.js'
 
-/** `verify --skip-<flag>` for each module's live check of an external chain. */
-const skipLiveFlags = capabilityModules.flatMap((module) =>
-  module.liveCheck ? [module.liveCheck.flag] : [],
-)
+function usage(command?: Command) {
+  const lines = lifecycleUsage(command)
+  if (!command) lines.push(...capabilityCommands.map(({ usage }) => usage.replace('Usage: ', '')))
+  return `Usage: ${lines.join('\n       ')}`
+}
 
-const usage =
-  'Usage: pnpm earn <plan|deploy|status|verify|deposit> <profile.json> [--trusted-identity <path>] [--rpc-url <url>] [--watch] [--json]\n' +
-  '       pnpm earn deploy <profile.json> [--resubmit-verification] [--rpc-url <url>] [--json]\n' +
-  `       pnpm earn verify <profile.json> ${skipLiveFlags.map((flag) => `[--skip-${flag}]`).join(' ')} [--resubmit-verification] [--rpc-url <url>] [--json]\n` +
-  `       pnpm earn deposit <profile.json> --assets <amount> ${skipLiveFlags.map((flag) => `[--skip-${flag}]`).join(' ')}` +
-  ' [--account <address>] [--receiver <address>] [--slippage-bps <bps>] [--broadcast] [--rpc-url <url>] [--json]\n' +
-  capabilityCommands.map((command) => `       ${command.usage.replace('Usage: ', '')}`).join('\n')
-
-type Command = 'deploy' | 'deposit' | 'plan' | 'status' | 'verify'
 type Output = Pick<Console, 'log' | 'warn'>
 
 /** Testable CLI boundary for the shared profile lifecycle and guarded operational helpers. */
@@ -64,12 +55,12 @@ export async function main(
     return
   }
   if (help) {
-    output.log(usage)
+    output.log(usage(isCommand(argv[0]) ? argv[0] : undefined))
     return
   }
 
   const [command, input, ...rawArguments] = argv
-  if (!input || !isCommand(command)) throw new Error(usage)
+  if (!input || !isCommand(command)) throw new Error(usage())
   const options = parseArguments(command, rawArguments)
 
   const trustedIdentity = options.trustedIdentity
@@ -275,66 +266,6 @@ export async function main(
   }
 }
 
-function parseArguments(command: Command, args: string[]) {
-  const { values } = parseArgs({
-    args,
-    options: {
-      'rpc-url': { type: 'string' },
-      'trusted-identity': { type: 'string' },
-      watch: { type: 'boolean', default: false },
-      'resubmit-verification': { type: 'boolean', default: false },
-      json: { type: 'boolean', default: false },
-      account: { type: 'string' },
-      assets: { type: 'string' },
-      broadcast: { type: 'boolean', default: false },
-      receiver: { type: 'string' },
-      'slippage-bps': { type: 'string' },
-      ...Object.fromEntries(
-        skipLiveFlags.map((flag) => [`skip-${flag}`, { type: 'boolean', default: false } as const]),
-      ),
-    },
-  })
-  // An empty value (for example an unset shell variable) must not read as an omitted option.
-  for (const [flag, value] of Object.entries(values))
-    if (value === '') throw new Error(`--${flag} requires a value`)
-  const { 'rpc-url': rpcUrl, watch, json, account, assets, broadcast, receiver } = values
-  const slippage = values['slippage-bps']
-  const slippageBps = slippage === undefined ? undefined : Number(slippage)
-  if (
-    slippageBps !== undefined &&
-    (!Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps >= 10_000)
-  )
-    throw new Error('--slippage-bps must be an integer from 0 through 9999')
-  if (command !== 'deploy' && command !== 'verify' && values['resubmit-verification'])
-    throw new Error('--resubmit-verification is supported only by deploy or verify')
-  if (command !== 'deploy' && watch) throw new Error('--watch is supported only by deploy')
-  if (
-    command !== 'deposit' &&
-    (account || assets || broadcast || receiver || slippageBps !== undefined)
-  ) {
-    throw new Error('Deposit flags are supported only by deposit')
-  }
-  if (command === 'deposit' && !assets) throw new Error('--assets is required by deposit')
-  const skipLive = skipLiveFlags.filter(
-    (flag) => (values as Record<string, unknown>)[`skip-${flag}`],
-  )
-  if (skipLive.length > 0 && command !== 'verify' && !(command === 'deposit' && broadcast))
-    throw new Error(`--skip-${skipLive[0]} is supported only by verify or deposit --broadcast`)
-  return {
-    account,
-    assets,
-    broadcast,
-    receiver,
-    resubmit: values['resubmit-verification'],
-    rpcUrl,
-    skipLive,
-    slippageBps,
-    watch,
-    json,
-    trustedIdentity: values['trusted-identity'],
-  }
-}
-
 function print(
   value: Record<string, unknown> | ProfileDepositResult,
   json: boolean,
@@ -431,16 +362,6 @@ function print(
     return
   }
   output.log(JSON.stringify(value, null, 2))
-}
-
-function isCommand(value: string | undefined): value is Command {
-  return (
-    value === 'deploy' ||
-    value === 'deposit' ||
-    value === 'plan' ||
-    value === 'status' ||
-    value === 'verify'
-  )
 }
 
 if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {

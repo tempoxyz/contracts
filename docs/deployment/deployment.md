@@ -23,18 +23,12 @@ pnpm earn status profiles/e2e-moderato/profile.json
 pnpm earn verify profiles/e2e-moderato/profile.json
 ```
 
-| Command   | What it does                                                                                                                                                             | Flags                                                                                                               |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `plan`    | Prints the planned actions. With an RPC, it labels a privileged action `authority` only after read-only calls prove the configured signer holds it; otherwise `handoff`. | `--rpc-url`, `--json`                                                                                               |
-| `deploy`  | Reconciles the profile until it completes or reaches an external authority ([lifecycle](#lifecycle)).                                                                    | `--rpc-url`, `--json`, `--watch` (rechecks every 15 seconds until the handoff completes), `--resubmit-verification` |
-| `status`  | Reads the record or pending state without chain reads: `not-started`, `in-progress`, `deployed`, `verification-pending`, or `complete`.                                  | `--json`                                                                                                            |
-| `verify`  | Rechecks a completed record against the live chain without a signer; read-only unless verifier repair is requested ([rechecking](#rechecking-deployed-profiles)).        | `--rpc-url`, `--json`, `--skip-zone`, `--resubmit-verification`                                                     |
-| `deposit` | Quotes, and with `--broadcast` submits, a user deposit into the deployed stack.                                                                                          | see below                                                                                                           |
-| `access`  | Reads or changes one member of a protected profile's TIP-403 whitelist ([access](../earn/modules/access.md#deployment-and-operations)).                                  | `--earn-file <profile.json> <status\|add\|remove> <address>`                                                        |
-
-`plan`, `deploy`, `status`, `verify`, and `deposit` also accept `--trusted-identity <path>`
-for an independently reviewed historical deployment identity
-([releases](#releases)).
+Use `pnpm earn <command> --help` for that command’s accepted flags. `plan` uses read-only RPC
+calls to distinguish actions the configured signer can perform from handoffs; `status` reads the
+local record or pending state without contacting the chain. Use `--watch` on `deploy` to wait for an
+external authority, or [verify](#rechecking-deployed-profiles) to recheck a completed deployment.
+For historical deployments, see [reviewed release identities](#releases); for policy membership,
+see [access operations](../earn/modules/access.md#deployment-and-operations).
 
 Every command loads only the ignored `.env.<profile-id>` beside the `profiles/` directory that holds
 the profile (the repository root for this repository's own;
