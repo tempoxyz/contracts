@@ -143,7 +143,8 @@ Moderato uses the card program and Spend router the `e2e-moderato` profile deplo
 program's settlement, program wallet and refund recipient from `e2e/spend/bridge/targets/moderato.json`.
 That file also records the every-op ZoneRouter and SendSpender for the router flows, deployed once with
 `script/spend/bridge/ZoneE2ERouter.s.sol` and admitted on the pool by its owner; the run checks both
-on chain and skips the router flows, naming the missing step, when either is not ready. It never
+on chain and skips the router flows, naming the missing step, when either is not ready. The Zone
+administrator grants that router's Portal role, never the run, even with `--admit`. It never
 refunds from the program wallet, pauses the shared pool or closes Zone 3, so those flows run locally only.
 It reads `TEMPO_API_KEY` and `CARDHOLDER_PRIVATE_KEY` from
 `e2e/spend/bridge/.env.moderato` (see `.env.example`), and the optional

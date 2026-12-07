@@ -952,11 +952,14 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
   // The router flows' own router needs the same Portal role as the Spend router; without it only
   // the router flows skip, never the private steps.
   const flows: { target: RouterFlowsTarget } | { skipped: string } = recordedFlows
-    ? await hostedRouterFlows(l1Public, program, stack.earn, recordedFlows).catch((error) => ({
-        skipped: `reading the recorded router failed (${String((error as Error).message ?? error).split('\n')[0]})`,
-      }))
+    ? await hostedRouterFlows(l1Public, program, portal, stack.earn, recordedFlows).catch(
+        (error) => ({
+          skipped: `reading the recorded router failed (${String((error as Error).message ?? error).split('\n')[0]})`,
+        }),
+      )
     : { skipped: 'targets/moderato.json records no every-op router' }
-  // A role the Portal's current mode rejects only the Zone admin can swap: the run never revokes one.
+  // The Zone administrator owns the router flows' router's Portal role: the run only reports a missing
+  // one, even with --admit, and never revokes one the current mode rejects.
   const flowsTransition =
     'target' in flows
       ? Safety.routerTransition({
@@ -991,15 +994,15 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
   }
   let { blocked, grants } = await plan()
   let missingFlowGrants = await flowGrants()
-  if ((grants.length > 0 || missingFlowGrants.length > 0) && options.admit) {
+  if (grants.length > 0 && options.admit) {
     const administrator = await zoneAdministrator(
       l1Public,
       l1Wallet,
       portal,
       required(env, 'ZONE_ADMIN_PRIVATE_KEY', 'moderato') as Hex,
     )
-    await administrator.send([...grants, ...missingFlowGrants])
-    for (const grant of [...grants, ...missingFlowGrants])
+    await administrator.send(grants)
+    for (const grant of grants)
       console.log(`    granted: ${grant.functionName}(${grant.account}, true) on portal ${portal}`)
     ;({ blocked, grants } = await plan())
     missingFlowGrants = await flowGrants()
@@ -1015,7 +1018,7 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
     const [grant] = missingFlowGrants
     if (grant)
       return console.log(
-        `    router flows: ${grant.what}: the Zone ${moderato.zone.id} admin must call ${grant.functionName}(${grant.account}, true) on portal ${portal} (or rerun with --admit and ZONE_ADMIN_PRIVATE_KEY)`,
+        `    router flows: ${grant.what}: the Zone ${moderato.zone.id} admin must call ${grant.functionName}(${grant.account}, true) on portal ${portal}`,
       )
     return flows.target
   })()
@@ -1066,6 +1069,7 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
 const poolAdmissionAbi = parseAbi([
   'function takerAllowed(address taker) view returns (bool)',
   'function recipientAllowed(address recipient) view returns (bool)',
+  'function resolveRecipient(address recipient) view returns (address)',
 ])
 
 /**
@@ -1076,6 +1080,7 @@ const poolAdmissionAbi = parseAbi([
 async function hostedRouterFlows(
   l1Public: PublicClient,
   program: Program,
+  portal: Address,
   earn: EarnTarget,
   recorded: { router: Address; sendSpender: Address },
 ): Promise<{ target: RouterFlowsTarget } | { skipped: string }> {
@@ -1152,13 +1157,18 @@ async function hostedRouterFlows(
     return {
       skipped: `pool ${pool} holds ${depositLiquidity} of the vault asset, short of the ${routerFlowsDeposit} the Earn deposit converts`,
     }
-  const [sendTaker, sendRecipient] = (await Promise.all([
+  const [sendTaker, sendRecipient, sendResolved, privateEnabled] = (await Promise.all([
     read(pool, poolAdmissionAbi, 'takerAllowed', [sendSpender]),
     read(pool, poolAdmissionAbi, 'recipientAllowed', [sendSpender]),
-  ])) as [boolean, boolean]
-  if (!admitted || !sendTaker || !sendRecipient)
+    read(pool, poolAdmissionAbi, 'resolveRecipient', [sendSpender]),
+    read(portal, portalAbi, 'isTokenEnabled', [privateAsset]),
+  ])) as [boolean, boolean, Address, boolean]
+  if (!privateEnabled)
+    return { skipped: `private stablecoin ${privateAsset} is not enabled on portal ${portal}` }
+  // The router's own admission check also requires the pool to pay its swaps to itself.
+  if (!admitted || !sendTaker || !sendRecipient || !same(sendResolved, sendSpender))
     return {
-      skipped: `pool ${pool} has not admitted router ${router} and SendSpender ${sendSpender}: its owner must call setTakerAllowed and setRecipientAllowed for both`,
+      skipped: `pool ${pool} has not admitted router ${router} and SendSpender ${sendSpender}: its owner must call setTakerAllowed and setRecipientAllowed for both, and it must pay their swaps to them`,
     }
   return { target: { router, sendSpender, privateAsset, pool } }
 }
