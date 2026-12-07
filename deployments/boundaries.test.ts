@@ -65,9 +65,9 @@ const remappings = [...read('foundry.toml').matchAll(/^\s*"([^"=]+)=([^"]+)",?$/
 /** Every import of a Solidity file, resolved to a repository path. */
 function imports(file: string) {
   return lex(read(file)).paths.map((path) => {
-    if (path!.startsWith('.')) return normalize(join(dirname(file), path!))
-    const mapping = remappings.find(([from]) => path!.startsWith(from))
-    return mapping ? mapping[1] + path!.slice(mapping[0].length) : path!
+    if (path.startsWith('.')) return normalize(join(dirname(file), path))
+    const mapping = remappings.find(([from]) => path.startsWith(from))
+    return normalize(mapping ? mapping[1] + path.slice(mapping[0].length) : path)
   })
 }
 
