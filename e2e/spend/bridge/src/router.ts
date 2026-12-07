@@ -76,6 +76,7 @@ const OP_REDEEM = 1
 const vaultAbi = parseAbi([
   'function previewRedeem(uint256 earnShares) view returns (uint256)',
   'function previewWithdraw(uint256 assets) view returns (uint256)',
+  'function deposit(uint256 assets, address receiver, uint256 minEarnShares) returns (uint256)',
 ])
 const funderAbi = parseAbi(['function fund(address token, address receiver, uint256 amount)'])
 const poolAbi = parseAbi([
@@ -405,9 +406,40 @@ export async function routerFlows(
     privateStart + funded - depositFee,
     'the private stablecoin deposit',
   )
+  // The Earn deposit's own shares all go back out (step 20 redeems all but the converting send), so
+  // the Earn spend and sends draw on an Earn position deposited straight into the vault.
+  const earnFunded = 50_000_000n
+  await l1Write(cardholder, {
+    address: earn.funder,
+    abi: funderAbi,
+    functionName: 'fund',
+    args: [earn.asset, cardholder.address, earnFunded],
+  })
+  await l1Write(cardholder, {
+    address: earn.asset,
+    abi: erc20Abi,
+    functionName: 'approve',
+    args: [earn.vault, earnFunded],
+  })
+  const l1SharesBefore = await l1Balance(earn.earnShare, cardholder.address)
+  await l1Write(cardholder, {
+    address: earn.vault,
+    abi: vaultAbi,
+    functionName: 'deposit',
+    args: [earnFunded, cardholder.address, 1n],
+  })
+  const minted = (await l1Balance(earn.earnShare, cardholder.address)) - l1SharesBefore
+  const sharesStart = await zoneBalance(earn.earnShare)
+  const sharesDeposit = await depositIntoZone(cardholder, earn.earnShare, minted)
+  await Actions.zone.waitForTempoBlock(userZone, {
+    pollingInterval: 500,
+    tempoBlockNumber: sharesDeposit.blockNumber,
+    timeout: 180_000,
+  })
+  await zoneSettles(earn.earnShare, sharesStart + minted - depositFee, 'the EarnShare deposit')
   step(
     18,
-    `Cardholder moved ${usd(funded)} of the private stablecoin into the Zone; every-op router ${r.router}`,
+    `Cardholder moved ${usd(funded)} of the private stablecoin and ${usd(minted)} EarnShare into the Zone; every-op router ${r.router}`,
   )
 
   // The pool is shared on testnet: the redeem returns the deposit less the converting send, so this
