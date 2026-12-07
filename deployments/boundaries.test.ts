@@ -28,12 +28,35 @@ const tracked = (...patterns: string[]) =>
     .filter(Boolean)
 const read = (path: string) => readFileSync(join(root, path), 'utf8')
 
-/** The source without comments, keeping strings and line breaks. */
-function withoutComments(source: string) {
-  return source.replace(/"(?:[^"\\\n]|\\.)*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (match) =>
-    match.startsWith('"') ? match : match.replace(/[^\n]/g, ' '),
-  )
+/**
+ * Lexes Solidity: the code with comments and string contents blanked (line breaks kept), and the
+ * path string of every import directive. Strings and comments can hide neither code nor imports.
+ */
+function lex(source: string) {
+  let code = ''
+  const paths: string[] = []
+  let importing = false
+  for (let i = 0; i < source.length;) {
+    const rest = source.slice(i)
+    const comment = /^(?:\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))/.exec(rest)?.[0]
+    const string = /^(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/.exec(rest)?.[0]
+    const word = /^[A-Za-z_$][\w$]*/.exec(rest)?.[0]
+    if (comment) code += comment.replace(/[^\n]/g, ' ')
+    else if (string) {
+      if (importing) paths.push(string.slice(1, -1))
+      code += string[0] + ' '.repeat(string.length - 2) + string[0]
+    } else if (word) {
+      if (word === 'import' && !/\.\s*$/.test(code)) importing = true
+      code += word
+    } else {
+      if (rest[0] === ';') importing = false
+      code += rest[0]
+    }
+    i += (comment ?? string ?? word ?? rest[0]!).length
+  }
+  return { code, paths }
 }
+const withoutComments = (source: string) => lex(source).code
 
 const remappings = [...read('foundry.toml').matchAll(/^\s*"([^"=]+)=([^"]+)",?$/gm)].map(
   ([, from, to]) => [from!, to!] as const,
@@ -41,7 +64,7 @@ const remappings = [...read('foundry.toml').matchAll(/^\s*"([^"=]+)=([^"]+)",?$/
 
 /** Every import of a Solidity file, resolved to a repository path. */
 function imports(file: string) {
-  return [...withoutComments(read(file)).matchAll(/\bimport\b[^;]*?"([^"]+)"/g)].map(([, path]) => {
+  return lex(read(file)).paths.map((path) => {
     if (path!.startsWith('.')) return normalize(join(dirname(file), path!))
     const mapping = remappings.find(([from]) => path!.startsWith(from))
     return mapping ? mapping[1] + path!.slice(mapping[0].length) : path!
@@ -97,6 +120,17 @@ describe('Solidity domain boundaries', () => {
     expect(crossing('src/earn/core/EarnVault.sol', 'src/demo/DemoParPool.sol')).toBeDefined()
   })
 
+  test('finds every import directive, whatever surrounds it', () => {
+    const source = [
+      'string constant A = "import x";',
+      "import { B } from '../zone/B.sol';",
+      '// import "c.sol";',
+      'import "./D.sol" as D;',
+      'bytes constant E = hex"00"; /* import "f.sol"; */ import {G} from "g/G.sol";',
+    ].join('\n')
+    expect(lex(source).paths).toEqual(['../zone/B.sol', './D.sol', 'g/G.sol'])
+  })
+
   test('imports flow from spend to Zone to Earn, with providers kept apart', () => {
     const files = tracked('src/**.sol')
     expect(files.length).toBeGreaterThan(50)
@@ -113,7 +147,7 @@ describe('Solidity domain boundaries', () => {
 test('no contract names the Zone callback senderTag outside the external interface', () => {
   // Zones hide activity from outsiders: a contract that names the tag can emit or store it.
   const hits = tracked('src/**.sol', ':!src/interfaces/external/**').filter((file) =>
-    /\bsenderTag\b/.test(withoutComments(read(file)).replace(/"(?:[^"\\\n]|\\.)*"/g, '""')),
+    /\bsenderTag\b/.test(withoutComments(read(file))),
   )
   expect(hits).toEqual([])
   // Nor names it under another name: every callback leaves the tag parameter unnamed.
@@ -271,6 +305,28 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
       const id = item && identify(item)
       const name = id && ours.get(id[0])
       if (name) found.add(file + ' ' + name)
+    }
+  }
+  // Object-form items, as pasted from generated.ts: matched by kind and name.
+  const named = new Set([...ours.values()].map((label) => label.replace(/\(.*$/, '')))
+  for (const file of tracked('*.ts', ':!deployments/abis/**', ':!*.test.ts')) {
+    const source = read(file)
+    for (const start of source.matchAll(
+      /\{\s*["']?type["']?\s*:\s*["'](function|event|error)["']/g,
+    )) {
+      let depth = 0
+      let end = start.index
+      do {
+        if (source[end] === '{' || source[end] === '[') depth++
+        if (source[end] === '}' || source[end] === ']') depth--
+        end++
+      } while (depth > 0 && end < source.length)
+      // The item's own name, not its inputs' names.
+      let top = source.slice(start.index + 1, end - 1)
+      while (/[[{][^[\]{}]*[\]}]/.test(top)) top = top.replace(/[[{][^[\]{}]*[\]}]/g, '')
+      const name = /["']?name["']?\s*:\s*["'](\w+)["']/.exec(top)?.[1]
+      const kind = start[1] === 'function' ? '' : start[1] + ' '
+      if (name && named.has(kind + name)) found.add(file + ' ' + kind + name + ' (object)')
     }
   }
   expect([...found].filter((entry) => !handWrittenBaseline.has(entry)).sort()).toEqual([])
