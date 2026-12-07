@@ -12,6 +12,7 @@ import {
   type AbiEvent,
   type AbiFunction,
 } from 'viem'
+import { parseSync } from 'vp'
 import { describe, expect, test } from 'vitest'
 
 import * as generated from './abis/generated.js'
@@ -33,26 +34,27 @@ const read = (path: string) => readFileSync(join(root, path), 'utf8')
  * path string of every import directive. Strings and comments can hide neither code nor imports.
  */
 function lex(source: string) {
+  const tokens =
+    /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|[A-Za-z_$][\w$]*|\s+|[\s\S]/gy
   let code = ''
   const paths: string[] = []
   let importing = false
-  for (let i = 0; i < source.length;) {
-    const rest = source.slice(i)
-    const comment = /^(?:\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))/.exec(rest)?.[0]
-    const string = /^(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/.exec(rest)?.[0]
-    const word = /^[A-Za-z_$][\w$]*/.exec(rest)?.[0]
-    if (comment) code += comment.replace(/[^\n]/g, ' ')
-    else if (string) {
-      if (importing) paths.push(string.slice(1, -1))
-      code += string[0] + ' '.repeat(string.length - 2) + string[0]
-    } else if (word) {
-      if (word === 'import' && !/\.\s*$/.test(code)) importing = true
-      code += word
-    } else {
-      if (rest[0] === ';') importing = false
-      code += rest[0]
+  let previous = ''
+  for (const [token] of source.matchAll(tokens)) {
+    if (/^\s|^\/[/*]/.test(token)) {
+      code += token.replace(/[^\n]/g, ' ')
+      continue
     }
-    i += (comment ?? string ?? word ?? rest[0]!).length
+    if (token.length > 1 && (token[0] === '"' || token[0] === "'")) {
+      const contents = token.slice(1, -1)
+      if (importing) paths.push(contents.replace(/\\\n/g, ''))
+      code += token[0] + contents.replace(/[^\n]/g, ' ') + token[0]
+    } else {
+      if (token === 'import' && previous !== '.') importing = true
+      if (token === ';') importing = false
+      code += token
+    }
+    previous = token
   }
   return { code, paths }
 }
@@ -127,8 +129,11 @@ describe('Solidity domain boundaries', () => {
       '// import "c.sol";',
       'import "./D.sol" as D;',
       'bytes constant E = hex"00"; /* import "f.sol"; */ import {G} from "g/G.sol";',
+      'string constant H = "a\\',
+      '"; import {I} from "./I\\',
+      '.sol"; uint x = y.import;',
     ].join('\n')
-    expect(lex(source).paths).toEqual(['../zone/B.sol', './D.sol', 'g/G.sol'])
+    expect(lex(source).paths).toEqual(['../zone/B.sol', './D.sol', 'g/G.sol', './I.sol'])
   })
 
   test('imports flow from spend to Zone to Earn, with providers kept apart', () => {
@@ -310,24 +315,33 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
   // Object-form items, as pasted from generated.ts: matched by kind and name.
   const named = new Set([...ours.values()].map((label) => label.replace(/\(.*$/, '')))
   for (const file of tracked('*.ts', ':!deployments/abis/**', ':!*.test.ts')) {
-    const source = read(file)
-    for (const start of source.matchAll(
-      /\{\s*["']?type["']?\s*:\s*["'](function|event|error)["']/g,
-    )) {
-      let depth = 0
-      let end = start.index
-      do {
-        if (source[end] === '{' || source[end] === '[') depth++
-        if (source[end] === '}' || source[end] === ']') depth--
-        end++
-      } while (depth > 0 && end < source.length)
-      // The item's own name, not its inputs' names.
-      let top = source.slice(start.index + 1, end - 1)
-      while (/[[{][^[\]{}]*[\]}]/.test(top)) top = top.replace(/[[{][^[\]{}]*[\]}]/g, '')
-      const name = /["']?name["']?\s*:\s*["'](\w+)["']/.exec(top)?.[1]
-      const kind = start[1] === 'function' ? '' : start[1] + ' '
-      if (name && named.has(kind + name)) found.add(file + ' ' + kind + name + ' (object)')
+    type Node = { type?: string; [key: string]: unknown }
+    const text = (node: unknown) => {
+      const { type, name, value } = (node ?? {}) as Node
+      if (type === 'Identifier') return name as string
+      if (type === 'Literal' && typeof value === 'string') return value
+      return undefined
     }
+    const visit = (node: unknown): void => {
+      if (Array.isArray(node)) return node.forEach(visit)
+      if (!node || typeof node !== 'object') return
+      const { type, properties } = node as Node
+      if (type === 'ObjectExpression') {
+        const keys = new Map<string, string>()
+        for (const property of properties as Node[]) {
+          const key = property.type === 'Property' && text(property.key)
+          const value =
+            (property.value as Node | undefined)?.type === 'Literal' && text(property.value)
+          if (key && value) keys.set(key, value)
+        }
+        const item = keys.get('type')
+        const label = (item === 'function' ? '' : item + ' ') + keys.get('name')
+        if (/^(function|event|error)$/.test(item ?? '') && named.has(label))
+          found.add(file + ' ' + label + ' (object)')
+      }
+      for (const child of Object.values(node)) if (child && typeof child === 'object') visit(child)
+    }
+    visit(parseSync(file, read(file)).program)
   }
   expect([...found].filter((entry) => !handWrittenBaseline.has(entry)).sort()).toEqual([])
   expect([...handWrittenBaseline].filter((entry) => !found.has(entry)).sort()).toEqual([])
