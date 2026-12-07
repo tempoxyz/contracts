@@ -34,21 +34,30 @@ const read = (path: string) => readFileSync(join(root, path), 'utf8')
  * path string of every import directive. Strings and comments can hide neither code nor imports.
  */
 function lex(source: string) {
+  const unescape = (contents: string) =>
+    contents.replace(
+      /\\(?:x([\da-fA-F]{2})|u([\da-fA-F]{4})|(\r\n|[\n\r])|([\s\S]))/g,
+      (_, hex?: string, unicode?: string, newline?: string, other?: string) => {
+        if (hex || unicode) return String.fromCharCode(parseInt((hex ?? unicode)!, 16))
+        if (newline) return ''
+        return { n: '\n', r: '\r', t: '\t' }[other!] ?? other!
+      },
+    )
   const tokens =
-    /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|[A-Za-z_$][\w$]*|\s+|[\s\S]/gy
+    /\/\/[^\n\r]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:[^"\\\n\r]|\\[\s\S])*"|'(?:[^'\\\n\r]|\\[\s\S])*'|[A-Za-z_$][\w$]*|\s+|[\s\S]/gy
   let code = ''
   const paths: string[] = []
   let importing = false
   let previous = ''
   for (const [token] of source.matchAll(tokens)) {
     if (/^\s|^\/[/*]/.test(token)) {
-      code += token.replace(/[^\n]/g, ' ')
+      code += token.replace(/[^\n\r]/g, ' ')
       continue
     }
     if (token.length > 1 && (token[0] === '"' || token[0] === "'")) {
       const contents = token.slice(1, -1)
-      if (importing) paths.push(contents.replace(/\\\n/g, ''))
-      code += token[0] + contents.replace(/[^\n]/g, ' ') + token[0]
+      if (importing) paths.push(unescape(contents))
+      code += token[0] + contents.replace(/[^\n\r]/g, ' ') + token[0]
     } else {
       if (token === 'import' && previous !== '.') importing = true
       if (token === ';') importing = false
@@ -132,8 +141,9 @@ describe('Solidity domain boundaries', () => {
       'string constant H = "a\\',
       '"; import {I} from "./I\\',
       '.sol"; uint x = y.import;',
+      '// comment\rimport "\\x2e/J\\u002esol";',
     ].join('\n')
-    expect(lex(source).paths).toEqual(['../zone/B.sol', './D.sol', 'g/G.sol', './I.sol'])
+    expect(lex(source).paths).toEqual(['../zone/B.sol', './D.sol', 'g/G.sol', './I.sol', './J.sol'])
   })
 
   test('imports flow from spend to Zone to Earn, with providers kept apart', () => {
@@ -291,12 +301,27 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
       if (id && !generic.has(id[0])) ours.set(id[0], id[1])
     }
   }
+  const named = new Set([...ours.values()].map((label) => label.replace(/\(.*$/, '')))
   const found = new Set<string>()
   for (const file of tracked('*.ts', ':!deployments/abis/**', ':!*.test.ts')) {
     const fragments = [
       ...read(file).matchAll(/['"\x60]((?:function|event|error|struct)\s+\w+[^'"\x60]*)['"\x60]/g),
     ].map(([, fragment]) => fragment!.replace(/\s+/g, ' ').trim())
-    const structs = fragments.filter((fragment) => fragment.startsWith('struct '))
+    // Only the structs that parse, so one broken struct string hides no fragment.
+    let structs: string[] = []
+    for (let pending = fragments.filter((f) => f.startsWith('struct ')), grew = true; grew;) {
+      grew = false
+      for (const struct of pending) {
+        try {
+          parseAbi([...structs, struct, 'function probe()'])
+        } catch {
+          continue
+        }
+        structs = [...structs, struct]
+        pending = pending.filter((other) => other !== struct)
+        grew = true
+      }
+    }
     for (const fragment of fragments) {
       if (fragment.startsWith('struct ')) continue
       let item: Abi[number] | undefined
@@ -308,18 +333,27 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
         continue
       }
       const id = item && identify(item)
-      const name = id && ours.get(id[0])
+      if (!id) continue
+      // A copy with our selector, or with our name and drifted parameters.
+      const name = ours.get(id[0]) ?? (named.has(id[1].replace(/\(.*$/, '')) ? id[1] : undefined)
       if (name) found.add(file + ' ' + name)
     }
   }
   // Object-form items, as pasted from generated.ts: matched by kind and name.
-  const named = new Set([...ours.values()].map((label) => label.replace(/\(.*$/, '')))
   for (const file of tracked('*.ts', ':!deployments/abis/**', ':!*.test.ts')) {
     type Node = { type?: string; [key: string]: unknown }
-    const text = (node: unknown) => {
-      const { type, name, value } = (node ?? {}) as Node
-      if (type === 'Identifier') return name as string
-      if (type === 'Literal' && typeof value === 'string') return value
+    /** A constant string, seen through `as const`, `satisfies` and plain template literals. */
+    const text = (node: unknown): string | undefined => {
+      const { type, value, expression, expressions, quasis } = (node ?? {}) as Node
+      if (type === 'Literal') return typeof value === 'string' ? value : undefined
+      if (type === 'TemplateLiteral' && (expressions as unknown[]).length === 0)
+        return (quasis as { value: { cooked: string } }[])[0]!.value.cooked
+      if (
+        /^(TSAsExpression|TSSatisfiesExpression|TSNonNullExpression|ParenthesizedExpression)$/.test(
+          type ?? '',
+        )
+      )
+        return text(expression)
       return undefined
     }
     const visit = (node: unknown): void => {
@@ -329,9 +363,14 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
       if (type === 'ObjectExpression') {
         const keys = new Map<string, string>()
         for (const property of properties as Node[]) {
-          const key = property.type === 'Property' && text(property.key)
-          const value =
-            (property.value as Node | undefined)?.type === 'Literal' && text(property.value)
+          if (property.type !== 'Property') continue
+          const { type: kind, name } = property.key as Node
+          const key = property.computed
+            ? text(property.key)
+            : kind === 'Identifier'
+              ? (name as string)
+              : text(property.key)
+          const value = text(property.value)
           if (key && value) keys.set(key, value)
         }
         const item = keys.get('type')
