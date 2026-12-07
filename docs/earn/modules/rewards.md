@@ -4,9 +4,8 @@ This page owns the `rewards` module: `EarnContributionController`, `EarnMerkleRe
 `EarnRewardsFactory`, their trust boundaries, deployment, and tests. Tempo API, Tempo's offchain
 service outside this repository, owns campaign configuration, eligibility, rate observations,
 calculations, Merkle statements, transaction coordination, proofs, monitoring, and operator
-signing. This repository holds the contracts, their deployment steps, and the reward-configuration
-schema Tempo API shares ([`schema.ts`](../../../deployments/modules/earn/rewards/schema.ts)); it has no
-offchain scheduler, signer, or policy calculation.
+signing. This repository holds the contracts, deployment steps and [deployment profile parser](../../../deployments/modules/earn/rewards/schema.ts).
+A valid profile is not evidence that the API accepted a campaign or started settlements.
 
 There are two reward mechanisms, each with an optional contract:
 
