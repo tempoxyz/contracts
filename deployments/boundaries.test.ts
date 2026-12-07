@@ -394,19 +394,18 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
 })
 
 test('agent guidance is the one root AGENTS.md, kept short', () => {
-  expect(
-    tracked(
-      'AGENTS.md',
-      'AGENTS.override.md',
-      'CLAUDE.md',
-      'SKILL.md',
-      '.cursorrules',
-      ':(glob)**/.cursor/rules/**',
-      ':(glob)**/.claude/rules/**',
-      '.github/copilot-instructions.md',
-      ':(glob)**/*.instructions.md',
-    ),
-  ).toEqual(['AGENTS.md'])
+  const guidance = [
+    'AGENTS.md',
+    'AGENTS.override.md',
+    'CLAUDE.md',
+    'SKILL.md',
+    '.cursorrules',
+    '.cursor/rules/**',
+    '.claude/rules/**',
+    '.github/copilot-instructions.md',
+    '*.instructions.md',
+  ]
+  expect(tracked(...guidance.map((path) => `:(glob)**/${path}`))).toEqual(['AGENTS.md'])
   expect(Buffer.byteLength(read('AGENTS.md'))).toBeLessThanOrEqual(200)
 })
 

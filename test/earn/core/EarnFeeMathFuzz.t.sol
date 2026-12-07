@@ -146,6 +146,27 @@ contract EarnFeeMathFuzzTest is Test {
         }
     }
 
+    function testExcessFeeRateAppliesOnlyAboveTheUnrecoveredHighWaterMark() public view {
+        FeeConfig memory config;
+        config.excess = ExcessReturnFee(true, EXCESS, 0, 5_000);
+        (FeePreview memory result,) = harness.preview(
+            EarnFeeMath.Input({
+                activeAssets: 1_250,
+                earnShareSupply: 1_000,
+                earnShareScale: 100,
+                highWaterMark: 120,
+                targetBase: 100,
+                targetStartedAt: 0,
+                timestamp: 0
+            }),
+            config
+        );
+        assertEq(result.preFeeValuePerEarnShare, 125);
+        assertEq(result.positiveAccrualAssets, 50);
+        assertEq(result.excessFeeAssets, 25);
+        assertEq(result.totalFeeAssets, 25);
+    }
+
     /// @dev Equal target and pre-fee values charge no excess fee despite lossy asset conversion.
     function testPreviewDoesNotChargeExcessWhenTargetEqualsPreFeeValue() public view {
         FeeConfig memory config;

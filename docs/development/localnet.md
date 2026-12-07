@@ -91,12 +91,9 @@ factory) leaves that engine with a separate funded setup owner, so the lifecycle
 `recordAuthorityAction`, the path hosted operators use. Any other handoff fails the run. A final
 `prepareLifecycleStep` pass must find each stack complete with unchanged pending state.
 
-Each kind's `LocalEngine` lives in `localnet/src/engines/<kind>.ts`: venue `provision`, an optional
-fixture `validate`, the `profileEngine` target, token `metadata`, and `hostedFixture` (whether the
-kind runs over canonical PATHUSD and how its engine's constructor arguments are read for source
-verification). Its fixture contracts deploy from `script/earn/local/DeployLocal<Kind>.s.sol`;
-shared engine facts come from `engineDefinitions`. [Adding an
-engine](../earn/integrations/engines.md#adding-an-engine) lists every file a new kind needs.
+The [local engine interface](../../localnet/src/engines/local-engine.ts) defines fixture provisioning,
+validation and metadata. Its [deployment scripts](../../script/earn/local/) are separate from the
+[production engine definitions](../../deployments/modules/earn/engines/).
 
 The hosted fixture bootstrap (`e2e/fixtures/bootstrap.ts`) runs the same
 `Deployment.provisionFixtures` and `localEngines` steps against a hosted testnet only, with

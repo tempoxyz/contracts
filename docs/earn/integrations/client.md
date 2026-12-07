@@ -79,20 +79,13 @@ for a share input, and `previewWithdraw(assets)` returns the ceiling-rounded Ear
 exact asset output. viem exposes them as `getRedeemQuote` and `getWithdrawQuote`. Each reverts with
 `EngineCapabilityUnsupported` when the engine lacks that exit.
 
-There is no EarnVault-level `previewDeposit`. Quote a deposit in two steps:
-
-1. Get the engine shares the deposit mints from the venue:
-   - **ERC-4626:** the venue's execution-aware `previewDeposit`.
-   - **Veda:** mirror the yield-streaming Teller, which divides by the Accountant's safe rate plus
-     one and deducts the asset's share premium.
-   - **PropAMM:** quote the engine's own pool route.
-   - **Upshift:** divide the assets by the vault's redemption value of one whole receipt token before
-     fees (`previewRedemption(shareScale, false)`); the vault has no deposit preview, so bound the
-     result with slippage.
-2. Pass that amount to `convertEngineSharesToEarnShares` on the EarnVault.
-
-Each engine's `quoteDeposit` in [`deployments/modules/engines/`](../../../deployments/modules/earn/engines/)
-implements step 1 for its kind, and `quoteEarnDeposit` composes it with step 2.
+There is no EarnVault-level `previewDeposit`. The deployment tooling’s
+[`quoteEarnDeposit`](../../../deployments/modules/earn/engines/index.ts) quotes the venue and
+projects the vault’s supply after pending fee shares at the same block. Converting the venue quote
+at the current share supply alone can understate the expected output and leave the slippage bound
+too loose. The [quote tests](../../../deployments/modules/earn/engines/quote.test.ts) demonstrate this
+with pending fees and quarantined surplus. Set a minimum on the transaction: a quote does not
+reserve that price.
 
 ## Redeem
 

@@ -386,79 +386,27 @@ specific venue's NAV is safe for irreversible fee crystallization.
 
 ## Worked examples
 
-These examples show the active pool; amounts are in dollars of base asset. Onchain values are
-integer token units with carried remainders. EarnShare amounts are rounded to six decimals here; the
-per-EarnShare values they produce are exact.
-
 ### Fixed fee, checkpoint, and claim
 
-One fixed fee of 1,000 bps and no excess fee. Backing grows from $100 to $120 while supply stays at
-100 EarnShare and the high-water mark is $1.00:
-
-```text
-positiveAccrualAssets    = ($1.20 - $1.00) × 100       = $20
-totalFeeAssets           = $20 × 1,000 / 10,000        = $2
-totalFeeEarnShares       = $2 × 100 / ($120 - $2)      = 1.694915 EarnShare
-postFeeValuePerEarnShare = $120 / 101.694915           = $1.18
-```
-
-Holders keep $118, the fee EarnShare is worth $2, and $1.18 becomes the high-water mark.
-
-| Step                     | Engine backing | `EarnFees` EarnShare | Recipient claimable | Recipient EarnShare | Total supply | Value per EarnShare |
-| ------------------------ | -------------: | -------------------: | ------------------: | ------------------: | -----------: | ------------------: |
-| Initial deposit          |           $100 |                    0 |                   0 |                   0 |          100 |               $1.00 |
-| Growth before checkpoint |           $120 |                    0 |                   0 |                   0 |          100 |               $1.20 |
-| Fee checkpoint           |           $120 |             1.694915 |            1.694915 |                   0 |   101.694915 |               $1.18 |
-| Recipient claims         |           $120 |                    0 |                   0 |            1.694915 |   101.694915 |               $1.18 |
-| Recipient redeems        |           $118 |                    0 |                   0 |                   0 |          100 |               $1.18 |
-
-The $1.20 row is a pre-fee valuation, not a redeemable price: `previewAccruedFees()` already reports
-the $2 fee and `EarnVault.previewRedeem` converts at $1.18. The checkpoint changes custody and
-supply, not holder value. A claim only transfers minted EarnShare; it changes neither backing,
-supply, nor the high-water mark. Redemption is the separate action that pays the recipient $2.
+A claim transfers EarnShare, not base assets. In the [vault fee tests](../../../test/earn/core/EarnVaultFees.t.sol),
+`testFixedFeeUsesCombinedYieldAndContributionsAndCanBeClaimed` checks the fee shares, claim,
+unchanged supply and high-water mark; `testPreviewRedeemIncludesPendingFeeDilutionAndMatchesRedeem`
+checks what a holder actually receives after fees.
 
 ### Excess-return fee only
 
-No fixed fees; supply is 1,000 EarnShare, backing $1,050, the high-water mark and target base $1.000,
-`annualTargetRateBps` 300, one year elapsed, and `excessFeeRateBps` 5,000:
-
-```text
-positiveAccrualAssets    = ($1.050 - $1.000) × 1,000     = $50
-target assets            = $1.000 × (1 + 3%) × 1,000     = $1,030
-excess value             = $1,050 - $1,030               = $20
-feeable excess           = min($20, $50)                 = $20
-excessFeeAssets          = $20 × 5,000 / 10,000          = $10
-totalFeeEarnShares       = $10 × 1,000 / ($1,050 - $10)  = 9.615385 EarnShare
-postFeeValuePerEarnShare = $1,050 / 1,009.615385         = $1.040
-```
-
-Holders keep the $1,030 target plus half of the $20 above it. The post-fee $1.040 becomes the
-high-water mark and, being above the $1.030 target, the new target base with a restarted clock.
+`testExcessOnlyChargesHalfTheGrowthAboveTarget` in the same suite checks the fee on a year of growth
+beyond the target, the integer share payout, and the new target and high-water mark.
 
 ### Fixed and excess fees together
 
-Adding 25-bps and 500-bps fixed fees to the previous example, with a 10,000-bps excess rate:
-
-```text
-fixed fees     = $50 × 25 / 10,000 + $50 × 500 / 10,000  = $0.125 + $2.500 = $2.625
-excess value   = ($1,050 - $2.625) - $1,030               = $17.375
-feeable excess = min($17.375, $50 - $2.625)               = $17.375
-total fee      = $2.625 + $17.375                         = $20
-```
-
-Holders keep exactly the $1,030 target, which becomes the $1.030 high-water mark
-(`testFixedAndExcessReturnFeesFollowWaterfall` in
-[`EarnVaultFees.t.sol`](../../../test/earn/core/EarnVaultFees.t.sol)).
+`testFixedAndExcessReturnFeesFollowWaterfall` checks each recipient's allocation when both fees
+apply. Fixed fees come out before the excess-return fee.
 
 ### Depositing during a drawdown
 
-The high-water mark is pool-level. If it is $1.20 and value falls to $1.00, a new holder depositing at
-$1.00 gets fee-free appreciation up to $1.20 while earlier holders recover their loss; fees resume
-only above $1.20. The deposit changes assets and supply proportionally, so it does not lower the
-mark.
-
-A drawdown can also separate the two baselines. Replacing an active fixed-fee configuration at $1.00
-with one that adds an excess-return fee keeps the $1.20 mark and starts the target at $1.00. With
-1,000 EarnShare, no fixed fee in the new configuration, recovery to $1,250, and a 5,000-bps excess
-rate, positive accrual is $50 and the $250 excess value is capped to $50, so the excess fee is $25
-rather than the $50 that the aggregate cap alone would allow.
+A new depositor shares the pool's existing high-water mark, not a personal entry price. Recovery
+below that mark remains fee-free even when the excess target has restarted lower. The
+[fee math test](../../../test/earn/core/EarnFeeMathFuzz.t.sol)
+`testExcessFeeRateAppliesOnlyAboveTheUnrecoveredHighWaterMark` checks that the cap applies to
+the fee base **before** the rate.

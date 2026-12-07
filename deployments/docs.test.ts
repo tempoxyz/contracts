@@ -56,6 +56,11 @@ function broken(from: string, target: string, fromRoot = false) {
 
 test('local documentation links and anchors resolve', () => {
   const problems: string[] = []
+  // Changing the two historical citations would change deployed bytecode. Allow one per source.
+  const legacyGuide = new Set([
+    'src/earn/rewards/EarnMerkleRewardDistributor.sol',
+    'src/earn/router/SingleZoneEarnRouter.sol',
+  ])
   for (const file of files.filter((path) => /\.(md|tsx?|ya?ml|sol|json|toml)$/.test(path))) {
     let fence = false
     readFileSync(join(root, file), 'utf8')
@@ -64,17 +69,27 @@ test('local documentation links and anchors resolve', () => {
         const report = (problem: string | undefined) =>
           problem && problems.push(`${file}:${index + 1}: ${problem}`)
         if (!file.endsWith('.md')) {
-          // Source comments and messages cite docs by repository path.
-          for (const [, target] of line.matchAll(
-            /(?<![\w/.-])(?:\.\.\/)*(docs\/[\w./-]+\.md(?:#[\w-]+)?)/g,
-          ))
-            report(broken(file, target!, true))
+          // Contract NatSpec also cites repository Markdown outside docs/.
+          const contract = file.startsWith('src/') && file.endsWith('.sol')
+          const references = contract
+            ? /(?<![\w/.-])((?:[\w.-]+\/)+[\w.-]+\.md(?:#[\w-]+)?)/g
+            : /(?<![\w/.-])(?:\.\.\/)*(docs\/[\w./-]+\.md(?:#[\w-]+)?)/g
+          for (const [, target] of line.matchAll(references)) {
+            if (target === 'earn/src/AGENTS.md' && legacyGuide.delete(file)) continue
+            report(broken(file, target!, !contract || !/^\.{1,2}\//.test(target!)))
+          }
           return
         }
         if (/^\s*(```|~~~)/.test(line)) fence = !fence
         if (fence) return
         for (const [, target] of line.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g))
           if (target && !/^(https?:|mailto:)/.test(target)) report(broken(file, target))
+        // A valid link can still display a stale repository path for the reader to copy.
+        for (const [, label, target] of line.matchAll(/\[`([\w.-]+\/[\w./-]*)`\]\(([^)\s]+)\)/g)) {
+          if (!paths.has(label!.split('/')[0]!) || /^(https?:|mailto:|#)/.test(target!)) continue
+          if (broken(file, label!, true) && broken(file, label!))
+            report(`displayed path ${label} does not exist`)
+        }
         for (const [, target] of line.matchAll(/\b(?:src|srcset|href)="([^"#][^"]*)"/g))
           if (!/^https?:/.test(target!)) report(broken(file, target!))
       })
