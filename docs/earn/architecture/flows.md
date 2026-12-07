@@ -247,14 +247,11 @@ Optional supply-bounded orchestration around `contribute` is in
 4. `A` pulls and burns the EarnShare, asks the engine to queue the engine shares with `engineData`,
    and removes them from managed backing.
 5. `A` records the requester, receiver, and burned EarnShare under the engine's request ID,
-   rejecting a duplicate ID; the engine, not the record, holds the queued engine shares. The record
-   packs the burned EarnShare into `uint88` beside the requester, so a request above that bound
-   (about 3.09 × 10^26 base units) reverts with `ExceedsMaxEarnShares`. A self-paying request stores
+   rejecting a duplicate ID; the engine, not the record, holds the queued engine shares. A self-paying request stores
    no separate receiver.
 6. If fees are active and the checkpoint found the valuation fresh, `A` marks the record and
    `F.recordRedeemRequest` stores the request's fee snapshot with its request time
-   ([queued withdrawals](fees.md#queued-withdrawals)). The snapshot packs its high-water and target
-   values into `uint96` each and reverts with `InvalidFeeConfiguration` above that bound.
+   ([queued withdrawals](fees.md#queued-withdrawals)).
 7. `A` increments `openRedeemRequestCount` and re-anchors; active supply and NAV exclude the claim.
 
 The deposit pause does not block requests. Engine-specific request data and validation, such as

@@ -35,7 +35,6 @@ Shared topics. Each project's index above owns its own topics.
 | Stacks deployed outside this repository                                         | [External deployments](deployment/hosted-environments.md#external-deployments) |
 | E2E cases, selection, profile acceptance, credentials, and existing devnets     | [E2E environments](deployment/e2e-environments.md)                             |
 | User-perceived latency benchmarks and Zone withdrawal exit latency              | [Benchmarks](deployment/benchmarks.md)                                         |
-| Agent instruction structure and maintenance                                     | [Guide maintenance](../AGENTS.md#guide-maintenance)                            |
 
 ## Documentation rules
 

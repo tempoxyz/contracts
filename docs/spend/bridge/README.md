@@ -93,10 +93,6 @@ runs real transactions:
 
 Every balance it reports is read back from the node after the transactions land.
 
-```bash
-script/spend/bridge/smoke.sh
-```
-
 **On a real Tempo L1 and Zone.** [`e2e/spend/bridge`](../../../e2e/spend/bridge/) runs a private spend end to end
 against a target: `local`, a disposable L1 and Zone from the images Earn's
 [localnet](../../../localnet/fixtures/) pins (in CI), or `moderato`, Tempo's testnet and its hosted Zone 3.
@@ -165,29 +161,6 @@ pnpm --filter e2e bridge:moderato   # --admit grants the Portal roles the run la
 
 The [Hosted E2E workflow](../../deployment/e2e-environments.md#profile-acceptance) runs it without
 `--admit` beside each default `e2e-moderato` run.
-
-## Layout
-
-```text
-src/spend/providers/bridge/
-  SpenderTempoSpend.sol     "TS" handler: public and private spend, stablecoin and Earn
-  BridgeProvider.sol        The ICardProvider a program's CardSpender pays through the clone and "TS" by
-  interfaces/               Spender factory and clone, Earn vault, Zone outbox, the Spend struct
-src/spend/             CardSpender, CardFactory and ICardProvider, shared with every provider
-vendor/bridge/        Bridge's spender factory, clone and handlers (VENDORED.md)
-test/spend/bridge/
-  harness/                  Tempo, Earn, Bridge and Zone world, access keys, card program model
-  rails/                    One adapter per contract setup
-  e2e/                      Card scenarios and the setup matrix
-  unit/                     Contract and security tests, including the program on the spender factory
-  fork/                     Private-spend callback gas on a Tempo mainnet fork (inert without one)
-  smoke/                    A check that the harness world deploys
-script/spend/bridge/        Deploy scripts, release, real-node smoke test, Zone E2E deploys, matrix generator
-e2e/spend/bridge/           The Zone E2E against a local or hosted target
-```
-
-The router and the `ISpender` interface `CardSpender` implements come from `src/zone/` and
-`src/interfaces/zone/`; Earn comes from `src/earn/`.
 
 ## Documents
 

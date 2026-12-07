@@ -157,7 +157,7 @@ words of `CardSpend`) 896; a test pins both. A Spend callback:
    plus its bounce-back reserve (`calculateDepositFee() + calculateBouncebackFee()`, reverting
    `DepositTooSmall`), so the whole input bounces and the spender's payment rolls back with it. A
    sender sizes `maxInput` so the change is either zero or at least that minimum;
-6. emits `Spent(spender, token, used, change, zoneDepositHash)`, with a zero hash when there is no
+6. emits `Spent`, with a zero hash when there is no
    change, and no `senderTag`, action ID or Zone account. The spender emits its own detail. Neither
    event proves a Zone spend alone: bind it to the source Portal's `WithdrawalProcessed` for the
    router in the same transaction.
@@ -206,14 +206,7 @@ each at a deterministic address, and listed in a profile's `zoneRouter.spenders`
 
 ### `ISpender`
 
-```text
-interface ISpender {
-    // Pays from the maxInput of token the router transferred to it before the call. Reverts
-    // unless the caller is a listed router of its factory and the payment it makes is complete.
-    // Transfers all unused input back to the router before returning and keeps none.
-    function spendFrom(address token, uint256 maxInput, bytes calldata data) external;
-}
-```
+[`ISpender`](../../src/interfaces/zone/ISpender.sol) is the interface.
 
 ### `SendSpender`
 
@@ -265,8 +258,7 @@ charge as a new storage slot on a conversion; otherwise it keeps no allowance. T
 rescued; only that pool could pull stranded `convertAsset`. Whoever builds the callback picks `to` and
 `vault` and spends only their own input, capped at `maxInput`. Conversion needs the pool owner to
 admit the spender as a taker and recipient.
-It emits `Sent(ref, to, inputToken, outputToken, amount, inputConsumed, inputReturned)` and
-no Zone account or `senderTag`. [`pnpm release`](../deployment/deployment.md#releases) deploys the
+It emits `Sent` with no Zone account or `senderTag`. [`pnpm release`](../deployment/deployment.md#releases) deploys the
 one that never converts, bound to the release `ZoneRouterFactory`; a converting one takes its vault,
 pool and customer ID in `DeployRouterRelease`'s `sendSpender` entry point, run with
 `forge script`. List either in a profile's `zoneRouter.spenders`.

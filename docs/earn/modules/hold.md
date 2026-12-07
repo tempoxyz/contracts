@@ -14,20 +14,9 @@ Contract: [`HoldEngine.sol`](../../../src/earn/engines/hold/HoldEngine.sol). Tes
 
 ## Accounting
 
-| Read             | Value                                                                  |
-| ---------------- | ---------------------------------------------------------------------- |
-| `totalShares()`  | The base asset the engine holds, including unrecorded direct transfers |
-| `totalAssets()`  | Same as `totalShares()`                                                |
-| `valueOf(s)`     | `s`                                                                    |
-| `depositHeld(a)` | Records `a` the EarnVault already sent and returns `a` engine shares   |
-| `deposit(a)`     | Pulls `a` from the EarnVault; used only when a migration installs it   |
-| `redeem(s, …)`   | Pays `s` to the receiver                                               |
-| `withdraw(a, …)` | Pays exactly `a` and burns `a` engine shares                           |
-
 Every transfer the engine makes or pulls measures its balance change and reverts with
 `InexactTransfer` unless it matches, so the EarnVault's engine-share ledger moves with the holding. There is no venue, oracle,
-pause, queue or expiring valuation; the engine advertises `IEarnEngine`, `IEarnEngineRedeem`,
-`IEarnEngineExactWithdraw` and `IEarnEngineHeldDeposit`, and not fee valuation. So the EarnVault
+pause, queue or expiring valuation. So the EarnVault
 transfers each deposit and contribution from its caller straight to the engine and then calls
 `depositHeld`, checking the engine's balance rose by exactly that amount.
 

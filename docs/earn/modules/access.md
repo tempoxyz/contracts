@@ -52,8 +52,7 @@ because `deploy-core` passes it to `EarnFactory`.
 - **`validate-access`** (deployer, protected profiles only) runs
   `script/earn/deploy/AttachEarnSharePolicy.s.sol` after `deploy-merkle-distributor`. It is satisfied
   when EarnShare's `transferPolicyId` is the configured policy and the policy is a whitelist with a
-  live administrator; the script otherwise reverts `PolicyDoesNotExist`, `UnsupportedPolicyType`,
-  `PolicyHasNoAdministrator`, or `TransferPolicyMismatch`.
+  live administrator.
 - **Inspection** requires EarnShare's policy ID to equal the profile's, or `1` when open.
 
 Membership is mutable operational state: it never blocks publishing the deployment record. Hosted
@@ -88,10 +87,6 @@ member they may need.
 
 ## Tests
 
-E2E cases in [`e2e/modules/access`](../../../e2e/modules/access/module.ts) (group `access`) run only on
-protected stacks: `access-admin-guards`, `access-receiver-policy`,
-`access-ineligible-contributor-does-not-earn`, `access-transfer-policy`, and
-`access-removed-holder`. With a Zone, `zone-ineligible-private-transfer-blocked` and
-`zone-ineligible-private-deposit-bounces` cover policy mirroring. The removal-safety guard has unit tests in
-[`membership.test.ts`](../../../deployments/modules/earn/access-policy/membership.test.ts), and the
-`zoneRouter` members in [`steps.test.ts`](../../../deployments/modules/zone-router/steps.test.ts).
+See [`e2e/modules/access`](../../../e2e/modules/access/module.ts) (group `access`),
+[`membership.test.ts`](../../../deployments/modules/earn/access-policy/membership.test.ts) and
+[`steps.test.ts`](../../../deployments/modules/zone-router/steps.test.ts).

@@ -276,19 +276,6 @@ Events Bridge reads:
 Reverts a spend can hit. A public spend reverts with them in Bridge's transaction. A private spend
 only bounces, so they show up when Bridge simulates the callback or traces the settlement:
 
-- **The factory and clone:** `FactoryPaused`, `SpenderHandlerDisabled`, `SpenderHandlerNotAllowed`
-  and `PrefixUnknown`.
-- **The program:** `WrongProgram`, `InvalidAmount`, `DestinationNotAuthorized` (a destination the program
-  itself cannot pay), `DestinationNotCredited`, `InputNotConsumed` (the clone
-  kept or skipped part of the input) and `Reentrancy`; on `spendFrom` also `NotRouter`,
-  `WrongInputToken`, `InsufficientInput` and `NothingSpent`.
-- **The handler:** `WrongProgram`, `DestinationNotAuthorized`, `DestinationNotCredited`,
-  `InvalidAmount`, `VaultNotAllowed`, `IncorrectAssetForVault`, `ShareCostExceeded`, and
-  `PipelineDisabled` on the pull path.
-- **The router:** `NotZoneMessenger`, `WrongSourceZone`, `InvalidSourcePortal`, `BadFlow`,
-  `OpDisabled`, `UnknownSpender`, `InvalidMaxInput`, `InvalidSpend`, `DepositFeeTooHigh`,
-  `TokenCallFailed` (a token transfer that reverts, such as one a policy blocks),
-  `ResidualBalance`, `ReentrantCall` and `ZeroAddress` (no refund recipient).
 - **The portal, on the return deposit:** `DepositTooSmall` (change below the portal's deposit and
   bounce-back fees), `TokenNotEnabled`, `DepositsNotActive` and a paused portal, and
   `CallbackDidNotReturnToZone` on an access-enforced portal when nothing comes back.

@@ -150,9 +150,7 @@ program holds as its baseline and leaves it there, so a spend never creates the 
   beyond the spend's input reverts.
 - A transient lock stops reentry. Standing approvals (to an allowed vault, or to the payout target) are
   harmless because the program holds at most a one-unit seed between spends.
-- Events: `CardSpent(ref, payer, destination, token, amount, fromVault, sharesUsed, isPrivate)`, and for a
-  private spend `InputSpent(ref, inputToken, inputConsumed, inputReturned)`. A private spend's payer is
-  the router, so neither names a cardholder or the Zone `senderTag`.
+- A private spend's `CardSpent` and `InputSpent` events name no cardholder or Zone `senderTag`: the payer is the router.
 
 ## Invariants
 

@@ -11,13 +11,7 @@ documented in [deployment profiles](../profiles/README.md).
 
 ## Exports
 
-| Export                                       | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@tempoxyz/contracts/deployments`            | Browser-safe: the `hostedEnvironments` network table (chain templates and IDs, testnet flag, public RPC and explorer URLs, faucet, fee-token policy, app sponsor, hosted Zone), the engine registry (`engineDefinitions`, `quoteEarnDeposit`), `configuredTempoNetworkChain` and `configuredZoneChain`, the strict parser kit (`object`, `array`, `exactKeys`, `nonemptyString`, `address`, `isBytes32`), and the stack, engine, and router binding inspectors |
-| `@tempoxyz/contracts/deployments/node`       | Node-only profile reconciliation, records, `loadHostedProfileStack`, capability output discovery (`discoverOutputs`), runtime and key parsing, Foundry, and Zone RPC tooling                                                                                                                                                                                                                                                                                   |
-| `@tempoxyz/contracts/deployments/operations` | The operational `EarnStack` model, profile parsing, policy and access-membership helpers, and planning                                                                                                                                                                                                                                                                                                                                                         |
-| `@tempoxyz/contracts/tempo/zone`             | Canonical Zone predeploys, `discoverZone`, `inspectZone`, `waitForZoneTempoBlock`, `waitForWithdrawalProcessed`, `processedRouterEvent`, and `missingZoneTokens`                                                                                                                                                                                                                                                                                               |
-| `@tempoxyz/contracts/abis`                   | Every contract ABI the TypeScript packages use                                                                                                                                                                                                                                                                                                                                                                                                                 |
+Exports are the `exports` map in [`package.json`](package.json).
 
 Each name has one entry, except `configuredTempoNetworkChain`, which is in both the browser-safe and
 `operations` entries. Node tooling imports the inspectors and
@@ -25,22 +19,7 @@ hosted network facts from the browser-safe entry. The whole-profile `inspectEarn
 runs every capability module's inspection, is exported from `/node` only.
 
 `@tempoxyz/contracts/abis` is the only place TypeScript gets a contract ABI; never hand-write one.
-`abis/generate.ts` writes `abis/generated.ts` from this repository's Foundry artifacts:
-
-- every deployable contract under `src/earn/` and `src/demo/` (not an interface, library, or abstract contract) as
-  `<name>Abi`, ordered by source directory with `EarnVault`, `EarnFees`, and `EarnFactory` first.
-  Its only tables are the directory order, one alias (`SingleZoneEarnRouter` exports
-  `earnRouterAbi`), and the Foundry-only contracts it excludes, so a new contract needs no entry; a
-  contract in a new `src/earn/` directory fails generation until the directory joins the order;
-- the state-changing entry points of every deployment and localnet fixture script as
-  `<name>ScriptAbi`; and
-- the derived `earnEngineBindingAbi`; and
-- `zoneRouterAbi`, `zoneRouterFactoryAbi`, the `sendSpenderAbi` spender, and
-  the Zone router deployment scripts' (`script/zone/deploy/`) `<name>ScriptAbi`, from the
-  [Zone router](../docs/zone/README.md); and
-- `cardFactoryAbi`, `cardSpenderAbi`, `bridgeProviderAbi`, Bridge's vendored `bridgeSpenderFactoryAbi`,
-  and the card lifecycle script's (`script/spend/bridge/lifecycle/`) `<name>ScriptAbi`, from
-  [card spend](../docs/spend/README.md).
+`abis/generate.ts` writes `abis/generated.ts` from this repository's Foundry artifacts; its source owns which contracts it covers.
 
 After a contract interface change, run `forge build src script test` from the repository root, then
 `pnpm --filter @tempoxyz/contracts abis`, and commit the result; `abis:check` fails on drift.

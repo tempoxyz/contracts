@@ -37,14 +37,7 @@ The operator manages the EarnVault, whose engine holds the pool's yield-venue sh
 deployment mode either permits the operator to replace that engine (`OperatorEnabled`) or forbids
 that whole-pool action (`UserOnly`).
 
-The operator may:
-
-- pause or unpause deposits, in-kind entry, contributions, and surplus absorption;
-- update the managed-assets limit, including setting zero for unlimited capacity;
-- rotate or clear the emergency guardian and async janitor;
-- configure ordinary positive-accrual fees, and disable all fees on a stack without a distributor;
-- migrate the whole pool to a replacement engine when the deployment-fixed mode is `OperatorEnabled`; and
-- hand the operator role to a successor.
+The operator's powers are listed in [roles and authority](system.md#roles-and-authority).
 
 It cannot change EarnShare, `EarnFees`, the base asset, the migration mode, or the distributor's item,
 delay, or role. Under `UserOnly`, users move their own positions through ordinary exit and entry
@@ -63,11 +56,7 @@ the operator may cancel or replace the nomination.
 
 ### Emergency guardian and async janitor
 
-The guardian can only reduce exposure by pausing deposits, in-kind entry, contributions, and
-surplus absorption. It cannot unpause or block exits.
-
-The janitor can only cancel an already open async request to its stored receiver. It cannot select a
-receiver or request a new exit.
+Their powers are listed in [roles and authority](system.md#roles-and-authority).
 
 ### Stack operator, fee distributor, and EarnFees
 
@@ -270,8 +259,6 @@ reveal the private recipient from that correlation alone, but it does not hide t
 - Verified immutable EarnVault–EarnFees and EarnVault–engine bindings.
 - Verified that the installed engine advertises at least one redeem, exact-withdraw, or async-redeem
   capability.
-- `EarnVault` within the EIP-170 runtime and EIP-3860 initcode limits under
-  `FOUNDRY_PROFILE=deploy` ([contract size](../../development/README.md#contract-size)).
 - Tested async cancellation, loss recovery, and fee disablement.
 - For a Zone-connected stack, the [Zone go-live checklist](../modules/zone-router.md#go-live-checklist).
 - Verified EarnShare directly uses the intended simple TIP-403 whitelist and every required

@@ -40,38 +40,8 @@ recipient.
 - Refunds and won disputes credit the cardholder from Bridge's liquidity.
 - A pull that fails after approval is paid by the platform reserve and becomes cardholder debt.
 
-## Structure
-
-```text
-TempoEnv        tokens, Earn, spender factory with EA/P2/TF/EV/TS
-  ZoneEnv       real portal and messenger, modeled Zone sequencer
-    AccessKeys  keychain authorization and access-key transactions
-      SpendRail       the hooks a setup implements
-        CardProgramModel  card processor and Bridge model, drives the hooks
-          CardScenarios  every scenario
-          RailDefaults   default hook bodies
-            BridgeErc20Rail, BridgePermit2Rail, BridgeTewfRail, BridgeErc4626Rail
-            TempoAccessKeyRail, TempoPrivateRail
-```
-
-`test/spend/bridge/e2e/Matrix.t.sol` crosses scenarios with rails and funding, for example
-`contract Tempo_Private_Earn is CardScenarios, TempoPrivateRail { ... }`.
-
-## Hooks a rail implements
-
-| Hook                                              | Meaning                                                                               |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `_railName()`                                     | The setup's name in the matrix                                                        |
-| `_railCaps()`                                     | Capabilities, which decide how capability-dependent scenarios assert                  |
-| `_railSetUp()`                                    | Deploy anything beyond the shared world                                               |
-| `_railEnroll(user, amount)`                       | Fund the funding source and link the card                                             |
-| `_railPull(user, amount, actionId)`               | Bridge pulls: `Settled`, `Rejected` or `FailedAfterApproval`                          |
-| `_railDeclineError(reason)`                       | The error a pull fails with for a `Decline` reason, or zero to check only the outcome |
-| `_railCredit(user, amount, actionId)`             | Bridge returns funds                                                                  |
-| `_railValue(user)`, `_railShares(user)`           | What the cardholder holds                                                             |
-| `_railSetSpendLimit`, `_railRevoke`, `_railDrain` | Cardholder controls and adversarial moves                                             |
-| `_railPullSplit`                                  | One pull from stablecoin and Earn (with `splitFunding`)                               |
-| `_railZoneKeyWithdrawTo`                          | Uses Bridge's Zone key as if leaked (private rails)                                   |
+`test/spend/bridge/e2e/Matrix.t.sol` crosses scenarios with rails and funding. The rail hooks are in
+[`SpendRail.sol`](../../../test/spend/bridge/harness/SpendRail.sol).
 
 ## Extending it
 

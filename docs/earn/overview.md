@@ -58,7 +58,7 @@ const earnVault = await client.earn.getVault({
 console.log(earnVault.assetToken, earnVault.engine.totalAssets)
 ```
 
-This needs viem 2.55.10 or later; the repository uses viem 2.57.14.
+This needs viem 2.55.10 or later.
 
 - [Client integration](integrations/client.md): deposits, redemptions, quotes, simulation, and
   revert handling.
@@ -78,21 +78,7 @@ or building transaction infrastructure.
 
 ## Project layout
 
-Earn is one domain of the repository's single Foundry project; paths below are relative to the
-[repository](../../README.md) root, where its deployment modules (`deployments/modules/earn/`),
-profiles, and the shared tooling also live.
-
-| Path                   | Purpose                                                                                             |
-| ---------------------- | --------------------------------------------------------------------------------------------------- |
-| `src/earn/core/`       | Factory, persistent EarnVault, isolated fees, and fee math.                                         |
-| `src/earn/engines/`    | Single-EarnVault [yield engines](integrations/engines.md), one per kind.                            |
-| `src/earn/router/`     | Canonical ownerless, deployment-scoped private router.                                              |
-| `src/earn/rewards/`    | Optional contribution orchestration and EarnShare-only Merkle reward settlement.                    |
-| `src/interfaces/earn/` | Public Earn interfaces, grouped by core and engines; outside systems in `src/interfaces/external/`. |
-| `src/demo/`            | Test-only venues, fixture funders, and par-oracle pool periphery (built, never deployed).           |
-| `script/earn/deploy/`  | Foundry deployment scripts the shared profile lifecycle runs.                                       |
-| `script/earn/local/`   | Local fixture contracts and scripts the root `localnet/` package deploys.                           |
-| `test/earn/`           | Tests mirroring the Solidity production domains.                                                    |
+Earn code is in [`src/earn/`](../../src/earn/) and its tests in [`test/earn/`](../../test/earn/).
 
 ## Project status
 
@@ -126,4 +112,4 @@ at your option.
 ---
 
 Working with an AI agent? Integrators start at [SKILL.md](../../SKILL.md); contributors' agents follow
-[AGENTS.md](../../src/earn/AGENTS.md).
+[AGENTS.md](../../AGENTS.md).

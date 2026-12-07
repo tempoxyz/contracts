@@ -28,25 +28,18 @@ deployment lifecycle, local Tempo L1 and Zone, E2E harness, and CI.
 | [src/zone/](src/zone/)   | [Zone router](docs/zone/README.md): Zone withdrawal callbacks for Earn and spends, its factory and spenders |
 | [src/spend/](src/spend/) | [Card spend](docs/spend/README.md): provider-agnostic contracts and each card provider's (Bridge, Rain)     |
 
-`src/earn/` imports neither of the others; `src/zone/` imports Earn's interfaces; `src/spend/` imports
-Earn and the Zone router. Protocol precompiles and system contracts are part of the Tempo node, not
+Protocol precompiles and system contracts are part of the Tempo node, not
 this repository.
 
 ## Repository layout
 
-| Path                                                                | Purpose                                                                                                                                                                             |
-| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `foundry.toml`, `foundry.lock`, `solar.lock`, `solar-releases.json` | The Foundry project: profiles, remappings, pinned Solidity dependencies (`lib/`), and the solar release (`solar-solc`).                                                             |
-| `src/`                                                              | Contracts by domain: `earn/`, `zone/`, `spend/` (with `spend/providers/<provider>/`), `demo/` (built, never deployed), and `interfaces/` (`earn/`, `zone/`, `spend/`, `external/`). |
-| `test/`, `script/`                                                  | Forge tests and scripts by domain (`earn/`, `zone/`, `spend/`).                                                                                                                     |
-| `vendor/`                                                           | Third-party contracts vendored unmodified: card providers' (`bridge/`, `rain/`) and the Zones runtime (`tempo-zones/`).                                                             |
-| `snapshots/`                                                        | Gas snapshots of the card spend TIP-20 paths.                                                                                                                                       |
-| `deployments/`                                                      | Shared deployment lifecycle (`pnpm earn`), releases, ABIs, and modules (`modules/earn/`, `modules/zone-router/`); the `@tempoxyz/contracts` package.                                |
-| `profiles/`                                                         | Deployment profiles and generated records.                                                                                                                                          |
-| `e2e/`                                                              | Shared local and hosted integration harness and cases, and the card runs (`e2e/spend/`).                                                                                            |
-| `localnet/`                                                         | Disposable local Tempo L1 and Zone, shared by every E2E run.                                                                                                                        |
-| `docs/`                                                             | The [documentation index](docs/README.md); each domain's docs (`earn/`, `zone/`, `spend/`), and the shared `deployment/` and `development/`.                                        |
-| `scripts/solidity-deps.sh`                                          | Installs the pinned Solidity dependencies and the solar compiler (`pnpm deps`).                                                                                                     |
+| Path           | Purpose                                                                                                                                                                             |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/`         | Contracts by domain: `earn/`, `zone/`, `spend/` (with `spend/providers/<provider>/`), `demo/` (built, never deployed), and `interfaces/` (`earn/`, `zone/`, `spend/`, `external/`). |
+| `vendor/`      | Third-party contracts vendored unmodified: card providers' (`bridge/`, `rain/`) and the Zones runtime (`tempo-zones/`).                                                             |
+| `deployments/` | Shared deployment lifecycle (`pnpm earn`), releases, ABIs, and modules (`modules/earn/`, `modules/zone-router/`); the `@tempoxyz/contracts` package.                                |
+| `e2e/`         | Shared local and hosted integration harness and cases, and the card runs (`e2e/spend/`).                                                                                            |
+| `localnet/`    | Disposable local Tempo L1 and Zone, shared by every E2E run.                                                                                                                        |
 
 ## Get started
 
@@ -65,10 +58,10 @@ pnpm verify
 ## Add a domain
 
 A new domain gets its own directories in the one Foundry project (`src/<domain>/`,
-`src/interfaces/<domain>/`, `test/<domain>/`, `script/<domain>/`), an AGENTS.md in `src/<domain>/`, an
+`src/interfaces/<domain>/`, `test/<domain>/`, `script/<domain>/`), an
 entry in the tables above, and its docs under `docs/<domain>/`. It imports another domain's contracts
 by relative path, never a copy, and keeps the one-way import rules
-([AGENTS.md](AGENTS.md#rules-for-every-change)).
+(`deployments/boundaries.test.ts`).
 
 ## Security
 
