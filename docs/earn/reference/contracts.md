@@ -7,7 +7,7 @@ ordering see [flows](../architecture/flows.md); for authority and trust assumpti
 
 ## EarnFactory
 
-Wait for the factory’s `EarnStackDeployed` event, not just the vault’s initialization event: the factory finishes setting the share issuer and transfer policy after initialization. See [creation parameters and events](../../../src/earn/core/EarnFactory.sol).
+Use [EarnFactory](../../../src/earn/core/EarnFactory.sol)’s `EarnStackDeployed` event to recognize a complete deployment. Vault initialization alone does not mark completion.
 
 ## EarnVault
 

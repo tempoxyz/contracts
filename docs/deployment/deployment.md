@@ -464,7 +464,7 @@ Neither runs on a schedule; the [live-state check](#live-state-check) does.
 
 ### Live-state check
 
-`pnpm live-state` ([`core/live.ts`](../../deployments/core/live.ts)) checks with read-only calls
+`pnpm live-state` ([`deployments/core/live.ts`](../../deployments/core/live.ts)) checks with read-only calls
 that each hosted network still runs what this checkout records, and exits 1 when any check fails.
 The [Live state workflow](../development/README.md#continuous-integration) runs it nightly on every
 hosted network, with no key or secret. For each network it checks:
@@ -538,7 +538,7 @@ an adapter may satisfy only authority it legitimately owns before invoking it ag
 Every shared contract is a release: ownerless and immutable, created once per network at its
 deterministic address, and named in that network's entry of the
 [release registry](../../deployments/core/releases.ts). `pnpm release <network>`
-([`core/release.ts`](../../deployments/core/release.ts)) deploys or reuses all of them, in the order it lists; each registry key is in `releaseKeys` of [`releases.ts`](../../deployments/core/releases.ts).
+([`deployments/core/release.ts`](../../deployments/core/release.ts)) deploys or reuses all of them, in the order it lists; each registry key is in `releaseKeys` of [`releases.ts`](../../deployments/core/releases.ts).
 
 Profiles never create a shared contract: `pnpm earn deploy` reads each one it uses from the registry
 and fails, naming `pnpm release`, when the network has none. A registry entry is `null` until its

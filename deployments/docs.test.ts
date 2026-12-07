@@ -54,6 +54,29 @@ function broken(from: string, target: string, fromRoot = false) {
   return undefined
 }
 
+// Link destinations can resolve even when the displayed paths are too stale to copy.
+function brokenPathLabels(file: string, line: string) {
+  const problems: string[] = []
+  for (const [, label, target] of line.matchAll(/\[`([\w.-]+\/[\w./-]*)`\]\(([^)\s]+)\)/g)) {
+    if (/^(https?:|mailto:)/.test(target!)) continue
+    if (broken(file, label!, true) && broken(file, label!))
+      problems.push(`displayed path ${label} does not exist`)
+  }
+  return problems
+}
+
+test('a renamed top-level directory cannot hide a stale path label', () => {
+  const from = 'docs/README.md'
+  const missing = 'removed-directory/EarnFactory.sol'
+  const file = 'src/earn/core/EarnFactory.sol'
+  expect(brokenPathLabels(from, `[\`${missing}\`](../${file})`)).toEqual([
+    `displayed path ${missing} does not exist`,
+  ])
+  for (const label of [file, `../${file}`])
+    expect(brokenPathLabels(from, `[\`${label}\`](../${file})`)).toEqual([])
+  expect(brokenPathLabels(from, `[\`${missing}\`](https://example.com/)`)).toEqual([])
+})
+
 test('local documentation links and anchors resolve', () => {
   const problems: string[] = []
   // Changing the two historical citations would change deployed bytecode. Allow one per source.
@@ -84,12 +107,7 @@ test('local documentation links and anchors resolve', () => {
         if (fence) return
         for (const [, target] of line.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g))
           if (target && !/^(https?:|mailto:)/.test(target)) report(broken(file, target))
-        // A valid link can still display a stale repository path for the reader to copy.
-        for (const [, label, target] of line.matchAll(/\[`([\w.-]+\/[\w./-]*)`\]\(([^)\s]+)\)/g)) {
-          if (!paths.has(label!.split('/')[0]!) || /^(https?:|mailto:|#)/.test(target!)) continue
-          if (broken(file, label!, true) && broken(file, label!))
-            report(`displayed path ${label} does not exist`)
-        }
+        for (const problem of brokenPathLabels(file, line)) report(problem)
         for (const [, target] of line.matchAll(/\b(?:src|srcset|href)="([^"#][^"]*)"/g))
           if (!/^https?:/.test(target!)) report(broken(file, target!))
       })
