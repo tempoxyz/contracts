@@ -6,8 +6,7 @@ deposits and exits, and EarnShare, the non-rebasing TIP-20 it mints and burns. T
 sits in an engine contract that integrates one venue; the
 [engine table](engines.md#yield-engines) lists the kinds. The EarnVault and EarnShare addresses are
 the integration surface. See
-[system architecture](../architecture/system.md) for the layout and the [glossary](../glossary.md)
-for terms.
+[system architecture](../architecture/system.md) for the layout and terms.
 
 Examples use viem's `viem/tempo` Earn actions, call builders, and ABIs. They are written against
 the viem build pinned in [`pnpm-workspace.yaml`](../../../pnpm-workspace.yaml); the actions, parameters,

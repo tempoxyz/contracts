@@ -44,7 +44,7 @@ until `absorbEngineShareSurplus(engineShares)` passes the same check. The exact 
 [accounting anchors](../architecture/system.md#accounting-anchors).
 
 **Eligibility.** Reward eligibility is the live EarnShare supply. On a protected deployment the
-[access policy](access.md) keeps ineligible accounts from acquiring EarnShare; TIP-403 membership is
+[access policy](../../../deployments/modules/earn/access-policy/) keeps ineligible accounts from acquiring EarnShare; TIP-403 membership is
 not Merkle reward registration.
 
 ### Optional controller
@@ -162,7 +162,7 @@ the chain ID, profile ID, and version, and its claim deadline is 30 days after
 Before a new distributor deploys, the lifecycle also checks that the deadline is later than the
 selected chain's latest block timestamp. Already-deployed historical distributors remain verifiable
 after expiry. A protected EarnShare must whitelist the distributor and its treasury
-([required members](access.md#required-members)), and the treasury is a privileged role the public
+([required members](../../../deployments/modules/earn/access-policy/membership.ts)), and the treasury is a privileged role the public
 fixture-key guard checks. Each component is its own intent component, so a constructor change
 replaces only that contract. The lifecycle never deploys or configures the offchain service.
 

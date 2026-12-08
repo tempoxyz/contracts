@@ -1,6 +1,6 @@
 name: Solar verify
 
-# The solar-verify regression guard (docs/development/README.md#formal-specifications): every
+# The solar-verify regression guard (`pnpm solar-verify --help`): every
 # function of a contract with specifications keeps the result test/solar-verify-baseline.json records,
 # so a proof that passes today keeps passing. A pull request (scope 'changed') checks the contracts
 # whose source or imports it changes, apart from the slow ones, and Required / Core requires it; a

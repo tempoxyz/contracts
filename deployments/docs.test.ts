@@ -117,7 +117,7 @@ test('duplicate headings skip occupied suffixes without rescanning earlier ones'
 })
 
 test('a renamed top-level directory cannot hide a stale path label', () => {
-  const from = 'docs/README.md'
+  const from = 'docs/audits.md'
   const missing = 'removed-directory/EarnFactory.sol'
   const file = 'src/earn/core/EarnFactory.sol'
   expect(brokenInlineLinks(from, `[\`${missing}\`](../${file})`)).toEqual([
@@ -132,21 +132,21 @@ test('a link title does not hide a stale displayed path', () => {
   const label = 'src/earn/core/EarnFactory-old.sol'
   expect(
     brokenInlineLinks(
-      'docs/README.md',
+      'docs/audits.md',
       `[\`${label}\`](../src/earn/core/EarnFactory.sol "Factory")`,
     ),
   ).toEqual([`displayed path ${label} does not exist`])
 })
 
 test('fragment links may label sections with slash-delimited terms', () => {
-  expect(brokenInlineLinks('docs/README.md', '[`HTTP/HTTPS`](#domains)')).toEqual([])
-  expect(brokenInlineLinks('docs/README.md', '[`HTTP/HTTPS`](#missing)')).toEqual([
+  expect(brokenInlineLinks('docs/audits.md', '[`HTTP/HTTPS`](#coverage)')).toEqual([])
+  expect(brokenInlineLinks('docs/audits.md', '[`HTTP/HTTPS`](#missing)')).toEqual([
     '#missing has no #missing',
   ])
 })
 
 test('valid section anchors do not excuse stale source filenames in code labels', () => {
-  expect(brokenInlineLinks('docs/README.md', '[`retired/Factory.sol`](#domains)')).toEqual([
+  expect(brokenInlineLinks('docs/audits.md', '[`retired/Factory.sol`](#coverage)')).toEqual([
     'displayed path retired/Factory.sol does not exist',
   ])
 })
@@ -157,8 +157,8 @@ test('literal link syntax cannot consume an adjacent reference link', () => {
     '',
     '[dest]: vanished-file.md',
   ].join('\n')
-  expect(brokenInlineLinks('docs/README.md', source)).toEqual(['vanished-file.md does not exist'])
-  expect(brokenInlineLinks('docs/README.md', '`[sample](vanished-file.md)`')).toEqual([])
+  expect(brokenInlineLinks('docs/audits.md', source)).toEqual(['vanished-file.md does not exist'])
+  expect(brokenInlineLinks('docs/audits.md', '`[sample](vanished-file.md)`')).toEqual([])
 })
 
 test('local documentation links and anchors resolve', () => {
@@ -209,4 +209,146 @@ test('first-party guides link to address records instead of freezing a network a
         ),
     )
   expect(copies).toEqual([])
+})
+
+// Prose cannot run, so the commands and paths it names are checked against the repository instead.
+const guides = files.filter((path) => path.endsWith('.md') && path !== 'vendor/VENDORED.md')
+const directories = new Set(
+  files.filter((path) => path.includes('/')).map((path) => path.split('/')[0]!),
+)
+
+/** Backticked repository paths a guide names that neither exist nor are ignored outputs. */
+function missingPaths(file: string, tokens: TokensList, ignored: (paths: string[]) => Set<string>) {
+  const named: string[] = []
+  marked.walkTokens(tokens, (token) => {
+    if (token.type !== 'codespan') return
+    const text = token.text
+      .replace(/&#39;/g, "'")
+      .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, '&')
+    if (!/^\.?[\w-]+\/[\w./@-]*(?::\d+(?:-\d+)?)?$/.test(text)) return
+    const path = text.replace(/:\d+(?:-\d+)?$/, '').replace(/\/$/, '')
+    if (directories.has(path.split('/')[0]!) && !paths.has(path)) named.push(path)
+  })
+  const outputs = named.length ? ignored(named) : new Set<string>()
+  return named
+    .filter((path) => !outputs.has(path))
+    .map((path) => `${file}: \`${path}\` does not exist`)
+}
+
+function gitIgnored(candidates: string[]) {
+  try {
+    const out = execFileSync('git', ['check-ignore', '--no-index', '--stdin'], {
+      cwd: root,
+      encoding: 'utf8',
+      // A directory pattern such as `e2e/.results/` matches only the path with its trailing slash.
+      input: candidates.flatMap((path) => [path, `${path}/`]).join('\n'),
+    })
+    return new Set(
+      out
+        .split('\n')
+        .filter(Boolean)
+        .map((path) => path.replace(/\/$/, '')),
+    )
+  } catch {
+    // check-ignore exits 1 when it matches nothing.
+    return new Set<string>()
+  }
+}
+
+test('a backticked path counts only when it exists or is an ignored output', () => {
+  const tokens = (source: string) => marked.lexer(source)
+  const none = () => new Set<string>()
+  expect(missingPaths('README.md', tokens('`src/earn/core/EarnFees.sol:62`'), none)).toEqual([])
+  expect(missingPaths('README.md', tokens('`src/earn/core/Retired.sol`'), none)).toEqual([
+    'README.md: `src/earn/core/Retired.sol` does not exist',
+  ])
+  expect(missingPaths('README.md', tokens('`src/out/`'), () => new Set(['src/out']))).toEqual([])
+  // Shell, globs and paths outside the repository's own directories are not repository paths.
+  expect(missingPaths('README.md', tokens('`test/**/*.t.sol` `owner/name` `a b/c`'), none)).toEqual(
+    [],
+  )
+})
+
+test('guides name repository paths that exist', () => {
+  expect(guides.flatMap((file) => missingPaths(file, documentTokens(file), gitIgnored))).toEqual([])
+})
+
+// pnpm's own commands, which guides may run without a script of that name.
+const pnpmCommands = new Set(
+  'add audit bin create dlx env exec fetch i import init install link list ls outdated pack patch prune publish rebuild remove root run setup store test up update why x'.split(
+    ' ',
+  ),
+)
+
+function scripts() {
+  const names = new Set<string>()
+  for (const manifest of files.filter(
+    (path) => path === 'package.json' || path.endsWith('/package.json'),
+  ))
+    for (const name of Object.keys(
+      (JSON.parse(readFileSync(join(root, manifest), 'utf8')) as { scripts?: object }).scripts ??
+        {},
+    ))
+      names.add(name)
+  return names
+}
+
+test('guides run package scripts that exist', () => {
+  const known = scripts()
+  const missing = guides.flatMap((file) =>
+    [...readFileSync(join(root, file), 'utf8').matchAll(/\bpnpm (?:run )?([a-z][\w:-]*)/g)]
+      .map(([, name]) => name!)
+      .filter((name) => !pnpmCommands.has(name) && !known.has(name))
+      .map((name) => `${file}: pnpm ${name}`),
+  )
+  expect(missing).toEqual([])
+})
+
+test('guides select Foundry profiles that exist', () => {
+  const profiles = new Set(
+    [
+      ...readFileSync(join(root, 'foundry.toml'), 'utf8').matchAll(/^\[profile\.([\w-]+)[.\]]/gm),
+    ].map(([, name]) => name!),
+  )
+  const missing = guides.flatMap((file) =>
+    [...readFileSync(join(root, file), 'utf8').matchAll(/FOUNDRY_PROFILE=([\w-]+)/g)]
+      .filter(([, name]) => !profiles.has(name!))
+      .map(([, name]) => `${file}: FOUNDRY_PROFILE=${name}`),
+  )
+  expect(missing).toEqual([])
+})
+
+test('guides state the toolchain versions the repository pins', () => {
+  const [, solidity] = /SOLC_WRAPPER_VERSION=([\d.]+)/.exec(
+    readFileSync(join(root, 'solar-solc'), 'utf8'),
+  )!
+  const pins = [
+    ...readFileSync(join(root, '.github/actions/setup/action.yml'), 'utf8').matchAll(
+      /^\s+version: v(\d+\.\d+\.\d+)\s*$/gm,
+    ),
+  ]
+  expect(pins).toHaveLength(1)
+  const foundry = pins[0]![1]!
+  const order = (version: string) => version.split('.').map(Number)
+  const atMost = (a: string, b: string) => {
+    const [x, y] = [order(a), order(b)]
+    const i = x.findIndex((part, index) => part !== y[index])
+    return i === -1 || x[i]! < y[i]!
+  }
+  const stale = guides.flatMap((file) =>
+    readFileSync(join(root, file), 'utf8')
+      .split('\n')
+      .flatMap((line, index) => {
+        const at = `${file}:${index + 1}`
+        const found: string[] = []
+        for (const [, version] of line.matchAll(/\bSolidity\s+`?(\d+\.\d+\.\d+)/g))
+          if (version !== solidity) found.push(`${at}: Solidity ${version}, pinned ${solidity}`)
+        for (const [, version, later] of line.matchAll(/\bFoundry v(\d+\.\d+\.\d+)( or later)?/g))
+          if (later ? !atMost(version!, foundry) : version !== foundry)
+            found.push(`${at}: Foundry v${version}${later ?? ''}, pinned v${foundry}`)
+        return found
+      }),
+  )
+  expect(stale).toEqual([])
 })

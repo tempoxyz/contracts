@@ -33,7 +33,7 @@ Venue requirements:
   the measured custody increase.
 
 Holders of that exact vault token can enter in kind; the opt-in path is in
-[migration](migration.md#entry-with-existing-venue-shares). The demo vaults under `src/demo/` are
+[migration](../../../test/earn/core/EarnVaultVenueShares.t.sol). The demo vaults under `src/demo/` are
 test fixtures, not production venues.
 
 ## Factory
@@ -62,7 +62,7 @@ A profile names the engine one of two ways ([profile schema](../../../profiles/R
 The lifecycle then runs `deploy-core` and `bind-core`, which calls
 `initializeEarnVault(earnVault, finalOwner)` and transfers the engine to the profile `owner`, or
 emits the engine-owner handoff when `DEPLOYER_PRIVATE_KEY` is not the setup owner. Optional
-[access](access.md), [Zone](zone-router.md#deployment-and-activation), and
+[access](../../../deployments/modules/earn/access-policy/index.ts), [Zone](zone-router.md#deployment-and-activation), and
 [reward](rewards.md#installation) steps follow ([step order](../../deployment/deployment.md#authority-boundaries)).
 
 ## Failure modes
@@ -77,4 +77,4 @@ venue must be dedicated or gated and reviewed against the
 ## Tests
 
 See [`test/earn/engines/erc4626/`](../../../test/earn/engines/erc4626/), including the
-[mainnet fork](../../development/README.md#mainnet-fork) test, and the E2E `erc4626` local variant.
+[mainnet fork](../../../.github/workflows/mainnet-fork.yml) test, and the E2E `erc4626` local variant.

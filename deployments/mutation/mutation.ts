@@ -28,8 +28,8 @@ import {
  * repository and killed when a Forge test of its domain fails or solar-verify finds a
  * counterexample in a function the proof baseline verifies. A surviving mutant must be listed, with
  * a reason, in the committed accepted-survivors file. `check` compares, `update` rewrites the
- * file, `plan` selects the contracts a change can affect, and `list` prints the mutants. The
- * development guide documents the workflow (docs/development/README.md#mutation-testing).
+ * file, `plan` selects the contracts a change can affect, and `list` prints the mutants
+ * (`pnpm mutation --help`).
  */
 
 export const root = fileURLToPath(new URL('../../', import.meta.url))

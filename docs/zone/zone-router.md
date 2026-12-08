@@ -72,7 +72,7 @@ like Earn's contracts, and records the factory as `zoneRouterFactory`:
 
 The module also lists the router and its Zone's Portal, Messenger, Outbox and sequencers, and its
 spenders when the route is intended to move EarnShare, as
-[required members](../earn/modules/access.md#required-members) of EarnShare's access policy. This
+[required members](../../deployments/modules/earn/access-policy/membership.ts) of EarnShare's access policy. This
 includes Earn operations, a same-Zone sibling private Earn router, or a Portal that already enables
 EarnShare; unrelated Spend-only modes do not require those memberships.
 `pnpm earn verify` rechecks the factory provenance and mode and reports gateway, account,

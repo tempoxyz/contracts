@@ -2,7 +2,7 @@
 
 The links below lead to executable examples of the core transactions. Capability sequences (private
 routing, Veda queues, rewards, and holder migration) are on their
-[capability module pages](../README.md#capability-modules). Amounts are named by unit
+[capability module pages](../modules/). Amounts are named by unit
 ([units](system.md#units)).
 
 ## Participants
@@ -12,7 +12,7 @@ See [units and custody](system.md#custody-model).
 
 ## Self-recipient public calls
 
-The [self-recipient overloads](../reference/contracts.md#user-and-accounting-api) follow the same
+The [self-recipient overloads](../../../src/interfaces/earn/IEarnVault.sol) follow the same
 sequences with the receiver fixed to `msg.sender`; for a direct Tempo access-key transaction, that is
 the account authorizing the key.
 
@@ -31,14 +31,13 @@ With `withdrawExactWithCallback`, the vault calls back to collect shares before 
 
 ## Existing ERC-4626 share entry
 
-For a holder who already owns shares in the current venue, use [in-kind entry](../modules/migration.md#entry-with-existing-venue-shares).
+For a holder who already owns shares in the current venue, use in-kind entry through the [ERC-4626 engine](../modules/erc4626-engine.md).
 [Executable venue-share flows](../../../test/earn/core/EarnVaultVenueShares.t.sol).
 
 ## Public and source-vault composition
 
 Public callers use the EarnVault directly. A holder leaving another vault composes its own
-redemption, an EarnVault deposit, and an optional Zone deposit in one Tempo Transaction
-([source-vault composition](../modules/migration.md#source-vault-composition)).
+redemption, an EarnVault deposit, and an optional Zone deposit in one Tempo Transaction.
 
 ## Private callback routing
 
@@ -76,4 +75,4 @@ When a venue returns the queued position instead of paying assets, the vault min
 ## Stack replacement
 
 Per-holder moves to a replacement stack are sequenced in
-[existing vault migration](../modules/migration.md#stack-replacement).
+[existing vault migration](../../../e2e/modules/zone/migration.ts).

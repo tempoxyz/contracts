@@ -66,7 +66,7 @@ EarnShare when it lands, including EarnShare minted one block earlier, and nothi
 holds an entrant back or charges an exit. So anyone who deposits just before a predictable top-up
 and redeems just after takes their share of it: depositing ten times the pool takes about 91% of
 that interval's contribution from the holders it was sized for. Principal is never at risk; the
-yield is. Use a protected EarnShare ([access policy](access.md)) so only eligible accounts can
+yield is. Use a protected EarnShare ([access policy](../../../deployments/modules/earn/access-policy/)) so only eligible accounts can
 deposit, or contribute in steps small and frequent enough (every few minutes) that a deposit and
 redemption around one costs more than it captures, or both.
 

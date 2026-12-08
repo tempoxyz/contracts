@@ -2,7 +2,7 @@
 
 `localnet/` starts a disposable Tempo L1 and Zone in Docker, deploys Earn onto them through the
 shared profile lifecycle, and hands the running environment to a consumer: local E2E, and downstream localnet consumers. This page owns its
-API and the constraints behind it; [development](README.md#local-tempo-and-zone) has the
+API and the constraints behind it; [`localnet/package.json`](../../localnet/package.json) has the
 commands. Exact image and
 protocol versions are owned by `localnet/src/config.ts` and `localnet/fixtures/runtime-lock.json`.
 Deploying onto an existing devnet instead is documented in
@@ -176,7 +176,7 @@ between deployed runtime and independently rebuilt source.
   Tempo transaction. Generic Foundry's pre-broadcast simulation does not implement the pinned
   node's compound TIP-403 behavior and can report `PolicyForbids` for a transaction the node
   executes successfully.
-- Every contract-project Foundry profile compiles for Cancun ([toolchain](README.md#toolchain)): the pinned
+- Every contract-project Foundry profile compiles for Cancun ([`foundry.toml`](../../foundry.toml)): the pinned
   Tempo L1 executes Osaka and supports EIP-1153, while Cancun avoids emitting unrelated newer opcodes
   and keeps the production Veda transaction-rate checkpoint deployable in local E2E.
 - Genesis is derived from the selected Tempo image (`dump-genesis --chain dev`) with the canonical
@@ -225,7 +225,7 @@ The first command checks the vendored Zone source hashes and installed `tempo-st
 in a disposable directory with solc 0.8.35, Osaka, via-IR and 200 optimizer runs. Portal, Messenger
 and Verifier executable bytes must exactly match the locked fixture. Only the standard solc 0.8.35
 IPFS metadata trailer may differ; no opcodes, immutables or library addresses are masked. This
-comparison does not change the repository's solar (Solidity 0.8.36)/Cancun settings.
+comparison does not change the repository's solar (Solidity 0.8.38)/Cancun settings.
 
 Every localnet startup inspects the running container's image digest and recorded source labels on
 the daemon selected by Testcontainers. Before applying local genesis overrides, it requires the

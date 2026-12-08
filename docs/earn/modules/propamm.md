@@ -103,7 +103,7 @@ force an exit.
 
 See [`test/earn/engines/propamm/`](../../../test/earn/engines/propamm/), including
 [`PropAMMEngineFork.t.sol`](../../../test/earn/engines/propamm/PropAMMEngineFork.t.sol) against the
-live mainnet EarnVault ([mainnet fork](../../development/README.md#mainnet-fork)).
+live mainnet EarnVault ([mainnet fork](../../../.github/workflows/mainnet-fork.yml)).
 
 The `propamm` local variant runs every shared E2E case its capabilities allow over the pinned pool,
 a disposable 6-decimal base token, an always-fresh oracle, and a recipient registry

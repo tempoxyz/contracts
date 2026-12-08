@@ -1,6 +1,6 @@
 name: Nightly
 
-# Checks too long for a pull request (docs/development/README.md#nightly-checks): the Forge tests
+# Checks too long for a pull request: the Forge tests
 # under the audit profile's long fuzz and invariant campaigns, with a seed that changes every day,
 # and mutation testing of the contracts changed since the last successful scheduled run. Not a
 # required check: a failure fails this run on main.

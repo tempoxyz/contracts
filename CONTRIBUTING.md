@@ -6,8 +6,8 @@ an issue or pull request.
 
 ## Set up
 
-Install the tools in the [toolchain](docs/development/README.md#toolchain): Foundry at the pinned version,
-Node.js, and pnpm. Local end-to-end runs also need Docker.
+Install Foundry at the version [the CI setup action](.github/actions/setup/action.yml) pins,
+Node.js at the version in [`.nvmrc`](.nvmrc), and pnpm. Local end-to-end runs also need Docker.
 
 Clone, then run `pnpm install` and `pnpm deps` ([get started](README.md#get-started)).
 
@@ -18,23 +18,20 @@ and local stacks deploy a committed [DirectPropAMM fixture](docs/earn/modules/pr
 
 Commands: the scripts in [`package.json`](package.json).
 
-The local commands need no credentials.
-The [test map](docs/development/README.md#test-map) shows where existing coverage lives, and
-[development](docs/development/README.md) owns every other command.
+The local commands need no credentials. The scripts in [`package.json`](package.json) list every
+other command.
 
 ## Before you open a pull request
 
-1. Run `pnpm verify` ([required checks](docs/development/README.md#required-checks)).
-2. Update the one page that owns the behavior you changed; the
-   [documentation index](docs/README.md) names it. Document current behavior
-   only.
-3. For contract changes, answer the [review checklist](docs/development/README.md#review-checklist) in the
-   pull request.
+1. Run `pnpm verify`.
+2. Update the one page that owns the behavior you changed. Document current behavior only.
+3. For contract changes, answer the review questions in the
+   [pull request template](.github/PULL_REQUEST_TEMPLATE.md).
 4. Keep one logical change per commit, with no unrelated formatting or refactoring.
 
 ## Continuous integration
 
-CI is described in [continuous integration](docs/development/README.md#continuous-integration). A change to `test/earn/fixtures/propamm/` from a fork fails CI until a maintainer re-verifies it from a branch in
+CI is defined in [`.github/workflows/`](.github/workflows/). A change to `test/earn/fixtures/propamm/` from a fork fails CI until a maintainer re-verifies it from a branch in
 this repository.
 
 ## Commits and pull requests

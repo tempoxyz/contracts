@@ -1,7 +1,6 @@
 name: Mainnet fork
 
-# Read-only nightly check of the Earn engines against live mainnet venues
-# (docs/development/README.md#mainnet-fork). It holds no key or secret, reads mainnet through its
+# Read-only nightly check of the Earn engines against live mainnet venues. It holds no key or secret, reads mainnet through its
 # public RPC, and every transaction stays in the fork. Its own workflow, so a venue change fails only
 # this run and never holds back the nightly mutation baseline. Not a required check.
 on:

@@ -57,7 +57,7 @@ stablecoin, the program must be a member: it moves the stablecoin, receives shar
 public spend to a vault with the withdraw callback, the payer's shares go straight to the vault; a vault
 without it still sends them through the program. The router and Portal, and every
 collateral contract a spend pays, must be able to send or receive what they handle. Earn's
-[required members](../../earn/modules/access.md#required-members) list the vault's own. The Rain E2E
+[required members](../../../deployments/modules/earn/access-policy/membership.ts) list the vault's own. The Rain E2E
 runs with the always-allow policy.
 
 ## Card lifecycle

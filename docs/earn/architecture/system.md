@@ -4,7 +4,7 @@ This page is the accounting specification of the core stack: what each contract 
 backing, quarantined surplus, and pending claims stay separate, who may change what, and where to run the
 invariant tests. Fee economics are in [Earn fees](fees.md), transaction order in
 [flows](flows.md), trust assumptions in [security and privacy](security-and-privacy.md), and function
-signatures in the [contract reference](../reference/contracts.md). Audit coverage is on the
+signatures in the [contract reference](../../../src/interfaces/earn/). Audit coverage is on the
 [audits page](../../audits.md).
 
 ## Goal
@@ -31,7 +31,7 @@ The contracts do not supply an end-user API, identity provider, portfolio alloca
 
 ## Units
 
-Amounts on these pages are named by unit ([glossary](../glossary.md) for other terms):
+Amounts on these pages are named by unit:
 
 | Term           | Meaning                                                                                                                                                              |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -103,7 +103,7 @@ role without installing a replacement. No live account can add an issuer or chan
 Neither `EarnFees`, an engine, the router, nor optional periphery holds mint or burn authority.
 
 A protected deployment attaches an existing simple TIP-403 whitelist that governs minting, holding,
-transfers, and exits ([access policy](../modules/access.md)); an open deployment keeps the
+transfers, and exits ([access policy](../../../deployments/modules/earn/access-policy/)); an open deployment keeps the
 always-allow policy `1`.
 
 ### EarnVault
@@ -131,7 +131,7 @@ rules, and each engine's behavior are in [yield engines](../integrations/engines
 `EarnFactory` holds immutable locked `EarnVault` and `EarnFees` implementations and creates
 EarnShare, the EarnVault proxy, and its `EarnFees` clone atomically around an already-deployed,
 unbound engine, which the engine's setup owner then binds. The creation sequence is in the
-[contract reference](../reference/contracts.md#earnfactory).
+[contract reference](../../../src/earn/core/EarnFactory.sol).
 
 ## Whole-pool engine migration
 
@@ -180,7 +180,7 @@ are specified in [rewards](../modules/rewards.md).
 | Unclaimed fee EarnShare         | `EarnFees`                                                    |
 
 Engines, the router, and reward periphery document their own transient or engine-specific custody on
-their [module pages](../README.md#capability-modules).
+their [module pages](../modules/).
 
 ## Accounting anchors
 

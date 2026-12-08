@@ -519,7 +519,7 @@ describe('plan', () => {
     expect(select(['src/b/I.sol'], true)).toEqual(['A', 'EarnFees'])
     expect(select(['vendor/dep/D.sol', 'README.md'])).toEqual(['A'])
     expect(select(['src/c/C.sol'])).toEqual(['C'])
-    expect(select(['docs/README.md', 'test/earn/core/EarnVault.t.sol'])).toEqual([])
+    expect(select(['docs/audits.md', 'test/earn/core/EarnVault.t.sol'])).toEqual([])
   })
 
   test('selects every contract for a change to the verifier, its baseline, or the build', () => {
