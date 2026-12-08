@@ -13,20 +13,10 @@ manifest. Local E2E consumes the typed localnet state directly.
 
 ## Cases and selection
 
-Each capability is one module folder, [`e2e/modules/<group>/`](../../e2e/modules/), whose folder
-name is its cases' group (`access`, `controls`, `fees`, `public`, `rewards`, `veda`, `zone`). Its
-`module.ts` exports `cases` and may export `launchFeatures` (the launch features it owns),
-`benchmark` (its part in the [latency benchmark](benchmarks.md)), `validate` (read-only checks of
-what its cases assume, run before any case signs), and `integrity` (state every case must restore).
-The Zone module's checks cover the router's flows, custody, allowances, conversion readiness, and
-pool admission. The harness discovers every folder, so adding a module means adding its folder and
-nothing else. Cases model one externally meaningful interaction: reusable actions contain
-transaction mechanics, and cases own setup, assertions, and the coverage they declare.
-
-Per-engine behavior lives in `e2e/engines/<kind>/engine.ts`, whose folder names must equal the
-engine registry's kinds. Hosted test-fixture tooling is in `e2e/fixtures/`; the runner,
-environments, selection, and context are in `e2e/harness/`, with shared helpers in
-`e2e/harness/support/`. The harness imports a module only to discover it.
+Run `pnpm e2e:local -- --list` to print case IDs, groups and descriptions without starting a
+network. Each [module folder](../../e2e/modules/) is a group; the [registry](../../e2e/harness/modules.ts)
+discovers its cases. A case owns the setup and assertions for one user interaction; shared actions
+perform the transactions.
 
 A run takes at most one selector:
 
@@ -41,42 +31,11 @@ A run takes at most one selector:
 `--earn-file <profile.json>` uses the profile's engine instead. `--shard <index>/<count>` splits the
 selection into `count` bins balanced by each case's `weight`.
 
-A run's target is its engine, environment, capabilities, access kind, recorded periphery, and
-active fees. Each case states what it needs from that target: a capability, protected access,
-periphery, active fees, an engine hook, or an environment. Selection keeps only supported cases,
-and naming an unsupported case with `--case` is an error. Module discovery rejects a default case
-that depends on the environment, so a hosted default run leaves one out only when its profile does
-not offer what the case needs. Before a `--launch` run, the launch cases the target supports must
-cover every dimension of each launch feature that applies to it (`validateLaunchFeatureCoverage` in
-`e2e/harness/modules.ts`, with each feature's `applies` predicate in its module). Unit tests require
-every committed profile and every local variant to pass that gate, and every case that can run
-locally to be selected by some variant's `--all` run, so CI cannot silently drop one.
-
-Every selected case reports `PASS`, `FAIL`, or `BLOCKED`; `BLOCKED` (`E2ePrerequisiteError`) is
-reserved for advertised behavior stopped by an external dependency. Cleanup runs in `finally`, and
-post-case integrity checks verify that the EarnVault's pause, operator, and guardian state, the
-EarnShare transfer policy, custody and accounting, and each module's `integrity` state are
-unchanged except for the tested economic result. Pre-existing raw vault residue is reported
-separately; case-induced custody changes or lost backing fail integrity checks. Every run writes a
-JSON result under `e2e/.results/` (`schemaVersion: 2`) with environment, engine, deployment,
-profile, source commit and dirty state, and per-case `id`, `status`, duration, and failure or
-blocker. `selectedCases` preserves the complete selected plan, and `completed: false` marks an
-interrupted run while retaining earlier case outcomes. Cases that run a public deposit or redemption, or a Zone deposit or redemption, also print
-`TIMING` lines and record those actions' [phases](benchmarks.md#phases) as `timings`, so every
-environment's run reports the same latency split as the benchmark.
-
-Local runs poll every 250 ms; hosted and devnet runs every two seconds. In CI, the `Local E2E`
-workflow (`local-zone.yml`) runs on pull requests whose change `.github/actions/e2e-scope` selects:
-`pnpm e2e:local -- --variant <kind> --all --shard <n>/2` for every engine kind and both shards,
-aggregated as `Required / Local E2E`.
-
-The `fees-pending-preview-transition` case covers only the validated disposable local ERC-4626
-venue, through its `pendingFeeGrowth` engine hook. It donates to the venue without checkpointing
-Earn, requires nonzero pending fees and unchanged supply and claims, then checks fee minting,
-redeem and withdraw previews, and the actual redemption. Run it with
-`pnpm e2e:local -- --variant erc4626 --group fees`, alongside the existing `fees-waterfall` claim
-and rollback checks. Hosted acceptance retains `fees-waterfall`; it does not claim this
-synthetic pending-fee proof, and unsupported or mismatched fixtures cannot run the new case.
+[Selection tests](../../e2e/harness/selection.test.ts) specify which cases a target supports;
+[launch coverage](../../e2e/harness/modules.test.ts) checks the release gate. The
+[runner](../../e2e/harness/runner.ts) writes [structured results](../../e2e/harness/results.ts).
+A blocked case means an external prerequisite stopped an advertised flow, not that it passed.
+[Integrity checks](../../e2e/harness/integrity.ts) distinguish pre-existing residue from changes made by the run.
 
 ## Profile acceptance
 

@@ -21,8 +21,7 @@ FACTORY=0x... OUT=reports/tempo-spend.json \
   forge script script/spend/bridge/deploy/DeployTempoSpend.s.sol --rpc-url $TEMPO_RPC --broadcast --account deployer
 ```
 
-The script creates the handler through the CREATE2 deployer
-(`0x4e59b44847b379578588920cA78FbF26c0B4956C`) with the salt of Earn's
+The script creates the handler through the CREATE2 deployer with the salt of Earn's
 [releases](../../deployment/deployment.md#releases)
 ([`BridgeRelease`](../../../script/spend/bridge/deploy/BridgeRelease.sol)), so the same build for the same
 factory lands at the same address whoever deploys it. A handler already at that address is reused

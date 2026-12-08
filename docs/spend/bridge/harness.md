@@ -47,7 +47,7 @@ recipient.
 
 - **A setup:** write `abstract contract MyRail is RailDefaults` in `test/spend/bridge/rails/`, add one contract
   per funding source to `test/spend/bridge/e2e/Matrix.t.sol` and to `SETUPS` in `script/spend/bridge/matrix.py`, then run
-  `forge test --match-contract MySetup -vv` and `python3 script/spend/bridge/matrix.py`.
+  `python3 script/spend/bridge/matrix.py` to exercise every setup with the Spend profile.
 - **A scenario:** add a `test_` function to `CardScenarios` that drives `CardProgramModel` and asserts
   through `_railValue`, `_assertSpent`, `_assertSettled` and `_assertLedger`. If a setup lacks a
   capability, branch on `_railCaps()`, pin what the setup does, and call `_gap("reason")` so the

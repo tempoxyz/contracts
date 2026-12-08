@@ -44,29 +44,9 @@ are in the [localnet reference](localnet.md).
 
 ## Required checks
 
-Run `pnpm verify` before pushing a meaningful change. Its contract checks run from the repository
-root over every domain.
-The Contracts job in `verify.yml` covers the Zone router with Earn. Card spend has its own
-checks, which the `spend.yml` workflow runs.
-
-`pnpm verify` runs the root
-[`package.json`](../../package.json) `verify:contracts` and `verify:typescript` scripts in parallel, and
-those scripts are the list of checks.
-
-`deployments/forge-tests.test.ts` refuses a Forge test that expects a construction to revert and then
-runs more statements: Forge deploys the contract through `vm.deployCode`, whose expected revert ends
-the test, so those tests deploy through an external call such as `this.deployX(...)`.
-
-The RPC-environment compatibility test runs against real Forge when it is installed. TypeScript-only
-CI skips that native probe, but always checks the environment helper. An installed Forge that fails
-or reports the wrong RPC configuration still fails the test.
-
-CI also runs the bounded symbolic fee proofs, the PropAMM fixture rebuild, the brutalized-memory
-router fuzz, and local E2E ([continuous integration](#continuous-integration)); `pnpm verify` does
-not. While iterating, use `forge test --match-path <path> -vvv`, then finish with the full suite.
-
-Contracts are not changed to
-fix lints, so a lint category is enabled only when it passes clean.
+[`pnpm verify`](../../package.json) runs the local contract and TypeScript checks. CI also runs
+[proofs](../../.github/workflows/solar-verify.yml), the [fixture rebuild and router fuzzing](../../.github/workflows/verify.yml)
+and [local E2E](../../.github/workflows/local-zone.yml).
 
 Before an audit handoff or source freeze, also run `FOUNDRY_PROFILE=audit forge test`. Stateful handler reverts
 are allowed because rejected calls are part of the explored state space; every successful
@@ -74,18 +54,9 @@ transition must still preserve the asserted invariants.
 
 ### Contract size
 
-`EarnVault` is the largest contract. Under `FOUNDRY_PROFILE=deploy` its runtime is 15,491 B, a 9,085 B
-margin under the EIP-170 limit of 24,576 B, and its initcode is 15,522 B, a 33,630 B margin under the
-EIP-3860 limit of 49,152 B. Every other runtime margin is at least 11,313 B (`EarnFees`).
-
-`FOUNDRY_PROFILE=deploy forge build --sizes src/earn/core/EarnVault.sol` fails only when `EarnVault`
-exceeds either hard limit; no check enforces a margin or sizes the other contracts. After changing
-`src/`, run `FOUNDRY_PROFILE=deploy forge build --sizes src` and read both margin columns. A change
-that would cross a limit moves its logic out of `EarnVault` into `EarnFees`, the engine, or
-periphery, as the [permanent core decision](../earn/decisions.md#permanent-core-versus-optional-offchain-composition)
-assigns it. The compiler, its settings and remappings feed every contract's bytecode and metadata
-hash, which the reviewed factory releases pin: changing any of them, including bumping
-`solar.lock`, needs a fresh [release](../deployment/deployment.md#releases).
+`pnpm check:sizes` reports runtime and initcode margins for production sources using the deploy
+profile. If a change no longer fits, move the behavior to its [owning component](../earn/decisions.md#permanent-core-versus-optional-offchain-composition)
+rather than changing compiler settings for a released contract.
 
 ### Gas baseline
 

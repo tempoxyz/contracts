@@ -51,7 +51,7 @@ jobs:
         run: pnpm --filter @tempoxyz/contracts abis:check
 
       - name: Check deployable sizes
-        run: FOUNDRY_PROFILE=deploy forge build --sizes src/earn/core/EarnVault.sol src/zone
+        run: pnpm check:sizes
 
       # The gas snapshot below runs the test/earn/gas and test/zone/gas benchmarks. A command-line --no-match-path
       # replaces foundry.toml's, so it repeats the default profile's exclusion of the spend tests.

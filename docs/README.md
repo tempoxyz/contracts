@@ -35,18 +35,3 @@ Shared topics. Each project's index above owns its own topics.
 | Stacks deployed outside this repository                                         | [External deployments](deployment/hosted-environments.md#external-deployments) |
 | E2E cases, selection, profile acceptance, credentials, and existing devnets     | [E2E environments](deployment/e2e-environments.md)                             |
 | User-perceived latency benchmarks and Zone withdrawal exit latency              | [Benchmarks](deployment/benchmarks.md)                                         |
-
-## Documentation rules
-
-- **Document current behavior only.** Implementation claims come from `main`; there are no plans,
-  rollout history, dated snapshots, or legacy notes.
-- **One canonical page per topic.** Update the page that owns the changed behavior; other pages link
-  to it rather than restating it.
-- **Addresses have one owner.** Generated `deployment.json` records own profile deployments;
-  a test profile's `fixture.json` owns its E2E fixture;
-  factory registries own shared releases. Other pages link rather than copy.
-- **Security claims are explicit.** “Private” always identifies the observer, the sequencer's
-  visibility, and public amount/timing leakage.
-- **Removing an integration removes every reference to it.**
-
-Domains add their own rules, such as [Earn's](earn/README.md#documentation-rules).

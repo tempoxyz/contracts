@@ -44,13 +44,7 @@ export type BoostRewardsProfile = {
   excludedAddresses: Address[]
 }
 
-/**
- * The single canonical authored rewards document.
- *
- * Deployment profiles embed these fields at their root, while the internal administration API
- * accepts this object directly. Runtime bindings, signer authority, campaign identifiers, and
- * deployment provenance are deliberately derived rather than authored in either path.
- */
+/** Reward settings authored in a deployment profile, not the administration API's request type. */
 export type RewardConfiguration = {
   targetYield?: TargetYieldProfile
   boostRewards?: BoostRewardsProfile

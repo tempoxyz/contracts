@@ -590,9 +590,13 @@ contract EarnVaultFeesTest is Test {
         // EarnFees also keeps the one unit the vault minted it at initialization.
         assertEq(share.balanceOf(address(fees)), totalClaimable + 1);
 
+        uint256 supplyBeforeClaim = earnVault.totalEarnShares();
+        uint256 markBeforeClaim = fees.highWaterMark();
         vm.prank(fixedRecipient);
         fees.claim(fixedRecipient, totalClaimable);
         assertEq(share.balanceOf(fixedRecipient), totalClaimable);
+        assertEq(earnVault.totalEarnShares(), supplyBeforeClaim);
+        assertEq(fees.highWaterMark(), markBeforeClaim);
         assertEq(fees.claimableEarnShares(fixedRecipient), 0);
         assertEq(fees.totalClaimableEarnShares(), 0);
     }
@@ -618,6 +622,29 @@ contract EarnVaultFeesTest is Test {
         vm.prank(fixedRecipient);
         fees.claim(fixedRecipient, claimable);
         assertEq(fees.totalClaimableEarnShares(), 0);
+    }
+
+    function testExcessOnlyChargesHalfTheGrowthAboveTarget() public {
+        FeeConfig memory config;
+        config.excess = ExcessReturnFee(true, excessRecipient, 300, 5_000);
+        _deploy(config);
+        _deposit(user, 1_000 ether);
+        vm.warp(block.timestamp + 365 days);
+        asset.mint(address(venue), 50 ether);
+
+        FeePreview memory preview = fees.previewAccruedFees();
+        assertEq(preview.targetValuePerEarnShare, 1.03 ether * VALUE_PRECISION);
+        assertEq(preview.positiveAccrualAssets, 50 ether);
+        assertEq(preview.excessFeeAssets, 10 ether);
+        assertEq(preview.totalFeeAssets, 10 ether);
+        uint256 feeShares = uint256(10 ether) * 1_000 ether / 1_040 ether;
+        assertEq(preview.totalFeeEarnShares, feeShares);
+
+        earnVault.accrueFees();
+        assertEq(fees.claimableEarnShares(excessRecipient), feeShares);
+        assertEq(fees.highWaterMark(), preview.postFeeValuePerEarnShare);
+        assertEq(fees.targetBase(), fees.highWaterMark());
+        assertEq(fees.targetStartedAt(), block.timestamp);
     }
 
     function testFixedAndExcessReturnFeesFollowWaterfall() public {

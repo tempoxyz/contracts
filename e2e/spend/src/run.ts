@@ -22,6 +22,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { cardSpenderAbi, earnVaultAbi, zoneRouterAbi } from '@tempoxyz/contracts/abis'
 import {
   encodeAbiParameters,
   encodeFunctionData,
@@ -29,8 +30,6 @@ import {
   formatUnits,
   isAddressEqual,
   keccak256,
-  parseAbi,
-  parseAbiParameters,
   parseEventLogs,
   toFunctionSelector,
   toHex,
@@ -46,6 +45,9 @@ import * as Network from '../bridge/src/network.js'
 import {
   CALLBACK_GAS,
   OP_SPEND,
+  PROGRAM_SPEND_SELECTOR,
+  type CardSpendArgs,
+  cardSpendType,
   assert,
   assertWithdrawalDebit,
   inputNames,
@@ -77,39 +79,7 @@ const SPEND = 20_000_000n // 20 pathUSD
 const PUBLIC_SPENDS = 3
 const SHARE_TOLERANCE_BPS = 50n
 
-export const cardSpendType = parseAbiParameters([
-  'CardSpend spend',
-  'struct CardSpend { address program; address token; uint256 amount; address destination; uint256 destinationHint; address vault; uint256 fromVault; uint256 maxShares; bytes32 ref; }',
-])
-const cardProgramAbi = parseAbi([
-  'struct CardSpend { address program; address token; uint256 amount; address destination; uint256 destinationHint; address vault; uint256 fromVault; uint256 maxShares; bytes32 ref; }',
-  'function spend(CardSpend s)',
-  'error DestinationNotAuthorized(address destination)',
-])
-const settledAbi = parseAbi([
-  'event InputSpent(bytes32 indexed ref, address inputToken, uint256 inputConsumed, uint256 inputReturned)',
-])
-const routerAbi = parseAbi([
-  'event Spent(address indexed spender, address indexed token, uint256 used, uint256 change, bytes32 zoneDepositHash)',
-])
-const earnVaultAbi = parseAbi([
-  'function deposit(uint256 assets, address receiver, uint256 minEarnShares) returns (uint256)',
-  'function previewWithdraw(uint256 assets) view returns (uint256)',
-])
-const SPEND_SELECTOR =
-  'spend((address,address,uint256,address,uint256,address,uint256,uint256,bytes32))'
-
-type CardSpendArgs = {
-  program: Address
-  token: Address
-  amount: bigint
-  destination: Address
-  destinationHint: bigint
-  vault: Address
-  fromVault: bigint
-  maxShares: bigint
-  ref: Hex
-}
+export { cardSpendType }
 
 function cardSpend(
   d: Deployed,
@@ -263,7 +233,7 @@ async function main() {
     const limit = BigInt(PUBLIC_SPENDS + 2) * SPEND
     const scopes = [
       { address: pathUsd, selector: 'approve(address,uint256)', recipients: [deployed.program] },
-      { address: deployed.program, selector: SPEND_SELECTOR },
+      { address: deployed.program, selector: PROGRAM_SPEND_SELECTOR },
       ...(deployed.earn
         ? [
             {
@@ -303,7 +273,7 @@ async function main() {
     })
     const spendCall = (s: CardSpendArgs) => ({
       to: deployed.program,
-      data: encodeFunctionData({ abi: cardProgramAbi, functionName: 'spend', args: [s] }),
+      data: encodeFunctionData({ abi: cardSpenderAbi, functionName: 'spend', args: [s] }),
     })
     const publicMs: number[] = []
     const destination = deployed.publicDestination
@@ -379,7 +349,7 @@ async function main() {
     await l1Public.simulateContract({
       account: cardholder,
       address: deployed.program,
-      abi: cardProgramAbi,
+      abi: cardSpenderAbi,
       functionName: 'spend',
       args: [baseline],
     })
@@ -387,7 +357,7 @@ async function main() {
       .simulateContract({
         account: cardholder,
         address: deployed.program,
-        abi: cardProgramAbi,
+        abi: cardSpenderAbi,
         functionName: 'spend',
         args: [{ ...baseline, destination: stranger }],
       })
@@ -602,7 +572,7 @@ async function main() {
     const settled = (spendRef: Hex, fromBlock: bigint) =>
       l1Public.getContractEvents({
         address: deployed.program,
-        abi: settledAbi,
+        abi: cardSpenderAbi,
         eventName: 'InputSpent',
         args: { ref: spendRef },
         fromBlock,
@@ -635,7 +605,7 @@ async function main() {
       `${to.label} received exactly the spend`,
     )
     const [spent] = parseEventLogs({
-      abi: routerAbi,
+      abi: zoneRouterAbi,
       eventName: 'Spent',
       logs: settlementLogs.filter((l) => isAddressEqual(l.address, deployed.router)),
     })
@@ -763,7 +733,7 @@ async function main() {
         earnFrom,
       )
       const earnEvents = parseEventLogs({
-        abi: settledAbi,
+        abi: cardSpenderAbi,
         eventName: 'InputSpent',
         args: { ref: earnRef },
         logs: earnLogs.filter((log) => isAddressEqual(log.address, deployed.program)),

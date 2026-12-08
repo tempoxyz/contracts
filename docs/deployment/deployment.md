@@ -23,18 +23,12 @@ pnpm earn status profiles/e2e-moderato/profile.json
 pnpm earn verify profiles/e2e-moderato/profile.json
 ```
 
-| Command   | What it does                                                                                                                                                             | Flags                                                                                                               |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `plan`    | Prints the planned actions. With an RPC, it labels a privileged action `authority` only after read-only calls prove the configured signer holds it; otherwise `handoff`. | `--rpc-url`, `--json`                                                                                               |
-| `deploy`  | Reconciles the profile until it completes or reaches an external authority ([lifecycle](#lifecycle)).                                                                    | `--rpc-url`, `--json`, `--watch` (rechecks every 15 seconds until the handoff completes), `--resubmit-verification` |
-| `status`  | Reads the record or pending state without chain reads: `not-started`, `in-progress`, `deployed`, `verification-pending`, or `complete`.                                  | `--json`                                                                                                            |
-| `verify`  | Rechecks a completed record against the live chain without a signer; read-only unless verifier repair is requested ([rechecking](#rechecking-deployed-profiles)).        | `--rpc-url`, `--json`, `--skip-zone`, `--resubmit-verification`                                                     |
-| `deposit` | Quotes, and with `--broadcast` submits, a user deposit into the deployed stack.                                                                                          | see below                                                                                                           |
-| `access`  | Reads or changes one member of a protected profile's TIP-403 whitelist ([access](../earn/modules/access.md#deployment-and-operations)).                                  | `--earn-file <profile.json> <status\|add\|remove> <address>`                                                        |
-
-`plan`, `deploy`, `status`, `verify`, and `deposit` also accept `--trusted-identity <path>`
-for an independently reviewed historical deployment identity
-([releases](#releases)).
+Use `pnpm earn <command> --help` for that command’s accepted flags. `plan` uses read-only RPC
+calls to distinguish actions the configured signer can perform from handoffs; `status` reads the
+local record or pending state without contacting the chain. Use `--watch` on `deploy` to wait for an
+external authority, or [verify](#rechecking-deployed-profiles) to recheck a completed deployment.
+For historical deployments, see [reviewed release identities](#releases); for policy membership,
+see [access operations](../earn/modules/access.md#deployment-and-operations).
 
 Every command loads only the ignored `.env.<profile-id>` beside the `profiles/` directory that holds
 the profile (the repository root for this repository's own;
@@ -464,7 +458,7 @@ Neither runs on a schedule; the [live-state check](#live-state-check) does.
 
 ### Live-state check
 
-`pnpm live-state` ([`core/live.ts`](../../deployments/core/live.ts)) checks with read-only calls
+`pnpm live-state` ([`deployments/core/live.ts`](../../deployments/core/live.ts)) checks with read-only calls
 that each hosted network still runs what this checkout records, and exits 1 when any check fails.
 The [Live state workflow](../development/README.md#continuous-integration) runs it nightly on every
 hosted network, with no key or secret. For each network it checks:
@@ -506,10 +500,6 @@ pnpm live-state --network moderato  # one network
 
 ## Authority boundaries
 
-Steps run in the order of [`deploymentSteps`](../../deployments/modules/index.ts); a profile's plan
-is the enabled subset. Each [module page](../earn/README.md#capability-modules) owns its steps'
-preconditions and results.
-
 Before any step, `pnpm earn deploy` refuses a deployer or privileged role derived from a private
 key in the public `.env.example`, even when an explicit owner is safe. The guard covers core's roles (owner,
 including one defaulted from the deployer; emergency guardian; async janitor; every fee recipient;
@@ -542,7 +532,7 @@ an adapter may satisfy only authority it legitimately owns before invoking it ag
 Every shared contract is a release: ownerless and immutable, created once per network at its
 deterministic address, and named in that network's entry of the
 [release registry](../../deployments/core/releases.ts). `pnpm release <network>`
-([`core/release.ts`](../../deployments/core/release.ts)) deploys or reuses all of them, in the order it lists; each registry key is in `releaseKeys` of [`releases.ts`](../../deployments/core/releases.ts).
+([`deployments/core/release.ts`](../../deployments/core/release.ts)) deploys or reuses all of them, in the order it lists; each registry key is in `releaseKeys` of [`releases.ts`](../../deployments/core/releases.ts).
 
 Profiles never create a shared contract: `pnpm earn deploy` reads each one it uses from the registry
 and fails, naming `pnpm release`, when the network has none. A registry entry is `null` until its
@@ -605,8 +595,7 @@ Each release runs one Foundry entry point with the `deploy` profile, declared in
 or a Foundry profile other than `deploy`, and broadcasts with `DEPLOYER_PRIVATE_KEY`.
 
 Every release contract is created deterministically
-([`DeterministicRelease`](../../script/DeterministicRelease.sol)): through the CREATE2 deployer
-`0x4e59b44847b379578588920cA78FbF26c0B4956C`, present on every Tempo network and in localnet's
+([`DeterministicRelease`](../../script/DeterministicRelease.sol)): through the CREATE2 deployer present on every Tempo network and in localnet's
 genesis, with one fixed salt, so the same creation code and constructor arguments land at the same
 address on Moderato and mainnet, and an entry point reuses a contract that already exists there
 instead of creating it again. Changing the compiler, its settings, or a contract's source changes

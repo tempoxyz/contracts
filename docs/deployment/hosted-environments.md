@@ -23,19 +23,9 @@ Other stacks are under [external deployments](#external-deployments).
 
 ## Adding a hosted network
 
-`hostedEnvironments` in [`deployments/chain/tempo.ts`](../../deployments/chain/tempo.ts) is the only
-list of hosted networks. Profile parsing, deployment tooling, and hosted
-E2E all derive their network IDs, chain templates, testnet gating, faucet, fee token policy, and
-sponsor from it. To add a network:
-
-1. Add its entry: the `viem/tempo/chains` template (chain ID, public RPC, explorer), `testnet`,
-   `faucet`, `defaultFeeToken` (whether sends keep the protocol's default fee token), the
-   `sponsorUrl` of its fee sponsor, the Zone chain ID range (`zoneChainIdBase`,
-   `zoneChainIdEnd`), and the hosted Zone's ID.
-2. Add its entry, under the same ID, to `canonicalReleases` in the
-   [release registry](../../deployments/core/releases.ts); type checking fails until it exists. One
-   entry holds the reviewed [shared factory release](deployment.md#releases)
-   (`factories`, with every engine factory key and `null` for a factory not yet released there).
+The [hosted network type and entries](../../deployments/chain/tempo.ts) define the connection and
+Zone settings. The [release registry](../../deployments/core/releases.ts) requires an entry for
+each network; an optional release stays `null` until its address has been reviewed.
 
 ## External deployments
 

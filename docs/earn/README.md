@@ -9,8 +9,6 @@ each term in one line and links its owning page.
 
 ## Reading paths
 
-- **With an agent:** [Tempo Earn skill](../../SKILL.md) → [agent guide](integrations/agent-guide.md) →
-  the reference it selects.
 - **Review architecture and security:** [system](architecture/system.md) →
   [fees](architecture/fees.md) → [flows](architecture/flows.md) →
   [security and privacy](architecture/security-and-privacy.md) →
@@ -57,18 +55,6 @@ capability updates one page. The shared engine contract and the recipe for a new
 | Shared engine contract, installation checks, and adding an engine kind         | [Yield engines](integrations/engines.md)                                                                                                              |
 | One engine kind's contracts, valuation, exits, deployment, and operations      | [ERC-4626](modules/erc4626-engine.md), [Veda](modules/veda.md), [PropAMM](modules/propamm.md), [Hold](modules/hold.md), [Upshift](modules/upshift.md) |
 | Capability contracts, flows, operations, and rationale                         | [Capability modules](#capability-modules)                                                                                                             |
-| Agent entry-point selection, access checks, and integration troubleshooting    | [Agent guide](integrations/agent-guide.md)                                                                                                            |
 | Client integration, approvals, simulation, and revert handling                 | [Client integration](integrations/client.md)                                                                                                          |
-| Integrator onboarding for agents                                               | [Tempo Earn skill](../../SKILL.md)                                                                                                                    |
 | One-line term definitions                                                      | [Glossary](glossary.md)                                                                                                                               |
 | Settled rationale for the core stack                                           | [Design decisions](decisions.md)                                                                                                                      |
-
-## Documentation rules
-
-The [repository rules](../README.md#documentation-rules) apply. Earn adds:
-
-- **Capabilities have one home.** Core sequences live in the flow document and capability
-  sequences, decisions, and runbooks on their module page; other pages link instead of restating
-  them.
-- **Demo code is isolated.** Contracts under `src/demo/`, public test keys, and permissive test
-  policies are never presented as production defaults.

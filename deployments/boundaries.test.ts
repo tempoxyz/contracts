@@ -240,9 +240,6 @@ const handWrittenBaseline: Record<string, number> = {
   'e2e/spend/bridge/src/router.ts fund(address,address,uint256)': 1,
   'e2e/spend/bridge/src/run.ts deposit(uint256,address,uint256)': 1,
   'e2e/spend/bridge/src/run.ts fund(address,address,uint256)': 1,
-  'e2e/spend/bridge/src/support.ts event CardSpent(bytes32,address,address,address,uint256,uint256,uint256,bool)': 1,
-  'e2e/spend/bridge/src/support.ts event InputSpent(bytes32,address,uint256,uint256)': 1,
-  'e2e/spend/bridge/src/support.ts spend((address,address,uint256,address,uint256,address,uint256,uint256,bytes32))': 1,
   'e2e/spend/bridge/src/targets-provenance.ts CLONE()': 1,
   'e2e/spend/bridge/src/targets-provenance.ts FACTORY()': 1,
   'e2e/spend/bridge/src/targets-provenance.ts PAYOUT_TARGET()': 1,
@@ -252,11 +249,6 @@ const handWrittenBaseline: Record<string, number> = {
   'e2e/spend/bridge/src/targets-provenance.ts isDeployed(address)': 1,
   'e2e/spend/bridge/src/targets-provenance.ts portal()': 1,
   'e2e/spend/bridge/src/targets-provenance.ts predict(bytes32,address)': 1,
-  'e2e/spend/src/run.ts deposit(uint256,address,uint256)': 1,
-  'e2e/spend/src/run.ts error DestinationNotAuthorized(address)': 1,
-  'e2e/spend/src/run.ts event InputSpent(bytes32,address,uint256,uint256)': 1,
-  'e2e/spend/src/run.ts event Spent(address,address,uint256,uint256,bytes32)': 1,
-  'e2e/spend/src/run.ts spend((address,address,uint256,address,uint256,address,uint256,uint256,bytes32))': 1,
 }
 
 /** An ABI item's identity: its selector or topic, with a readable label. */
@@ -324,7 +316,12 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
       return text(expression)
     return undefined
   }
-  for (const file of tracked('*.ts', ':!deployments/abis/**', ':!*.test.ts')) {
+  for (const file of tracked(
+    '*.ts',
+    ':!deployments/abis/generated.ts',
+    ':!deployments/abis/external.ts',
+    ':!*.test.ts',
+  )) {
     // String fragments and object-form items come from the syntax tree, so comments never count.
     const strings: string[] = []
     const visit = (node: unknown): void => {
@@ -394,10 +391,19 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
 })
 
 test('agent guidance is the one root AGENTS.md, kept short', () => {
-  // An ablation found nested guides and a longer root changed no outcome or made agents worse:
-  // put a rule in a test, or in the docs page that owns the behavior, instead.
-  expect(tracked('AGENTS.md', '**/AGENTS.md', 'CLAUDE.md', '**/CLAUDE.md')).toEqual(['AGENTS.md'])
-  expect(Buffer.byteLength(read('AGENTS.md'))).toBeLessThanOrEqual(2_500)
+  const guidance = [
+    'AGENTS.md',
+    'AGENTS.override.md',
+    'CLAUDE.md',
+    'SKILL.md',
+    '.cursorrules',
+    '.cursor/rules/**',
+    '.claude/rules/**',
+    '.github/copilot-instructions.md',
+    '*.instructions.md',
+  ]
+  expect(tracked(...guidance.map((path) => `:(glob)**/${path}`))).toEqual(['AGENTS.md'])
+  expect(Buffer.byteLength(read('AGENTS.md'))).toBeLessThanOrEqual(200)
 })
 
 /**

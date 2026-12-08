@@ -46,24 +46,9 @@ existing card contracts. It is one provider of [card spend](../README.md):
 
 ## Results
 
-608 card spend tests pass, 524 of them Bridge's. The card matrix runs 35 scenarios against 11 setups, with no
-failures: 5 Bridge setups and 6 Tempo setups. The full table is in [`docs/spend/bridge/matrix.md`](matrix.md).
-
-|                                                                    | Bridge (EA, P2, TF, and EV from PR #14) | TS, public | TS, private |
-| ------------------------------------------------------------------ | --------------------------------------- | ---------- | ----------- |
-| Purchases, tips, holds, incremental auth, fees, ATM, force capture | pass                                    | pass       | pass        |
-| Refunds, disputes, declines, pause, reserve on failed pulls        | pass                                    | pass       | pass        |
-| Spend from Earn shares                                             | TF, EV                                  | pass       | pass        |
-| Share cost bounded against a quote                                 | no                                      | pass       | pass        |
-| Periodic spend limit on chain                                      | no (lifetime allowance)                 | pass       | pass        |
-| No standing allowance beyond 1 base unit                           | no                                      | pass       | pass        |
-| Settlement names no cardholder                                     | n/a                                     | n/a        | pass        |
-
-Three behaviors are decisions, not defects, and the matrix lists them so they stay visible:
-
-- Bridge dedupes retried spends off chain.
-- Refunds arrive as stablecoin, as Bridge returns funds today.
-- A leaked Zone key can withdraw outside the program. Bridge accepts this risk.
+The [scenario matrix](matrix.md) shows which card behaviors each setup supports. A gap is a
+passing test that reproduces a known difference, not a skipped or failed test.
+[Design decisions](design.md#decisions) explain which differences the integration accepts.
 
 ## Running it
 
@@ -174,6 +159,6 @@ The [Hosted E2E workflow](../../deployment/e2e-environments.md#profile-acceptanc
   `CardSpender`.
 - [`docs/spend/bridge/bridge-integration.md`](bridge-integration.md): how Bridge's card backend uses the contracts: enrollment, authorization, settlement tracking, refunds and retries.
 - [`docs/spend/bridge/harness.md`](harness.md): what is real and what is modeled, and how to extend it.
-- [`docs/spend/bridge/scenarios.md`](scenarios.md): every card scenario and what it asserts.
+- [Card scenarios](../../../test/spend/bridge/e2e/CardScenarios.sol): the transactions and ledger assertions behind each row of the matrix.
 - [`docs/spend/bridge/bridge-today.md`](bridge-today.md): how Bridge moves card money on Tempo today.
 - [`docs/spend/bridge/matrix.md`](matrix.md): generated scenario × setup results.

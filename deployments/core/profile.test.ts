@@ -7,7 +7,7 @@ import { getAddress } from 'viem'
 
 import { assertNoPublicFixtureAuthority } from './deploy.js'
 import { accessMembers } from '../modules/earn/access-policy/membership.js'
-import { loadEarnProfileBundle } from './bundle.js'
+import { loadEarnProfile, loadEarnProfileBundle } from './bundle.js'
 import {
   authoredProfile,
   componentDeploymentIntentHashes,
@@ -18,7 +18,7 @@ import {
   privilegedPrincipals,
 } from './profile.js'
 import { engineDefinitions } from '../modules/earn/engines/index.js'
-import { parseRewardConfiguration } from '../modules/earn/rewards/schema.js'
+import rewardExample from './testdata/profiles/example-rewards-moderato/profile.json' with { type: 'json' }
 
 const address = (suffix: string) => getAddress(`0x${suffix.padStart(40, '0')}`) as `0x${string}`
 const deployer = address('3')
@@ -59,41 +59,88 @@ function parseEarnDeploymentProfile(
 }
 
 describe('Earn deployment profile', () => {
-  test('uses the same canonical rewards document as the administration API', () => {
-    const authoredRewards = {
-      targetYield: {
-        startTimestamp: 1_900_000_000,
-        endTimestamp: 1_900_000_120,
-        intervalSeconds: 60,
-        annualRate: { bps: 500 },
-        funding: [{ wallet: address('18'), remainder: true as const }],
-      },
-      boostRewards,
-    }
-    const profile = parseEarnDeploymentProfile({ ...generic, ...authoredRewards })
-    const parsed = parseRewardConfiguration(authoredRewards)
-
-    expect({ targetYield: profile.targetYield, boostRewards: profile.boostRewards }).toEqual(parsed)
+  test('the documented rewards profile round-trips through the deployment parser', () => {
+    const path = fileURLToPath(
+      new URL(`./testdata/profiles/${rewardExample.id}/profile.json`, import.meta.url),
+    )
+    expect(authoredProfile(loadEarnProfile(path, { deployer, factories }))).toEqual(rewardExample)
   })
 
-  test('excludes offchain economics from deployment intent', () => {
-    const first = parseEarnDeploymentProfile({ ...generic, boostRewards })
-    const second = parseEarnDeploymentProfile({
-      ...generic,
-      boostRewards: { ...boostRewards, targetAnnualRateBps: 400 },
+  const { targetYield: target, boostRewards: boost } = rewardExample
+  test.each([
+    [
+      'benchmark clamp',
+      { targetYield: { ...target, annualRate: { ...target.annualRate, maxBps: 900 } } },
+    ],
+    [
+      'funding split',
+      {
+        targetYield: {
+          ...target,
+          funding: [{ wallet: address('78'), upToAnnualRate: { bps: 200 } }, target.funding[1]!],
+        },
+      },
+    ],
+    ['boost rate', { boostRewards: { ...boost, targetAnnualRateBps: 400 } }],
+    ['principal cap', { boostRewards: { ...boost, perUserPrincipalCapAssets: '100000000' } }],
+  ] as const)('changing the %s does not identify a new deployment', (_, change) => {
+    const original = parseEarnDeploymentProfile(rewardExample)
+    const revised = parseEarnDeploymentProfile({ ...rewardExample, ...change })
+    expect(deploymentIntentHash(revised)).toBe(deploymentIntentHash(original))
+    expect(componentDeploymentIntentHashes(revised)).toEqual(
+      componentDeploymentIntentHashes(original),
+    )
+  })
+
+  test.each([
+    ['treasury', { treasury: address('20') }],
+    ['claim deadline', { endTimestamp: boost.endTimestamp - boost.intervalSeconds }],
+  ] as const)('changing the %s changes only the boost component', (_, change) => {
+    const original = parseEarnDeploymentProfile(rewardExample)
+    const revised = parseEarnDeploymentProfile({
+      ...rewardExample,
+      boostRewards: { ...boost, ...change },
     })
-    expect(deploymentIntentHash(first)).toBe(deploymentIntentHash(second))
-    expect(componentDeploymentIntentHashes(first)).toEqual(componentDeploymentIntentHashes(second))
-    const changedContract = parseEarnDeploymentProfile({
-      ...generic,
-      boostRewards: { ...boostRewards, treasury: address('20') },
-    })
-    expect(deploymentIntentHash(first)).not.toBe(deploymentIntentHash(changedContract))
-    const firstComponents = componentDeploymentIntentHashes(first)
-    const changedComponents = componentDeploymentIntentHashes(changedContract)
-    expect(changedComponents.core).toBe(firstComponents.core)
-    expect(changedComponents.engine).toBe(firstComponents.engine)
-    expect(changedComponents.boostRewards).not.toBe(firstComponents.boostRewards)
+    const { boostRewards: oldBoost, ...oldOthers } = componentDeploymentIntentHashes(original)
+    const { boostRewards: newBoost, ...newOthers } = componentDeploymentIntentHashes(revised)
+    expect(newBoost).not.toBe(oldBoost)
+    expect(newOthers).toEqual(oldOthers)
+    expect(deploymentIntentHash(revised)).not.toBe(deploymentIntentHash(original))
+  })
+
+  test.each([
+    [
+      { targetYield: { ...target, funding: [...target.funding].reverse() } },
+      'end with exactly one remainder',
+    ],
+    [
+      {
+        targetYield: {
+          ...target,
+          funding: [
+            ...target.funding.slice(0, 1),
+            { wallet: target.funding[0]!.wallet, remainder: true },
+          ],
+        },
+      },
+      'Duplicate',
+    ],
+    [
+      {
+        boostRewards: {
+          ...boost,
+          startTimestamp: boost.startTimestamp + 30,
+          endTimestamp: boost.endTimestamp + 30,
+        },
+      },
+      'align to targetYield intervals',
+    ],
+    [
+      { boostRewards: { ...boost, endTimestamp: target.endTimestamp + boost.intervalSeconds } },
+      'end no earlier than boostRewards',
+    ],
+  ] as const)('rejects invalid funding or schedule boundaries %#', (change, reason) => {
+    expect(() => parseEarnDeploymentProfile({ ...rewardExample, ...change })).toThrow(reason)
   })
 
   test('derives complete Zone policy membership without owner, deployer, or distributor', () => {

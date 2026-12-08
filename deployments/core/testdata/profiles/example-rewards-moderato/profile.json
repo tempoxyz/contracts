@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "id": "example-rewards-moderato",
+  "chainId": 42431,
+  "engine": {
+    "kind": "erc4626",
+    "venue": "0x0000000000000000000000000000000000000010"
+  },
+  "targetYield": {
+    "startTimestamp": 1900000000,
+    "endTimestamp": 1900003600,
+    "intervalSeconds": 60,
+    "annualRate": {
+      "morphoVault": "0x0000000000000000000000000000000000000011",
+      "staleAfterSeconds": 300,
+      "minBps": 0,
+      "maxBps": 2000
+    },
+    "funding": [
+      {
+        "wallet": "0x0000000000000000000000000000000000000012",
+        "upToAnnualRate": {
+          "bps": 150
+        }
+      },
+      {
+        "wallet": "0x0000000000000000000000000000000000000013",
+        "remainder": true
+      }
+    ]
+  },
+  "boostRewards": {
+    "startTimestamp": 1900000120,
+    "endTimestamp": 1900003480,
+    "intervalSeconds": 60,
+    "targetAnnualRateBps": 700,
+    "perUserPrincipalCapAssets": "25000000000",
+    "totalPrincipalCapAssets": "10000000000000",
+    "treasury": "0x0000000000000000000000000000000000000014",
+    "funding": {
+      "wallet": "0x0000000000000000000000000000000000000015"
+    },
+    "excludedAddresses": []
+  }
+}

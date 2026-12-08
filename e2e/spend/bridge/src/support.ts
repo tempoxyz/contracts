@@ -2,18 +2,22 @@
 // and reading call traces and outbox events.
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { cardSpenderAbi as programAbi } from '@tempoxyz/contracts/abis'
 import {
   BaseError,
   ContractFunctionRevertedError,
   RpcRequestError,
   encodePacked,
+  getAbiItem,
   isAddressEqual,
   keccak256,
   parseAbi,
   parseAbiParameters,
   parseEventLogs,
+  toFunctionSignature,
   type Abi,
   type Address,
+  type ContractFunctionArgs,
   type Hex,
   type Log,
 } from 'viem'
@@ -39,24 +43,12 @@ export const zoneTokenAbi = parseAbi([
   'function transfer(address to, uint256 amount) returns (bool)',
   'error Unauthorized()',
 ])
-/** `CardSpend`: one card spend, the same for a public spend and a private one's spender data. */
-export const cardSpendType = parseAbiParameters([
-  'CardSpend spend',
-  'struct CardSpend { address program; address token; uint256 amount; address destination; uint256 destinationHint; address vault; uint256 fromVault; uint256 maxShares; bytes32 ref; }',
-])
-/**
- * The CardSpender's public spend and its events: `CardSpent` for every spend, and `InputSpent`
- * for a private one, with the input accounting the router sees.
- */
-export const programAbi = parseAbi([
-  'struct CardSpend { address program; address token; uint256 amount; address destination; uint256 destinationHint; address vault; uint256 fromVault; uint256 maxShares; bytes32 ref; }',
-  'function spend(CardSpend s)',
-  'event CardSpent(bytes32 indexed ref, address indexed payer, address indexed destination, address token, uint256 amount, uint256 fromVault, uint256 sharesUsed, bool isPrivate)',
-  'event InputSpent(bytes32 indexed ref, address inputToken, uint256 inputConsumed, uint256 inputReturned)',
-])
-/** The selector a public spend's access key is scoped to on the program. */
-export const PROGRAM_SPEND_SELECTOR =
-  'spend((address,address,uint256,address,uint256,address,uint256,uint256,bytes32))'
+export { programAbi }
+export type CardSpendArgs = ContractFunctionArgs<typeof programAbi, 'nonpayable', 'spend'>[0]
+const spend = getAbiItem({ abi: programAbi, name: 'spend' })
+export const cardSpendType = spend.inputs
+export const PROGRAM_SPEND_SELECTOR = toFunctionSignature(spend)
+
 /** The "TS" handler's event, which the clone emits with the paying account (the program) as `from`. */
 export const tempoSpendAbi = parseAbi([
   'event TempoSpendExecuted(bytes32 indexed ref, address indexed from, address indexed destination, address token, uint256 amount, uint256 fromStable, uint256 fromVault, uint256 sharesBurned)',

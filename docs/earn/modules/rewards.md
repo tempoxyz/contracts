@@ -4,9 +4,8 @@ This page owns the `rewards` module: `EarnContributionController`, `EarnMerkleRe
 `EarnRewardsFactory`, their trust boundaries, deployment, and tests. Tempo API, Tempo's offchain
 service outside this repository, owns campaign configuration, eligibility, rate observations,
 calculations, Merkle statements, transaction coordination, proofs, monitoring, and operator
-signing. This repository holds the contracts, their deployment steps, and the reward-configuration
-schema Tempo API shares ([`schema.ts`](../../../deployments/modules/earn/rewards/schema.ts)); it has no
-offchain scheduler, signer, or policy calculation.
+signing. This repository holds the contracts, deployment steps and [deployment profile parser](../../../deployments/modules/earn/rewards/schema.ts).
+A valid profile is not evidence that the API accepted a campaign or started settlements.
 
 There are two reward mechanisms, each with an optional contract:
 
@@ -50,10 +49,7 @@ not Merkle reward registration.
 
 ### Optional controller
 
-[`EarnContributionController`](../../../src/earn/rewards/EarnContributionController.sol) is immutable to one
-EarnVault and its base asset and uses `Ownable2Step` ownership.
-
-The funder keeps custody and approves the controller; there is no escrow or guaranteed-funding
+The funder keeps custody and approves the [controller](../../../src/earn/rewards/EarnContributionController.sol); there is no escrow or guaranteed-funding
 layer, because rewards are additive and contractually operated. Each funding call first checkpoints
 pending fees and requires the fee-inclusive EarnShare supply to be nonzero and at most
 `maxEarnShareSupply`, then pulls the requested amount and calls `contribute`. A supply above the

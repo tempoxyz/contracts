@@ -93,6 +93,7 @@ import {
   zoneTransactionFeeFromChain,
   zoneTokenAbi,
   type CallFrame,
+  type CardSpendArgs as SpendArgs,
 } from './support.js'
 import {
   forgeEnv,
@@ -113,17 +114,6 @@ const PUBLIC_SPENDS = 5
 const EXIT_BLOCKED = 3
 
 /** `CardSpend`, as a public spend passes it and a private one's spender data encodes it. */
-type SpendArgs = {
-  program: Address
-  token: Address
-  amount: bigint
-  destination: Address
-  destinationHint: bigint
-  vault: Address
-  fromVault: bigint
-  maxShares: bigint
-  ref: Hex
-}
 
 /**
  * The router's Spend callback data: the CardSpender, as the router's spender, may use at most

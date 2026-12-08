@@ -48,20 +48,6 @@ import {
   type ProfileFixtureRecord,
 } from './profile-fixture.js'
 
-/**
- * `pnpm e2e:fixture --profile <id> --network <moderato|mainnet> [--broadcast]` provisions a hosted
- * test profile's fixture with localnet's fixture steps, one transaction each, owned by the deployer:
- *
- * - An engine whose hosted fixture runs over canonical PATHUSD gets its localnet venue and
- *   engine there; the source-verified, ready engine is named in the profile. Public testnets only.
- * - Any other gets a disposable stablecoin pair and funder, a venue with locked seed liquidity, and
- *   for a Zone profile the router's conversion pool; testnets only.
- *
- * It rewrites the profile, writes `fixture.json`, and removes a replaced deployment record;
- * `pnpm earn deploy` then deploys the stack. Without `--broadcast` it only prints the plan. The RPC
- * must report the profile's chain before anything is signed.
- */
-
 const e2eRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 const repositoryRoot = dirname(e2eRoot)
 // The Foundry project (the repository root): Forge steps and broadcasts resolve here.
