@@ -14,15 +14,7 @@ Contract: [`HoldEngine.sol`](../../../src/earn/engines/hold/HoldEngine.sol). Tes
 
 ## Accounting
 
-Every transfer the engine makes or pulls measures its balance change and reverts with
-`InexactTransfer` unless it matches, so the EarnVault's engine-share ledger moves with the holding. There is no venue, oracle,
-pause, queue or expiring valuation. So the EarnVault
-transfers each deposit and contribution from its caller straight to the engine and then calls
-`depositHeld`, checking the engine's balance rose by exactly that amount.
-
-The owner binds the engine once to an EarnVault with the same asset
-(`initializeEarnVault(vault)` or `initializeEarnVault(vault, finalOwner)`). After binding only the
-EarnVault can move funds.
+[Custody and binding](../../../src/earn/engines/hold/HoldEngine.sol) · [Exact transfer tests](../../../test/earn/engines/hold/HoldEngine.t.sol).
 
 ## Funding yield
 
@@ -81,55 +73,11 @@ redemption around one costs more than it captures, or both.
 
 ### Example top-up loop
 
-The funder computes the contribution offchain and pushes it. This example targets an annual rate in
-basis points on the EarnVault's assets:
+The [typed funding example](../../../deployments/examples/hold-contribution.ts) sizes a contribution from two observations in base units.
+[Its tests](../../../deployments/examples/hold-contribution.test.ts) cover late deposits, withdrawals, empty intervals and fractional units.
 
-```ts
-import { erc20Abi } from 'viem'
-import { earnVaultAbi } from '@tempoxyz/contracts/abis'
-
-const YEAR = 365n * 24n * 60n * 60n
-
-// state = { lastTopUp, lastAssets }, persisted between runs.
-async function topUp({ client, wallet, vault, asset, rateBps, state }) {
-  const now = BigInt(Math.floor(Date.now() / 1000))
-  const assets = await client.readContract({
-    address: vault,
-    abi: earnVaultAbi,
-    functionName: 'totalAssets',
-  })
-  const held = assets < state.lastAssets ? assets : state.lastAssets
-  const amount = (held * rateBps * (now - state.lastTopUp)) / (10_000n * YEAR)
-  if (amount > 0n) {
-    const approval = await wallet.writeContract({
-      address: asset,
-      abi: erc20Abi,
-      functionName: 'approve',
-      args: [vault, amount],
-    })
-    await client.waitForTransactionReceipt({ hash: approval })
-    const hash = await wallet.writeContract({
-      address: vault,
-      abi: earnVaultAbi,
-      functionName: 'contribute',
-      args: [amount],
-    })
-    const receipt = await client.waitForTransactionReceipt({ hash })
-    if (receipt.status !== 'success') throw new Error(`contribute reverted: ${hash}`)
-  }
-  const after = await client.readContract({
-    address: vault,
-    abi: earnVaultAbi,
-    functionName: 'totalAssets',
-  })
-  return { lastTopUp: now, lastAssets: after }
-}
-```
-
-Run it on a schedule (for example every five minutes) and update `rateBps` when the benchmark moves.
-Persist the returned state only after the call resolves: a failed or dropped contribution throws,
-so the next run retries the same interval instead of skipping it. Start with
-`lastAssets = 0n`, so the first interval pays nothing.
+Start with zero previous assets. Approve and contribute the calculated amount; advance the persisted observation only after confirming any nonzero contribution succeeded.
+Reconcile a submitted transaction by hash before retrying it. Choose the interval and benchmark rate offchain.
 
 ## Deployment
 

@@ -1,7 +1,7 @@
 import { keccak256 } from 'viem'
 import { describe, expect, test, vi } from 'vitest'
 
-import { verifyDeploymentProvenance } from './provenance.js'
+import { earliestDeploymentBlock, verifyDeploymentProvenance } from './provenance.js'
 import type { EarnDeploymentRecord } from './record.js'
 
 const address = (suffix: string) => `0x${suffix.padStart(40, '0')}` as const
@@ -75,6 +75,19 @@ const record: EarnDeploymentRecord = {
 }
 
 describe('deployment provenance', () => {
+  test('no receipt is not block zero; one hash shared by actions is only read once', async () => {
+    const getTransactionReceipt = vi.fn().mockResolvedValue({ status: 'success', blockNumber: 0n })
+    const client = { getTransactionReceipt }
+    await expect(earliestDeploymentBlock(client, {})).resolves.toBeUndefined()
+    expect(getTransactionReceipt).not.toHaveBeenCalled()
+
+    const action = record.actions['deploy-core']!
+    await expect(
+      earliestDeploymentBlock(client, { 'deploy-core': action, 'bind-core': action }),
+    ).resolves.toBe(0n)
+    expect(getTransactionReceipt).toHaveBeenCalledExactlyOnceWith({ hash: transaction })
+  })
+
   test('a core creation receipt needs no archive reads even with later access configuration', async () => {
     const accessTransaction = `0x${'a'.repeat(64)}` as const
     const client = {

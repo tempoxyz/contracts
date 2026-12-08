@@ -193,58 +193,10 @@ each at a deterministic address, and listed in a profile's `zoneRouter.spenders`
 
 ### `SendSpender`
 
-[`SendSpender`](../../src/zone/spenders/SendSpender.sol) pays a public address. A mode allows sends only if
-it lists a `SendSpender`; a closed-loop mode, listing only its card program's spender, does not. It
-has no owner or setters. Its settings, fixed at deployment, are the `ZoneRouterFactory` whose routers
-may call it and an optional conversion binding:
-a vault, a pool pairing that vault's asset with one other stablecoin of equal decimals (its par
-stablecoin), and a customer ID, all set or all zero. Its `spenderData` is
-`abi.encode(Send(to, token, amount, vault, ref))`, and `to` receives exactly `amount` of `token`:
+Use [SendSpender](../../src/zone/spenders/SendSpender.sol) to pay a public address. An unbound spender can send the withdrawn token or redeem EarnShare into its vault asset. Converting to a different stablecoin requires a spender bound to that vault and its equal-decimal pool. A closed-loop card mode should list its card program's spender, not a public send spender.
 
-| `vault`         | `token`                     | Input         | How it pays                                                                  |
-| --------------- | --------------------------- | ------------- | ---------------------------------------------------------------------------- |
-| Zero            | The withdrawn token         | That token    | Transfers `amount` (a stablecoin or EarnShare)                               |
-| Any vault       | The vault asset             | Its EarnShare | An exact withdrawal of `amount` to `to` for at most `maxInput` (below)       |
-| Its bound vault | That vault's par stablecoin | Its EarnShare | An exact withdrawal to itself, then the pool at the oracle's exact par price |
-
-An exact withdrawal goes through the vault's callback when the vault reports it by ERC-165 detection:
-it must affirm `IEarnVaultWithdrawCallback` and deny `0xffffffff` (so a fallback answering true to
-everything fails), each probe capped at 30,000 gas and one return word. A vault that affirms the
-interface without implementing it cannot settle: the callback must clear the spender's armed vault and
-the payee must be paid. The spender then calls
-`withdrawExactWithCallback(amount, receiver, maxInput)`, and the vault calls `earnWithdrawCallback` back
-with its quote, which the spender pays by transfer, so no allowance slot is written. Only the vault
-being redeemed may call back, once, for at most `maxInput` (`NotVault`, `InsufficientInput`), and a
-vault that never calls back cannot settle (`NothingSpent`). That callback is the spender's one entry
-point outside its lock, and `spendFrom` holds the lock around it. The callback path burns at most the
-vault's own quote, so a burn above the quote but within `maxInput` reverts there with
-`ExceedsMaxEarnShares`; on that error alone the spender retries with an exact `maxInput` approval and
-`withdrawExact(amount, receiver, maxInput)`, which is how it redeems from any other vault. It clears
-that approval afterward.
-
-Conversion runs only from the bound vault's asset into its par stablecoin; any other vault, token
-or direction reverts with `ConversionNotAllowed`, so a vault the caller makes up cannot trade through
-the pool. The constructor checks the pair and the equal decimals. The spender checks that `to`'s
-balance rose by exactly `amount`, so a vault or pool that reports success without paying cannot
-settle. For a [virtual address](https://github.com/tempoxyz/tempo/blob/main/tips/tip-1022.md), which
-a TIP-20 transfer credits to its registered master, it measures the master that Tempo's address
-registry resolves, redeems to itself and transfers to `to` (Earn's engines measure the literal
-receiver), and reverts for an unregistered one, as the transfer would. It refuses `to`, or the master
-it resolves to, when that is itself or the calling router (`InvalidRecipient`): the router returns
-only the input token, so an output paid to it would stay there. It hands every unused unit
-back to the router and keeps no balance: the input is a token the router's Zone Portal withdrew, which
-is a TIP-20 (a Portal enables only TIP-20s), so the transfer back leaves exactly the baseline. A redemption
-to itself must leave its asset balance, and for a conversion its par stablecoin balance, where they were
-before the spend (`ResidualBalance`); a redemption straight to a plain `to` never pays the spender, so only `to` is measured. With a conversion binding it keeps a standing maximum
-`convertAsset` approval to its immutable pool, set once by its constructor, which Tempo would otherwise
-charge as a new storage slot on a conversion; otherwise it keeps no allowance. Tokens sent to it outside a spend are not
-rescued; only that pool could pull stranded `convertAsset`. Whoever builds the callback picks `to` and
-`vault` and spends only their own input, capped at `maxInput`. Conversion needs the pool owner to
-admit the spender as a taker and recipient.
-It emits `Sent` with no Zone account or `senderTag`. [`pnpm release`](../deployment/deployment.md#releases) deploys the
-one that never converts, bound to the release `ZoneRouterFactory`; a converting one takes its vault,
-pool and customer ID in `DeployRouterRelease`'s `sendSpender` entry point, run with
-`forge script`. List either in a profile's `zoneRouter.spenders`.
+[Executable send, redeem and conversion examples](../../test/zone/SendSpender.t.sol) · [Callback, input and destination checks](../../test/zone/SendSpenderGuards.t.sol).
+Public payments disclose the recipient and amount; a private source does not make the destination private.
 
 ### `CardSpender`
 
@@ -255,24 +207,9 @@ input. Its checks are in the [card spend design](../spend/design.md#what-the-pro
 
 ## Invariants
 
-The [Zone router threat model](../threat-models/zone-router.md) states these with the code that
-enforces each, and the risks the design accepts.
-
-1. No owner, setters or rescue; the mode is fixed at deployment.
-2. Callbacks accept only the canonical Zone Messenger, the router's Zone and that Zone's
-   Factory-registered Portal, which the constructor reads once: a Zone's Portal never changes, so a
-   router cannot be deployed for a Zone that has none.
-3. Every successful callback returns its output through the source Portal, except what a listed
-   spender uses, at most the callback's `maxInput`.
-4. Conversion happens only at the pool oracle's exact par price with measured 1:1 output.
-5. No balance a callback brings stays with the router (a one-unit seed anyone sends it stays as it
-   is), and no allowance except a standing approval to its own Zone's Portal and standing
-   maximum approvals to its immutable EarnVault and pool, which Tempo would otherwise charge as a
-   new storage slot on every op. The constructor sets the Earn ops' approvals (to the EarnVault, the
-   pool, and the Portal for each op's return token), so Earn ops read no allowance; a TIP-20 never
-   spends down a maximum allowance.
-6. The router never emits or stores `senderTag`.
-7. A spender pays only inside a spend from a router its factory deployed whose mode lists it.
+The [router guard tests](../../test/zone/ZoneRouterGuards.t.sol), [Earn custody tests](../../test/zone/earn/ZoneRouterEarnCustody.t.sol)
+and [send spender guards](../../test/zone/SendSpenderGuards.t.sol) exercise the implementation. The
+[threat model](../threat-models/zone-router.md) records assumptions outside those tests.
 
 ## Not built yet
 

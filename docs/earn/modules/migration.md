@@ -98,17 +98,8 @@ public account.
 
 ## Accounting
 
-| Action                | Input                                      | EarnShare minted                                      | Who benefits                         |
-| --------------------- | ------------------------------------------ | ----------------------------------------------------- | ------------------------------------ |
-| `depositVenueShares`  | Shares of the current ERC-4626 vault       | Proportional, to the chosen receiver                  | Depositing holder                    |
-| Wrapped-position exit | Wrapper shares redeemed in one transaction | Proportional, from the EarnVault deposit              | Only the consenting holder moves     |
-| `contribute`          | Base asset                                 | None to the funder; fee crystallization may mint fees | Existing active holders, net of fees |
-| User-only replacement | Old EarnShare, redeemed to the base asset  | New EarnShare from the replacement EarnVault          | Only the consenting holder moves     |
-
-Existing vault shares are holder principal, so their entry mints EarnShare; reward funding mints
-nothing and raises the value of existing EarnShare instead. `minEarnShares` protects a holder from
-a contribution, rate change, fee checkpoint, or rounding change after the quote; a missed minimum
-reverts the share transfer and the mint together.
+An in-kind deposit moves the consenting holder's principal; a contribution benefits existing holders rather than minting to its funder.
+[In-kind accounting and bounds](../../../test/earn/core/EarnVaultVenueShares.t.sol) · [Migration E2E cases](../../../e2e/modules/zone/migration.ts).
 
 ## Privacy
 

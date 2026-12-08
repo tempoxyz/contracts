@@ -25,15 +25,8 @@ sweep. Binding (`initializeEarnVault`) also requires the EarnVault's asset to be
 
 ### Pricing and rounding credit
 
-`totalAssets`, `valueOf`, and `previewRedeem` value base tokens at the oracle price rounded down.
-The pool keeps a rounding credit per taker, recipient, and route; each trade adds its unpaid
-remainder and pays whole units once they accrue. Those valuations omit the credit, so a redemption
-can pay a few quote units more than its preview, depending on earlier trades on the engine's route.
-`previewWithdraw` and the pool's route quotes (`quoteExactInputFor`, `quoteExactOutputFor`) include
-it. Every trade is executed at the price and observation time read at its start, and the engine
-re-reads the oracle afterwards and reverts `QuoteMismatch` if either changed. Each trade's pool trade
-ID is the block number above a count of the engine's trades in that transaction, so IDs label the
-pool's `TradeExecuted` events and are distinct within a transaction, not across transactions.
+Do not quote an exact withdrawal as a share-denominated redemption in reverse. The [engine](../../../src/earn/engines/propamm/PropAMMEngine.sol) implements the two directions;
+[withdrawal tests](../../../test/earn/engines/propamm/PropAMMEngine.t.sol) cover rounding credit, a changed quote and the measured share cost.
 
 ### Freshness
 
@@ -127,17 +120,8 @@ them through the engine definition and the generated ABIs in `@tempoxyz/contract
 
 ### Pinned DirectPropAMM fixture
 
-Contract tests and localnet deploy `DirectPropAMM` from the committed
-[`test/earn/fixtures/propamm/DirectPropAMM.json`](../../../test/earn/fixtures/propamm/DirectPropAMM.json), which
-holds only its ABI, creation bytecode, and runtime bytecode from a solc `0.8.30` build of the
-unmodified source, the compiler the deployed pool was built with: `update.sh` passes that version to
-Forge in place of the source repository's default compiler.
-Building and testing Earn never needs the PropAMM source repository.
-[`source.json`](../../../test/earn/fixtures/propamm/source.json) records the repository, full commit,
-contract, and compiler of that build.
-
-To move the pin, change `commit` in `source.json` and regenerate the fixture with
-[`update.sh`](../../../test/earn/fixtures/propamm/update.sh) (usage in its header; `--check` is what CI runs).
+[Pinned source and compiler](../../../test/earn/fixtures/propamm/source.json) · [Compiled fixture](../../../test/earn/fixtures/propamm/DirectPropAMM.json) ·
+[Rebuild or verify the fixture](../../../test/earn/fixtures/propamm/update.sh). CI rebuilds the fixture; ordinary Earn builds use the committed artifact.
 
 ## Review
 

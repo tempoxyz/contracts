@@ -107,50 +107,10 @@ program holds as its baseline and leaves it there, so a spend never creates the 
 
 ## What the program checks
 
-- `CardSpend.program` is this program (`WrongProgram`); `amount` is above zero and `fromVault` at most
-  `amount` (`InvalidAmount`).
-- `token` is a TIP-20 (`UnsupportedToken`), so no transfer callback, fee or rebase can upset the
-  exact-credit checks. An Earn spend's vault holds `token`, so its asset is a TIP-20 too. A private
-  stablecoin spend's `token` is the router's input, which its Zone Portal withdrew; a Portal enables only
-  TIP-20s (`enableToken` checks, and the Zone factory checks the initial token), so the program does not
-  ask again.
-- A program that pays directly asks its provider: it has not paused the program (`ProgramPaused`), it
-  authorizes the destination for this payer, token and path (`DestinationNotAuthorized`), and an Earn
-  spend's vault is allowed and holds `token` (`VaultNotAllowed`, `IncorrectAssetForVault`). A program
-  that pays through a payout target leaves those rules to the target, which enforces them in the same call
-  (`ICardProviderPayout`); asking the provider first would only repeat them. Either way a spend burns at
-  most `maxShares` (`ShareCostExceeded`; zero accepts the live price).
-- The destination's balance of `token` rises by exactly `amount` (`DestinationNotCredited`).
-- A private destination may be neither the calling router nor an alias resolving to it
-  (`DestinationNotAuthorized`): the router returns only unused input, not the redeemed asset.
-- A direct public Earn spend from an EarnVault with `withdrawExactWithCallback` (`IEarnVaultWithdrawCallback`)
-  pulls no shares up front: the vault quotes the burn once and calls the program's `earnWithdrawCallback`,
-  which moves exactly that many shares from the payer to the vault. Any quoted shares the vault does not
-  burn come back to the program, which refunds what it measurably received to the payer. Only the vault
-  of the spend in progress may call it, once (`NotVault`), and never above a nonzero `maxShares`
-  (`ShareCostExceeded`). A vault without it is paid as below.
-- A public Earn refund is what the program measurably still holds of the shares it pulled, not what the
-  vault reports burning, so a vault that under-reports cannot make it refund its own balance
-  (`ShareCostExceeded` if the vault took more). The refund increases the payer's share balance by
-  exactly the unused amount (`RefundNotCredited`). A receive policy that redirects the refund reverts the entire spend, including
-  the redemption and provider payment; allowing the program to refund shares permits a retry.
-- A virtual destination (TIP-1022) is credited through its master, so the program checks the master's
-  balance, and redeems Earn shares for one to itself first and transfers them on, since Earn's engines
-  check the literal receiver.
-- `spendFrom`: the caller is a router the program's `ROUTER_FACTORY` deployed whose mode lists the program
-  (`NotRouter`), so `maxInput` is what a router measured and sent; the input is the stablecoin, or the
-  vault's EarnShare when Earn funds all of it (`WrongInputToken`); the program holds at least `maxInput`
-  (`InsufficientInput`) and spends from no more than it; the spend consumes some input (`NothingSpent`);
-  the unused input goes back to the caller, which leaves the program at its baseline, since a TIP-20
-  transfer debits the sender exactly. On
-  the direct path the vault prices the shares, capped by the lower of `maxInput` and `maxShares`.
-- A payout through the provider's target uses exactly the stablecoin part, and for Earn at most the share
-  cost the program quoted before the call (`InputNotConsumed`), so a replaced target can neither keep the
-  rest of the input nor burn more shares than the amount costs and keep the surplus assets. Anything
-  beyond the spend's input reverts.
-- A transient lock stops reentry. Standing approvals (to an allowed vault, or to the payout target) are
-  harmless because the program holds at most a one-unit seed between spends.
-- A private spend's `CardSpent` and `InputSpent` events name no cardholder or Zone `senderTag`: the payer is the router.
+[CardSpender](../../src/spend/CardSpender.sol) implements public and router-funded spends.
+[Guard tests](../../test/spend/core/CardSpenderGuards.t.sol), [refund tests](../../test/spend/core/RefundReceivePolicy.t.sol) and
+[approval tests](../../test/spend/core/CardSpenderApprovals.t.sol) exercise the direct and provider payout paths.
+Integrators should set a nonzero maximum share cost when paying from a vault; zero accepts the live price.
 
 ## Invariants
 

@@ -29,18 +29,9 @@ override the base asset's or venue's restrictions.
 
 ## Required members
 
-The policy administrator controls eligibility, not issuance or backing, and cannot change EarnShare
-issuer membership; the deployment lifecycle never creates the policy or edits its membership. The
-administrator must keep every protocol endpoint that moves EarnShare or the asset
-authorized: the EarnVault, `EarnFees`, every recipient of the current fee configuration, and, when
-configured, the Merkle distributor and its treasury, the Zone router with the Zone's Portal,
-Messenger, every active sequencer, and Outbox, and the profile's `zoneRouter`
-([`ZoneRouter`](../../zone/zone-router.md#deployment)) with its own Zone's Portal, Messenger,
-sequencers, and Outbox, whatever its ops, plus its spenders when that Portal enables EarnShare (an
-EarnShare spend moves shares through them; `pnpm earn verify` reports a spender the policy omits).
-Authorities that never hold EarnShare (owner,
-deployer, fee distributor) are not members. Zone account admission and token enablement are separate
-Zone-administrator permissions ([Zones](zone-router.md#token-enablement-policy-and-admission)).
+A whitelist is shared state: removing an address from one stack can strand a claim in another.
+[Membership and removal checks](../../../deployments/modules/earn/access-policy/membership.ts) derive protocol principals and open-claim receivers;
+[membership tests](../../../deployments/modules/earn/access-policy/membership.test.ts) cover shared policies.
 
 ## Deployment and operations
 

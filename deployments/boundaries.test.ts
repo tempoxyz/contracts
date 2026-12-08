@@ -390,7 +390,7 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
   expect(found).toEqual(handWrittenBaseline)
 })
 
-test('agent guidance is the one root AGENTS.md, kept short', () => {
+test('the repository carries no implicit agent instructions', () => {
   const guidance = [
     'AGENTS.md',
     'AGENTS.override.md',
@@ -402,8 +402,7 @@ test('agent guidance is the one root AGENTS.md, kept short', () => {
     '.github/copilot-instructions.md',
     '*.instructions.md',
   ]
-  expect(tracked(...guidance.map((path) => `:(glob)**/${path}`))).toEqual(['AGENTS.md'])
-  expect(Buffer.byteLength(read('AGENTS.md'))).toBeLessThanOrEqual(200)
+  expect(tracked(...guidance.map((path) => `:(glob)**/${path}`))).toEqual([])
 })
 
 /**
