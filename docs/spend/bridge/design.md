@@ -243,12 +243,7 @@ examples):
 
 ## Data structures
 
-`CardSpend` is the [core](../design.md) spend, which the program takes publicly and in the callback.
-`BridgeProvider` turns it into the handler's `Spend`, with the program's `spenderId`; `destinationHint`
-is unused for Bridge.
-
-Structs: [`CardSpend`](../../../src/spend/CardSpend.sol), [`Spend`](../../../src/spend/providers/bridge/interfaces/IBridgeSpender.sol)
-and the router's `SpendData` and `SpendReturn` in [`ZoneRouter.sol`](../../../src/zone/ZoneRouter.sol).
+[Card spend payload](../../../src/spend/CardSpend.sol) · [Bridge handler payload](../../../src/spend/providers/bridge/interfaces/IBridgeSpender.sol) · [Router callback and return](../../../src/zone/ZoneRouter.sol).
 
 ## What each contract checks
 
@@ -430,16 +425,4 @@ as the [security policy](../../../SECURITY.md) describes.
 
 ### Test evidence
 
-| Suite                                                                                                | What it covers                                                                                                                                                              |
-| ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `test/spend/core/`                                                                                   | Every `CardSpender` behavior, paying directly and through a payout target, with mock providers, and `CardFactory`                                                           |
-| `test/spend/bridge/unit/`: `SpenderTempoSpend`, `BridgeProgram`, `PrivateSpend`, `PrivateEarnChange` | Handler, program and router Spend behavior on Bridge's factory and TS, every revert, events, approvals, hostile callback data, Earn change under portal fees, fuzzed spends |
-| `test/zone/ZoneRouter.t.sol`                                                                         | Router modes and the Spend op: callback authentication, spender list, `maxInput` cap, deposit fee cap, reentry                                                              |
-| `test/spend/bridge/unit/BridgeProviderMock.t.sol`                                                    | `BridgeProvider` and its program against a mock factory and clone                                                                                                           |
-| `test/spend/bridge/unit/`: `Roles`, `AccessKeySecurity`, `DeployScripts`                             | Factory roles, what a leaked key can do, and the deploy scripts                                                                                                             |
-| `test/spend/bridge/e2e/Matrix.t.sol`                                                                 | Card scenarios across supported setups ([matrix](matrix.md))                                                                                                                |
-| `e2e/spend/bridge`                                                                                   | A real L1 and Zone, locally and on testnet, including an Earn spend                                                                                                         |
-
-Build and test: run `pnpm deps` at the repository root, then `forge build`,
-`FOUNDRY_PROFILE=ci forge test` (Earn and the Zone router) and `FOUNDRY_PROFILE=spend-ci forge test`
-(card spend) from the same root.
+[Scenario matrix](../../../test/spend/bridge/e2e/Matrix.t.sol) · [Scenario assertions](../../../test/spend/bridge/e2e/CardScenarios.sol) · [Unit tests](../../../test/spend/bridge/unit) · [Fork gas comparison](../../../test/spend/bridge/fork/PrivateSpendForkGas.t.sol).

@@ -53,6 +53,9 @@ describe('access removal safety', () => {
     const deployment = protectedDeployment()
     const distributor = getAddress('0x000000000000000000000000000000000000d157')
     const treasury = getAddress('0x0000000000000000000000000000000000007ea5')
+    const cardProgram = address(0xc4)
+    const payout = address(0xc5)
+    deployment.operations!.cardProgram = cardProgram
     deployment.operations!.earnMerkleRewardDistributor = distributor
     const feeRecipients = [address(0xf1), address(0xf2)]
     const excessRecipient = address(0xf3)
@@ -60,6 +63,7 @@ describe('access removal safety', () => {
       getLogs: vi.fn(),
       readContract: vi.fn(async ({ functionName }: { functionName: string }) => {
         if (functionName === 'treasury') return treasury
+        if (functionName === 'PAYOUT_TARGET') return payout
         if (functionName === 'currentFeeConfigId') return 2n
         if (functionName === 'feeConfig') {
           return {
@@ -79,16 +83,18 @@ describe('access removal safety', () => {
     const required = await requiredAccessMembers(client, deployment)
     // Removing the distributor or its treasury would block reward payouts, and removing any current
     // fee recipient would block its claims.
-    expect(required).toEqual(
-      expect.arrayContaining([
+    expect(new Set(required)).toEqual(
+      new Set([
+        deployment.contracts.earnVault,
         deployment.contracts.earnFees,
         distributor,
         treasury,
+        cardProgram,
+        payout,
         ...feeRecipients,
         excessRecipient,
       ]),
     )
-    expect(required).not.toContain(address(0xff))
     for (const member of required) {
       await expect(assertAccessRemovalSafe(client, deployment, member)).rejects.toThrow(
         'Refusing to remove required protocol address',

@@ -18,26 +18,9 @@ Veda source is externally owned and is not vendored here.
 
 ### VedaEngine
 
-The BoringVault (`vault()`), periphery registry, and base asset are immutable; the EarnVault binding
-is set once; `maxRateAge` is nonzero. Construction validates the registry's current tuple and emits
-`VedaEngineInitialized`; rotations and freshness-policy changes emit `VedaPeripheryUpdated` and
-`MaxRateAgeUpdated`.
-
-The engine advertises `IEarnEngineRedeem`, `IEarnEngineExactWithdraw`, `IEarnEngineFeeValuation`,
-and `IEarnEngineHeldDeposit`, plus `IEarnEngineAsyncRedeem` only while its active Queue is nonzero. It
-has no in-kind entry, so the EarnVault rejects a queued request before burning EarnShare when the
-engine is immediate-only.
-
-Its `Ownable2Step` owner can:
-
-- activate the registry's latest tuple while EarnVault deposits are paused and the safe rate is
-  within caller-supplied bounds (`syncVedaPeriphery`);
-- change the nonzero `maxRateAge` while deposits are paused (`setMaxRateAge`);
-- authorize or revoke forwarders (`setAuthorizedForwarder`);
-- credit a tracked payout that another authorized Veda solver delivered directly, after verifying the
-  Queue's solve event (`recoverExternalSettlement`); and
-- sweep only unearmarked tokens (`sweepDust`): never BoringVault shares, never the base asset while
-  any claim is unresolved, and never funds earmarked in `settled`.
+One engine holds the venue shares for one EarnVault. The [engine](../../../src/earn/engines/veda/VedaEngine.sol) and its
+[accounting tests](../../../test/earn/engines/veda/VedaEngineAccounting.t.sol) specify binding, units and admissible movements.
+A deployed engine is not evidence that the venue has granted it the Teller and Queue permissions it needs.
 
 A forwarder cannot redirect a payout, because every payout goes to the receiver the EarnVault stored
 at request time, but an owner-authorized forwarder can credit `settled` from inert balance and
@@ -46,16 +29,8 @@ together with the EarnVault operator, the forwarding solver owner, and the Veda 
 
 ### VedaPeripheryRegistry
 
-[`VedaPeripheryRegistry`](../../../src/earn/engines/veda/VedaPeripheryRegistry.sol) is ownerless and
-immutable to one BoringVault and base asset. Only the current `BoringVault.owner()` may publish a
-Teller, optional Queue, and Accountant tuple (`setVedaPeriphery`) and bind the registry exactly once
-to one engine (`bindEngine`). Teller and Accountant are required; a zero Queue selects
-immediate-only operation. Publication checks that each module has code, the Teller reports the
-BoringVault and proposed Accountant, a nonzero Queue reports the same two, and the Accountant
-reports the BoringVault and base asset. It increments `version` without activating the tuple in the
-engine, and may precede binding so the engine constructor can validate the initial tuple. Binding
-requires an engine that points back to this registry, BoringVault, and base asset. The engine
-cannot bind its EarnVault until the registry points back to it, and the binding cannot change.
+The [registry](../../../src/earn/engines/veda/VedaPeripheryRegistry.sol) publishes versions of the Teller, Accountant and Queue used by a BoringVault.
+[Periphery tests](../../../test/earn/engines/veda/VedaEnginePeriphery.t.sol) cover publication, adoption and refusal; publication alone is not activation on the engine.
 
 ### VedaForwardingSolver
 

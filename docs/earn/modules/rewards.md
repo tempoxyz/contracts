@@ -143,10 +143,7 @@ target-yield contribution changes the exchange rate that denominates the boost s
 
 ## Invariants
 
-1. A controller supply bound includes pending pre-contribution fee EarnShare.
-2. Merkle roots are cumulative, versioned, and domain-separated, and each is funded for its total
-   less everything already paid; pushes and claims pay only each leaf index's delta and cannot
-   redirect funds from the recipient the root binds to that index.
+[Controller bounds](../../../test/earn/rewards/EarnContributionController.t.sol) · [Cumulative claims, funding and payouts](../../../test/earn/rewards/EarnMerkleRewardDistributorInvariant.t.sol).
 
 ## Installation
 

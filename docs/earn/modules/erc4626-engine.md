@@ -38,16 +38,9 @@ test fixtures, not production venues.
 
 ## Factory
 
-[`ERC4626EngineFactory`](../../../src/earn/engines/erc4626/ERC4626EngineFactory.sol) is ownerless and
-permissionless, released once per network and pinned in that network's current release
-([factory releases](../../deployment/deployment.md#releases)).
-`deploy(deploymentId, vault, owner, nameOverride, symbolOverride)` uses `CREATE2` to deploy the
-reviewed engine with the given setup owner; the factory keeps no engine authority and rejects itself
-as owner (`FactoryCannotBeFinalOwner`) and a zero deployment ID. `computeEngineSalt` and
-`predictEngine` bind the address to the deployment ID, vault, setup owner, and metadata overrides,
-so an exact duplicate resolves to the same address and a second `deploy` reverts
-`EngineAlreadyExists`. Engine creation is separate from `EarnFactory` because the engine supplies the
-asset and metadata the core consumes.
+[Factory and address prediction](../../../src/earn/engines/erc4626/ERC4626EngineFactory.sol) ·
+[Owner, salt and duplicate-deployment checks](../../../test/earn/engines/erc4626/ERC4626EngineFactory.t.sol) ·
+[Reviewed releases](../../deployment/deployment.md#releases).
 
 **Why a concrete factory:** integrators create reviewed engines through ordinary contract calls
 instead of broadcasting arbitrary creation bytecode, and the factory predicts addresses while

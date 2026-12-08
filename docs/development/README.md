@@ -301,34 +301,13 @@ ruleset also requires `Actions security / Scan GitHub Actions / Scan GitHub Acti
 
 Workflows, triggers, and jobs: [`.github/workflows/`](../../.github/workflows/).
 
-- **Local E2E scope.** `.github/actions/e2e-scope` selects when the shards run. An out-of-scope shard
-  passes without running, so `Required / Local E2E` still reports.
-- **Secrets.** Pull Request, Verify, and Local E2E execute contributor code and receive no secrets.
-  The
-  benchmark and hosted E2E jobs receive `TEMPO_API_KEY`; the hosted E2E job also receives the shared `DEPLOYER_PRIVATE_KEY` and the environment's `END_USER_PRIVATE_KEY`, but no RPC
-  credentials; its testnet Bridge card job receives `END_USER_PRIVATE_KEY` as the cardholder, but no
-  `DEPLOYER_PRIVATE_KEY` or SpenderFactory governance key; the deploy job receives the shared
-  `DEPLOYER_PRIVATE_KEY` and RPC credentials from the `factory-release-<network>` environment, which
-  accepts only `main` and has no required reviewer, so dispatching Deploy is its approval. Those
-  secrets reach only the steps that send or run cases, and the deploy and hosted E2E jobs restore and
-  save no cache (`.github/actions/setup` with `caches: 'false'`): they download solar and check it
-  against `solar-releases.json`, build from scratch, keep no Foundry RPC cache (`~/.foundry/cache`), and
-  install from the lockfile. The deploy
-  workflow's record job, with no secrets, may push a
-  `deploy/<run>-<attempt>` branch and open its pull request; the remediation-event job receives the
-  `EVENTS_*` intake credentials.
-- **Forks.** A pull request from a fork runs the same pull request jobs with no secrets, no OIDC
-  token, and a read-only `GITHUB_TOKEN`, and can pass every required check. Without an OIDC token,
-  each job's secure runner starts Harden Runner with the inline audit egress policy instead of the
-  StepSecurity policy store and installs no package firewall, with a warning annotation.
-- **Zones compatibility.** The job checks out Tempo `main` and builds with the Foundry nightly
-  Tempo's own CI pins. A failed run on `main` publishes a `zones_compatibility_failure` remediation
-  event.
+[E2E shard selection](../../.github/actions/e2e-scope) · [Pull request checks](../../.github/workflows/pull-request.yml) ·
+[Zone compatibility](../../.github/workflows/zones-compatibility.yml).
 
 Dependency policy lives with explanatory comments in [`pnpm-workspace.yaml`](../../pnpm-workspace.yaml)
 and [`.github/dependabot.yml`](../../.github/dependabot.yml). Prefer upgrades over overrides; keep any
 unavoidable override or exception version-specific and documented, and remove it when the parent
-accepts a patched or attested release. An urgent security fix younger than the seven-day
+accepts a patched or attested release. An urgent security fix younger than the configured
 release-age gate needs a reviewed, narrowly scoped exception rather than a lower gate.
 
 ## Review checklist

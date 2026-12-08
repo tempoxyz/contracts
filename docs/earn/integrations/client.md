@@ -204,7 +204,7 @@ if (failure) {
 
 // Submit the batch that was simulated, not a rebuilt one.
 const hash = await sendTransaction(client, { calls })
-const receipt = await waitForTransactionReceipt(client, { hash })
+const receipt = await waitForTransactionReceipt(client, { hash, checkReplacement: false })
 if (receipt.status !== 'success') throw new Error(`Transaction ${hash} reverted`)
 ```
 

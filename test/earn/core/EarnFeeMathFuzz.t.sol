@@ -437,6 +437,12 @@ contract EarnFeeMathFuzzTest is Test {
     }
 
     /// @dev Fuzzed target growth must match an independently calculated linear reference.
+    function testTargetFloorsAnnualGrowthBeforeProratingAndNeverRunsBackward() public view {
+        // floor(2 * 75%) = 1 unit/year: 18 months pays 1, not 2.
+        assertEq(harness.targetAt(2, 7_500, 1, 1 + YEAR * 3 / 2), 3);
+        assertEq(harness.targetAt(2, 7_500, 1, 0), 2);
+    }
+
     function testFuzzTargetGrowthMatchesLinearReference(uint128 base, uint16 annualRateBps, uint32 elapsed)
         public
         view

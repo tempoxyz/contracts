@@ -54,11 +54,7 @@ used the whole amount, leaving exactly the standing unit (`UnexpectedAllowance`)
 
 ## Immediate exits
 
-`redeem` calls the vault's `instantRedeem` with the EarnVault's receiver. It requires the engine's
-receipt tokens to fall by exactly the requested shares (`UnexpectedVenueSharesBurned`), reports the
-receiver's measured base-asset increase, and reverts below the caller's minimum
-(`InsufficientAssetsReceived`). The vault reverts an instant redemption it cannot pay in full from
-idle cash; there is no partial fill.
+[Measured instant redemption](../../../src/earn/engines/upshift/UpshiftEngine.sol) · [Bounds and insufficient liquidity](../../../test/earn/engines/upshift/UpshiftEngine.t.sol).
 
 ## Queued exits
 
@@ -140,18 +136,9 @@ right says what happens instead.
 
 ## Failure modes
 
-| Condition                                                                       | Effect                                                                                                                                                                  |
-| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| NAV report older than `maxNavAge`                                               | Deposits revert and fee valuation is stale; exits are unaffected.                                                                                                       |
-| Vault holds too little idle cash                                                | Immediate redemptions revert. New queued requests are unaffected.                                                                                                       |
-| Vault withdrawals paused                                                        | Immediate redemptions, new requests, and claims revert. Open requests stay open and cannot be cancelled.                                                                |
-| Vault has no redemption lag, or the request is above its withdrawal limit       | New requests revert in the vault.                                                                                                                                       |
-| Engine removed from the vault's sender whitelist                                | Deposits, immediate redemptions, new requests, and claims revert. An open request settles only after its receiver is paid through the vault's `processAllClaimsByDate`. |
-| Stored EarnVault receiver cannot receive the payout                             | `settleRedeem` reverts and the claim stays `Open`; nothing can redirect it.                                                                                             |
-| Base asset sent to the engine                                                   | Not recoverable: no function moves it.                                                                                                                                  |
-| Base asset sent to a receiver                                                   | Before settlement it is paid to that request. After settlement it is not recoverable.                                                                                   |
-| Third party queues shares for a request's receiver, before or after the request | For the request's claim date they are claimed with it and paid to that request. For another date the engine never claims them.                                          |
-| Receipt tokens sent to the engine                                               | Raw surplus the EarnVault quarantines ([accounting anchors](../architecture/system.md#accounting-anchors)).                                                             |
+The venue can refuse an immediate exit for lack of cash. Do not treat a pending queued withdrawal as cancellable or pay an unconfirmed claim.
+[Timestamp, liquidity, receipt and settlement tests](../../../test/earn/engines/upshift/UpshiftEngine.t.sol) ·
+[Claim state invariants](../../../test/earn/engines/upshift/UpshiftEngineInvariant.t.sol). See [venue assumptions](#venue-assumptions) for what the mocks cannot establish.
 
 ## Deployment
 

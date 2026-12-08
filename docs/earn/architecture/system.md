@@ -1,8 +1,8 @@
 # System architecture
 
 This page is the accounting specification of the core stack: what each contract owns, how active
-backing, quarantined surplus, and pending claims stay separate, who may change what, and which tests
-enforce each invariant. Fee economics are in [Earn fees](fees.md), transaction order in
+backing, quarantined surplus, and pending claims stay separate, who may change what, and where to run the
+invariant tests. Fee economics are in [Earn fees](fees.md), transaction order in
 [flows](flows.md), trust assumptions in [security and privacy](security-and-privacy.md), and function
 signatures in the [contract reference](../reference/contracts.md). Audit coverage is on the
 [audits page](../../audits.md).
@@ -11,7 +11,7 @@ signatures in the [contract reference](../reference/contracts.md). Audit coverag
 
 Tempo Earn gives every integrator the same onchain shape for vault-backed yield. A native,
 non-rebasing TIP-20 EarnShare represents ownership. A persistent `EarnVault` is its sole issuer and
-keeps accounting stable when the yield venue changes. One current engine holds the venue shares. An
+keeps accounting stable when the yield venue changes. The engine is the adapter that holds the position in the underlying yield venue. An
 ownerless `EarnFees` module holds fee state and fee custody. An optional ownerless router adds
 closed-loop private deposits and redemptions from one Tempo Zone.
 
@@ -25,25 +25,9 @@ The architecture has four layers:
 
 ## Scope
 
-The repository implements:
+[Earn interfaces](../../../src/interfaces/earn) · [Deployable capabilities](../../../deployments/modules/earn).
 
-- atomic factory creation of EarnShare, a non-upgradeable EarnVault proxy, and a deterministic
-  `EarnFees` clone;
-- base-asset deposit, EarnShare redemption, exact-asset withdrawal, and permissionless contribution;
-- an optional operator-set cap on active managed assets after voluntary inflows;
-- in-kind entry with the current venue's shares, which only `ERC4626Engine` supports;
-- whole-pool engine migration by the operator, only when enabled at deployment;
-- immediate ERC-4626 execution through `ERC4626Engine`;
-- immediate and queued Veda exits through `VedaEngine`;
-- experimental immediate execution against a DirectPropAMM pool through `PropAMMEngine`;
-- immediate and queued exits from an Upshift vault through `UpshiftEngine`, without cancellation;
-- same-source-Zone private callbacks through `SingleZoneEarnRouter`, converting a different private
-  asset at exact 1:1 par through one immutable DirectPropAMM pool;
-- optional one-way contribution orchestration; and
-- an optional EarnShare settlement rail for offchain-computed cumulative reward entitlements.
-
-It does not implement an end-user API, identity provider, portfolio allocator, or integrator-specific
-commercial policy. Contracts in `src/demo/` are test infrastructure.
+The contracts do not supply an end-user API, identity provider, portfolio allocator or commercial policy.
 
 ## Units
 
@@ -124,23 +108,8 @@ always-allow policy `1`.
 
 ### EarnVault
 
-`EarnVault` is the persistent per-stack state boundary. It:
-
-- fixes the base asset, EarnShare, and `EarnFees` at initialization;
-- stores the operator, optional fee distributor and its protected fixed-fee item, and the
-  deployment-fixed distributor update delay;
-- exclusively mints and burns EarnShare;
-- holds the engine-share conversion anchor and the managed engine-share count;
-- checkpoints fees before every economic action;
-- coordinates deposits, in-kind entry, exits, contributions, surplus absorption, and deployment-permitted engine migration;
-- rejects voluntary inflows that would exceed its managed-assets limit;
-- stores each open async claim's requester, receiver, burned EarnShare, and whether it recorded a fee
-  snapshot (the engine holds the queued engine shares); and
-- holds the emergency guardian and async janitor seats.
-
-It does not hold venue shares, store route policy, or execute swaps, and between calls it holds no
-base assets. Each EarnVault is an ERC-1967 proxy with isolated storage pointing at the factory's
-locked implementation; neither has an upgrade entrypoint.
+The vault mints shares on deposit and burns them on exit; it persists when its engine changes. Its [public interface](../../../src/interfaces/earn/IEarnVault.sol) and
+[core tests](../../../test/earn/core/EarnVaultCore.t.sol) define what a caller can do with principal and shares.
 
 ### EarnFees
 
@@ -168,7 +137,7 @@ unbound engine, which the engine's setup owner then binds. The creation sequence
 
 The `controls.migrationMode` input to `EarnFactory.deploy` fixes the authority at deployment, with no setter. `UserOnly` permanently
 disables `migrateEngine`; users move their own positions through the ordinary exit and entry paths.
-`OperatorEnabled` lets only the operator call
+`OperatorEnabled` lets only the operator (the account authorized to manage the vault) call
 `migrateEngine(newEngine, minNewEngineShares, minAssetsRetained)` to move the entire pool, including
 quarantined raw-share surplus, to a replacement engine. The operator
 [timelock or multisig](security-and-privacy.md#earnvault-operator) is therefore a custody trust boundary.
@@ -183,14 +152,7 @@ Any failed leg reverts the entire transaction.
 
 After the fee checkpoint, EarnShare supply stays unchanged. The vault maps the old managed/raw
 share ratio into the replacement denomination, rounding at most one replacement share toward
-managed backing and rejecting more than one basis point of managed-value error. Both output floors
-also apply independently to managed backing when it exists. Managed backing of at most one basis
-point of the raw custody, such as a seed unit beside surplus, is dust: the floors apply only to the
-whole move, and the classification error is bounded by one basis point of the whole replacement
-position instead. Pre-existing replacement shares and
-the migrated unrecognized fraction remain surplus. The vault switches `engine`, re-anchors
-conversion and the reward-rate baseline, and emits `EngineMigrated`. These checks preserve accounting
-boundaries, not the safety of an operator-selected venue or valuation.
+managed backing and rejecting more than one basis point of managed-value error. The [migration tests](../../../test/earn/core/EarnVaultMigration.t.sol) exercise minimum outputs for the whole position and for its managed portion, including the dust exception.
 
 ## Private routing
 
@@ -273,9 +235,7 @@ so surplus does not affect fees, quotes, deposits, or exits.
 
 If managed backing is worth zero while EarnShare supply is nonzero, `deposit` and
 `depositVenueShares` restart the pool at the empty-pool rate (worthless managed engine shares become
-surplus) and admit the entry only when those engine shares are at most one basis point of the entry's
-the engine values the entry above zero, and the unbacked supply dilutes the entrant by at most one basis point, rounding included, so an engine
-that prices a real position at zero for now keeps deposits closed. Otherwise they revert with
+surplus). The engine must value the new entry above zero. The stranded shares must not exceed one basis point of the incoming engine shares, and the entrant may lose at most one basis point to dilution, including rounding. If either check fails, entry reverts with
 `ActiveSupplyWithoutBacking` rather than recapitalize existing holders from a new depositor's
 principal. Supply no one can exit, such as an EarnShare unit an ownerless router holds, therefore never
 blocks deposits for good. `contribute` remains the shareless path for a funder that intentionally
@@ -304,15 +264,8 @@ keeps that reset baseline. The reopened rate matches it, so the cycle creates no
 
 ### Managed-assets limit
 
-When `maxManagedAssets` is nonzero, `deposit`, `depositVenueShares`, `contribute`, and
-`absorbEngineShareSurplus` revert with `MaxManagedAssetsExceeded` if managed backing would end above
-it. The operator may change it at any time; zero means unlimited. A limit below current backing
-forces no exit; voluntary inflows stop until exits create room or the operator raises or removes
-it. Passive yield may carry backing above the limit. Redemption, exact withdrawal, async requests
-and cancellation never check it. `remainingDepositCapacity()` quotes the room left.
-
-Fee treatment of checkpoints, stale valuation, and queued claims is in [Earn fees](fees.md);
-transaction order is in [flows](flows.md).
+The operator can cap managed assets after voluntary inflows. The [capacity tests](../../../test/earn/core/EarnVaultCapacity.t.sol) exercise inflows at and above that cap.
+It is not a ceiling on the position's future value or a restriction on exits.
 
 ## Roles and authority
 
@@ -335,43 +288,8 @@ page](../integrations/engines.md).
 
 ## Core invariants
 
-1. `EarnVault` is the only EarnShare issuer.
-2. Each EarnVault is permanently paired with one EarnShare and one `EarnFees`.
-3. `EarnFees` cannot mint or configure itself, and its EarnShare balance covers every recorded
-   claim.
-4. The operator cannot remove or change a configured distributor's protected fixed-fee item, and
-   neither authority can push aggregate fixed fees above 10,000 bps.
-5. One engine serves one EarnVault and uses its base asset.
-6. The current engine, never the EarnVault, holds venue shares.
-7. Active supply is backed only by managed engine shares at the current anchor; open claims are
-   separate.
-8. A deposit pause never blocks immediate redemption, exact withdrawal, or async request,
-   finalization, and cancellation.
-9. Immediate exits enforce caller bounds, and EarnShare burns follow measured receiver-asset and
-   venue-share deltas, not venue return values.
-10. An async request pays its finalization and cancellation only to its one stored receiver.
-11. Contributions mint no funder EarnShare, checkpoint fees before and after, and re-anchor measured
-    backing.
-12. In-kind entry works only through an engine advertising `IEarnEngineInKindDeposit` and checkpoints
-    fees before principal enters.
-13. Async request conversion and nonempty-pool cancellation re-entry leave at most one basis point of
-    their input unrepresented and never over-represent returned engine shares.
-14. Fees never exceed positive accrual above the high-water mark, so deposited principal is never a
-    fee base, and fee EarnShare allocations sum exactly to the amount minted.
+Active supply must remain backed by managed engine shares; queued claims are separate, and fees cannot exceed positive accrual. The tests below exercise these properties over sequences of calls.
 
 ### Enforcing tests
 
-1. [`EarnFactory.t.sol`](../../../test/earn/core/EarnFactory.t.sol), [`EarnVaultCore.t.sol`](../../../test/earn/core/EarnVaultCore.t.sol).
-2. [`EarnFactory.t.sol`](../../../test/earn/core/EarnFactory.t.sol), [`EarnVaultFees.t.sol`](../../../test/earn/core/EarnVaultFees.t.sol).
-3. [`EarnVaultInvariant.t.sol`](../../../test/earn/core/EarnVaultInvariant.t.sol), [`ERC4626CompositionInvariant.t.sol`](../../../test/earn/engines/erc4626/ERC4626CompositionInvariant.t.sol), [`EarnFactory.t.sol`](../../../test/earn/core/EarnFactory.t.sol), [`EarnVaultFees.t.sol`](../../../test/earn/core/EarnVaultFees.t.sol).
-4. [`EarnVaultFees.t.sol`](../../../test/earn/core/EarnVaultFees.t.sol).
-5. [`EarnFactory.t.sol`](../../../test/earn/core/EarnFactory.t.sol), [`ERC4626EngineFactory.t.sol`](../../../test/earn/engines/erc4626/ERC4626EngineFactory.t.sol), [`PropAMMEngine.t.sol`](../../../test/earn/engines/propamm/PropAMMEngine.t.sol).
-6. [`ERC4626CompositionInvariant.t.sol`](../../../test/earn/engines/erc4626/ERC4626CompositionInvariant.t.sol).
-7. [`EarnVaultInvariant.t.sol`](../../../test/earn/core/EarnVaultInvariant.t.sol), [`ERC4626CompositionInvariant.t.sol`](../../../test/earn/engines/erc4626/ERC4626CompositionInvariant.t.sol), [`EarnVaultAsync.t.sol`](../../../test/earn/core/EarnVaultAsync.t.sol).
-8. [`EarnVaultControls.t.sol`](../../../test/earn/core/EarnVaultControls.t.sol), [`controls`](../../../e2e/modules/controls/module.ts).
-9. [`ERC4626Engine.t.sol`](../../../test/earn/engines/erc4626/ERC4626Engine.t.sol), [`VedaEngineAccounting.t.sol`](../../../test/earn/engines/veda/VedaEngineAccounting.t.sol), [`EarnVaultCore.t.sol`](../../../test/earn/core/EarnVaultCore.t.sol).
-10. [`EarnVaultAsync.t.sol`](../../../test/earn/core/EarnVaultAsync.t.sol), [`EarnVaultControls.t.sol`](../../../test/earn/core/EarnVaultControls.t.sol).
-11. [`EarnVaultInvariant.t.sol`](../../../test/earn/core/EarnVaultInvariant.t.sol), [`EarnVaultCore.t.sol`](../../../test/earn/core/EarnVaultCore.t.sol), [`EarnVaultVenueShares.t.sol`](../../../test/earn/core/EarnVaultVenueShares.t.sol), [`EarnVaultFees.t.sol`](../../../test/earn/core/EarnVaultFees.t.sol), [`EarnVaultAsync.t.sol`](../../../test/earn/core/EarnVaultAsync.t.sol).
-12. [`EarnVaultVenueShares.t.sol`](../../../test/earn/core/EarnVaultVenueShares.t.sol), [`EarnVaultFees.t.sol`](../../../test/earn/core/EarnVaultFees.t.sol), [`ERC4626Engine.t.sol`](../../../test/earn/engines/erc4626/ERC4626Engine.t.sol).
-13. [`EarnVaultAsync.t.sol`](../../../test/earn/core/EarnVaultAsync.t.sol).
-14. [`EarnVaultInvariant.t.sol`](../../../test/earn/core/EarnVaultInvariant.t.sol), [`EarnFeeMathFuzz.t.sol`](../../../test/earn/core/EarnFeeMathFuzz.t.sol), [`EarnVaultVenueShares.t.sol`](../../../test/earn/core/EarnVaultVenueShares.t.sol).
+[Core accounting](../../../test/earn/core/EarnVaultAccountingInvariant.t.sol) · [Vault state transitions](../../../test/earn/core/EarnVaultInvariant.t.sol) · [Venue composition](../../../test/earn/engines/erc4626/ERC4626CompositionInvariant.t.sol) · [Asynchronous claims](../../../test/earn/core/EarnVaultAsync.t.sol) · [Fee allocation](../../../test/earn/core/EarnFeeMathFuzz.t.sol) · [Factory bindings](../../../test/earn/core/EarnFactory.t.sol) · [Access and pause controls](../../../test/earn/core/EarnVaultControls.t.sol).

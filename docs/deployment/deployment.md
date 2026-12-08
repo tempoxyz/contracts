@@ -8,6 +8,8 @@ verification, authority handoffs, and the [releases](#releases) of every shared 
 [yield engines](../earn/integrations/engines.md#installation), and package exports in the
 [deployment package reference](../../deployments/README.md).
 
+An engine holds the vault’s position in the external yield venue. A Zone profile also connects a private execution environment to L1 through its Portal.
+
 The current Foundry deployment scripts and this profile lifecycle tooling are outside audit scope
 ([audits](../audits.md#coverage)).
 
@@ -60,7 +62,7 @@ pnpm earn deposit profiles/e2e-moderato/profile.json --assets 1 --broadcast
 mints elsewhere. The minimum output defaults to 50 bps below the quote (`--slippage-bps`, 0 to
 9999). The quote uses one block snapshot and includes pending fee dilution; a zero-share minimum
 is refused. With `--broadcast`, it first runs the same checks as `verify` (record provenance,
-source verification, and the stack the reviewed factories predict) and refuses to sign for a
+source verification, and the contract addresses predicted by the network’s release factories) and refuses to sign for a
 record that fails them; `--skip-zone` applies as it does for `verify`. It refuses an RPC whose
 chain or genesis differs from the record. Nothing is sent
 without `--broadcast`, and approval and deposit are one Tempo transaction. A hosted record with
@@ -106,62 +108,14 @@ no deployment process is still active before manually removing a stale lock; nev
 run's lock or its pending state to force another writer through.
 
 The profile declares immutable creation intent and the external readiness it requires; the chain
-is authoritative, and later operator-authorized changes are operational state. The ignored
-`deployment.pending.json` beside the profile is the only private resume state. It records the
-profile ID, deployer, final owner, factory release, intent hash, pinned factory runtime hashes,
-discovered and deployed addresses, and each completed action's transactions. Consumers use the
-typed handoff or completed record and never parse it. Deleting it changes nothing onchain, but
-before the record is published it discards the transaction provenance a clean resume needs.
-Pending state resumes only under the identity that wrote it: a different deployer, factory
-release, or intent hash (including a checkout that hashes intent differently) is refused, so
-finish an unpublished deployment before moving to a newer checkout of this repository.
-Pinned factory hashes identify the selected shared release, not every local contract or the Git
-checkout. A resume does not recompile that release or enforce Git-commit equality. Hosted direct
-creations still require mined input matching the selected checkout before their completion is cached
-or published; incompatible earlier creations fail without replacing their transactions. The record's
-Git commit identifies the checkout capturing the record, not every step's original checkout;
-per-contract runtime, creation-transaction, and source-input evidence establish contract identity.
+is authoritative, and later operator-authorized changes are operational state. Keep the ignored `deployment.pending.json` until publication. It is the only private resume state;
+deleting it loses creation provenance, not onchain state. Finish an unpublished deployment with
+the original checkout. If recovery reports missing or ambiguous evidence, obtain the original or
+replacement receipt; do not replace committed creation history. A Forge output file can come from a simulation, not a broadcast.
+A record without a core-creation receipt requires archive access to establish the scan boundary; that proof does not replace the original creation transaction needed for hosted source verification.
 
-Deployment subprocesses use the repository's `deploy` Foundry profile, which compiles for Cancun
-like Tempo's deployment runtime and writes separate artifacts. A hosted broadcast requires the
-[toolchain](../development/README.md#toolchain) Foundry version on `PATH`, checked when reconciliation
-first reaches a broadcast. Foundry output files are not proof of deployment, because simulation
-can write them before broadcast: completion and crash recovery accept an output only after the
-expected code and immutable bindings are observed onchain. `EarnFactory.deploy` is permissionless
-and refuses an occupied EarnShare prediction, so when the profile's predicted EarnShare already
-exists and no Foundry output of this run explains it, `deploy-core` adopts that stack instead of
-retrying. It records the addresses `DeployEarnCore` would have written, including the engine and its
-asset, which a configured engine has no other step to record, and the factory transaction that
-created the stack: the predicted EarnShare and EarnFees cover every creation-time parameter, and
-inspection checks the adopted stack before any record is written. An interrupted run's own outputs
-are recovered first. Either way, `deploy-core` records the transaction named by the factory's
-`EarnStackDeployed` event for that EarnShare, never an unrelated hash from Forge's latest-broadcast
-file. Per-profile receipt isolation does not replace this event and onchain binding check. `deploy-zone-router` likewise
-adopts the router its permissionless `ZoneRouterFactory` already deployed for the profile's mode,
-such as one Spend's script created, recording the transaction its `RouterDeployed` event names.
-Factory-provisioned engines also adopt their exact creation event rather than an unrelated receipt.
-For other creating steps, an interrupted broadcast's saved transaction hashes are confirmed against
-RPC receipts when Forge has not saved successful receipts. For hosted deployments, every recovered
-creation hash must also prove the expected direct creation or factory event before it is saved,
-even when Forge has saved a successful receipt. Direct creation also requires the expected deployer
-and the complete transaction input to match the step's compiled creation bytecode and constructor
-arguments. A matching deployed runtime alone does not prove constructor execution. Rejected evidence leaves the action unchanged, so
-correcting the artifact or RPC evidence permits another retry without rebroadcasting. Resume can repair an empty pending
-action's transaction list without rebroadcasting, preserving its completion metadata and any later
-step's saved outputs. A missing receipt does not hide another confirmed
-transaction in the same broadcast artifact; transport failures remain retryable. If every candidate
-receipt is missing, the error names the artifact that needs the original or replacement transaction
-evidence. Already-satisfied steps that create no contracts do not require old broadcast receipts.
-For a published record still marked source-verification `pending`, recovered creation hashes replace
-empty action transaction lists before verification. An earlier successful receipt moves
-`deploymentBlock` back to the earliest recorded receipt, never forward, preserving a conservative
-claim-scan boundary. Target creation, runtime, receipt, and applicable archive checks run before
-publication; canonical source verification remains a separate requirement. Recovery never rewrites
-nonempty committed creation history or verified records. An invalid nonempty action from an earlier
-run requires reviewed record correction, not automatic replacement or an advanced claim-scan boundary.
-Missing or ambiguous creation evidence still fails source verification.
-Before binding, predicted core addresses and reciprocal asset, engine, and fee-module bindings must
-match; an engine already bound elsewhere stops rather than producing an impossible handoff.
+[Recovery and publication tests](../../deployments/core/deploy.test.ts) exercise adopt, resume, refusal and retry against the deployment lifecycle.
+[Receipt and archive verification](../../deployments/core/provenance.ts) determines how far back the claim scan must start.
 
 ### Gas residue after deployment
 
@@ -176,7 +130,7 @@ After a new stack is bound, send it a one-time residue that keeps those slots no
   unit stays idle cash it never trades or pays out
 - 1 base unit to a `veda` engine: held deposits and solved payouts otherwise take its base-asset balance
   from zero and back on every call. Its settlement checks bound credits by its whole base-asset balance,
-  so the unit is inert balance of the kind the forwarder trust note already accepts: it pays no claim
+  so the unit is idle balance: it pays no claim
   unless the owner credits it, and the owner may sweep it once no claim is unresolved
 - 1 base unit to an `upshift` engine: every deposit passes the base asset through it, taking its
   balance from zero and back. Its checks are before/after deltas and no read counts its balance, so
@@ -222,7 +176,7 @@ Measured on real TIP-20 (`test/spend/gas/RewardsTip20Gas.t.sol`), it cuts a cont
 670k to 420k gas and a distributor `fundAndPublishRoot` from 710k to 463k; with the EarnVault and
 engine residue above as well, they cost 168k and 211k.
 
-Zone routers, their `SendSpender`s and card programs (`CardSpender`) hold a token only while a call
+A [Zone router](../zone/zone-router.md) delivers withdrawals through a listed spender: `SendSpender` pays a public recipient; `CardSpender` pays a card program. These contracts hold the input token only while a call
 runs, so each callback or spend recreates the balance slot of every token it handles. Tempo charges
 250,000 gas for a slot written from zero, unless a TIP-1060 storage credit from a slot the same
 account cleared covers it, and the Zone callback's gas limit, which the user pays, must cover it.
@@ -282,97 +236,15 @@ to `"verified"` once source verification succeeds. Neither file contains secrets
 profile and record together, but treat the record as complete only once `contractVerification` is
 `verified`. Never edit generated addresses into the profile or hand-copy them into E2E arguments.
 
-The record ([`EarnDeploymentRecord`](../../deployments/core/record.ts)) holds `componentDeploymentIntentHashes`, one hash per intent component (`null` when not
-configured; a record written before a component existed omits it, and one written while profiles
-deployed their own `ZoneRouterFactory` keeps that retired `zoneRouterFactory` hash, which owns
-nothing).
+[Record schema](../../deployments/core/record.ts) · [Intent changes and reconciliation](../../deployments/core/reconcile.test.ts) ·
+[Runtime, receipt and archive checks](../../deployments/core/provenance.test.ts) · [Source and creation evidence](../../deployments/core/verify.test.ts).
 
-Changing intent, replacing code, or restoring state across a regenesis therefore cannot silently
-reuse stale addresses. Publication is strict: the record must contain exactly the addresses and
-completed deployment steps derived from the plan. Activation steps are not recorded; their state is
-always read from the pool and Portal. Changing an optional component (`zone`, `targetYield`,
-`boostRewards`, `zoneRouter`, `cards`) redeploys only that component's contracts and republishes the record; core and
-engine creation intent never changes in place, so a record whose `core` or `engine` hash differs
-from the profile is refused. The immutable Zone routers are also replaced,
-with the steps that configure them, when a recorded one's runtime differs from this checkout's build
-(compiler-declared immutable slots and the CBOR metadata aside: the trailing tail, and the tail of the
-`ZoneRouter` creation code the factory embeds just before it), so a code or compiler change that
-changes the runtime redeploys them on the next deploy without any profile change, while a
-comment-only change does not, including one to `ZoneRouter.sol` alone. The deployment-fixed engine migration mode either permits the operator
-to move the whole pool to a replacement engine (`OperatorEnabled`) or permanently forbids that
-action (`UserOnly`). A permitted [whole-pool migration](../earn/architecture/system.md#whole-pool-engine-migration)
-does not rewrite creation provenance.
-Live inspection and the hosted stack projection resolve the vault's current engine, venue, kind,
-and exit capabilities, while `contracts.creationEngine` preserves the original address. Unknown or ambiguous replacement kinds, invalid reciprocal bindings, or migration under
-`UserOnly` (which permanently disables that operator action) are refused. The creation record's
-source verification does not verify a replacement
-engine; review its provenance separately.
+Use the live stack for the current engine, not its creation record. A permitted
+[whole-pool migration](../earn/architecture/system.md#whole-pool-engine-migration) preserves creation
+provenance; verify a replacement engine separately. Do not treat a source match for one component
+as an audit or as verification of the rest of the stack.
 
-The record does not choose its own trust roots. `source.factoryDeploymentId` must equal the
-keccak-256 hash of `<profile-id>:v<version>`, and the recorded verifier must be the trusted Tempo
-verifier the tooling hard-codes before it is contacted. Every ordinary Solidity source match must
-identify the expected fully qualified contract. Initial verification requires the exact complete
-Forge compiler-input source set and matching checkout contents, not a selected subset. A Solidity
-source match for a profile-deployed contract requires one recorded creation transaction. Its
-successful RPC receipt must identify the contract directly or through the expected factory's
-creation event, and the verifier must return the same hash. Missing, ambiguous, or unrelated receipt
-evidence fails before source submissions. Direct creation additionally compares the mined transaction
-input with the verifier's canonical-source-bound compiled creation bytecode and the declared
-constructor arguments, checking the transaction hash and expected deployer. A partial source match
-may differ only in the digests inside a recognized terminal chain of Solidity IPFS metadata trailers,
-including adjacent child-initcode metadata. Compiler versions, executable bytes, arguments, and input
-length still match exactly. Unsupported metadata formats or missing compiled creation bytecode fail closed. Fresh checkout proof before caching or
-publication remains byte-for-byte exact. Before an unpublished deployment can bind an engine selected
-by address, preflight also compares its runtime with the engine kind's local compilation. Every
-occurrence of one compiler-declared immutable must contain the same value before those slots are
-normalized on both sides. This runs again on resume even when factory hashes are pinned; mismatches
-fail before deployment or authority broadcasts. ERC-4626 inspection also requires deployed nonzero
-venue and asset addresses, agreement between the venue asset and the engine's `asset` and `baseAsset`,
-and `shareScale()` equal to `10 ** venue.decimals()` with at most 77 decimals. Veda inspection likewise
-requires `shareScale()` equal to `10 ** vault.decimals()` with at most 77 decimals, in both readiness
-and bindings-only rechecks. Grouped immutable consistency alone cannot authenticate this
-constructor-derived value. Address-selected
-profiles derive the venue from the authenticated engine; this is not an independently authored venue
-allowlist. A published hosted record without admitted engine source
-identity receives the same local runtime check before retrying any activation. Records retaining
-admitted engine identity, including partial pending records for unrelated component changes, keep
-their historical runtime and source evidence instead of requiring today's engine compilation. Adopted
-engines still require their separate source-only verifier check because the profile does not own their
-creation inputs.
-Historical rechecks of recorded source identities compare the source-input hash and contract name without
-requiring the original checkout or Git object. Direct-creation rechecks use that historical
-verifier compilation rather than today's local bytecode. This also applies before republishing
-unchanged, already-verified direct creations when another optional component changes. Source matches may strengthen from `match`
-to `exact_match` but never downgrade. The Git commit remains provenance, not a required local object. Changing the recorded deployment transaction or
-Zone Factory identity requires a fresh successful verification before promotion.
-
-A profile-named Zone router factory must already have a source match against the canonical checkout
-before its event is trusted. The created contract records that factory's address, name, match
-strength and source-input hash. Historical rechecks use this independent factory identity, not
-the evolving checkout; changed verifier sources and weaker matches fail. A record without this
-factory evidence still requires the canonical factory checkout and is never silently rewritten.
-
-Recorded source verification proves the originally admitted contract, not compatibility with the
-current router ABI. Unchanged release-1 profiles retain their factory and router addresses; a router
-with only `settlers()` and no readable `spenders()` is explicitly refused during inspection or resume,
-including Earn-only modes. Preserve recorded addresses, hashes, and source evidence;
-`--resubmit-verification` cannot upgrade an immutable contract. Inspect or manage that router with its
-original tooling, or review a separate migration to a source-verified compatible factory and new
-router, including pool and Portal admissions and caller updates. This command never automatically
-replaces the historical router to resolve an ABI mismatch.
-
-On a fresh checkout, the command seeds pending state from the committed record only after
-revalidating its runtime provenance, derived contract identity, and each completed action onchain;
-a stale or edited record is rejected before it can drive an authority transaction. A record marked
-`pending` resumes without redeploying completed steps; activation state is read again before source
-verification completes.
-
-When a record lacks a core-creation receipt, including one with receipts for other actions, its
-`deploymentBlock` needs archival evidence that the vault had no code immediately before that
-block. With no deployment receipts at all, the vault must also match its current runtime at the
-claimed block. Present-day code verification alone does not establish the creation boundary.
-This archival check does not replace the creation receipt required to complete hosted source
-verification; recover the original creation transaction before verifying an adopted record.
+A verified historical router may still lack the current ABI. Re-submitting verification does not upgrade it. Keep its recorded identity and use the original tooling, or plan a separate migration with the pool, Portal and callers. The [compatibility tests](../../deployments/modules/zone-router/compatibility.test.ts) distinguish this case from an RPC failure.
 
 ### Source verification
 
@@ -726,7 +598,7 @@ still holds any of them.
 ### Card programs
 
 A profile's card program ([`cards`](../../profiles/README.md#card-programs)) deploys with the
-profile, against the release `CardFactory` and "TS" handler from the registry:
+profile, against the release `CardFactory` and Tempo Spend ("TS") handler from the registry:
 `deploy-card-provider` creates its `BridgeProvider` at its release address and
 `deploy-card-program` its `CardSpender` through the release `CardFactory`, each reusing the contract
 when it exists, as Bridge's own scripts do. Before any key is used, deploy refuses a new program on a
