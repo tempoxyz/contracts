@@ -57,12 +57,11 @@ excess-return fee charges contribution growth above its target rate.
 
 ### Timing
 
-Contributions are paid on the holdings at the moment they land, and the engine redeems 1:1 at once,
-so the funder must not pay for time nobody held. The example below pays each interval only on the
-smaller of the pool's assets at the interval's start and at its end, so the funder pays nothing for a
-deposit made just before a top-up, and nothing for time the pool sat empty.
+The example funds the smaller of the two observed asset balances. New deposits cannot raise the
+basis above the opening balance; withdrawals can lower it. Two observations cannot tell whether
+the pool emptied and refilled between them.
 
-That rule protects the funder, not the holders. A contribution is split pro rata over every
+That rule does not protect holders against entry just before a top-up. A contribution is split pro rata over every
 EarnShare when it lands, including EarnShare minted one block earlier, and nothing in the EarnVault
 holds an entrant back or charges an exit. So anyone who deposits just before a predictable top-up
 and redeems just after takes their share of it: depositing ten times the pool takes about 91% of
@@ -73,11 +72,9 @@ redemption around one costs more than it captures, or both.
 
 ### Example top-up loop
 
-The [typed funding example](../../../deployments/examples/hold-contribution.ts) sizes a contribution from two observations in base units.
-[Its tests](../../../deployments/examples/hold-contribution.test.ts) cover late deposits, withdrawals, empty intervals and fractional units.
+The [funding calculation](../../../deployments/examples/hold-contribution.ts) returns a whole base-unit amount and the unpaid fraction to carry into the next interval. Its [cadence test](../../../deployments/examples/hold-contribution.test.ts) compares five-minute and daily funding at a constant balance and rate.
 
-Start with zero previous assets. Approve and contribute the calculated amount; advance the persisted observation only after confirming any nonzero contribution succeeded.
-Reconcile a submitted transaction by hash before retrying it. Choose the interval and benchmark rate offchain.
+Start with zero previous assets and remainder. If the amount is zero, save the observation and remainder without sending a transaction. Otherwise, approve and contribute the amount, then save the post-contribution balance, calculation timestamp and remainder only once the contribution succeeds. Reconcile an uncertain submission by hash before retrying.
 
 ## Deployment
 
