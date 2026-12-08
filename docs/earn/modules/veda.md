@@ -22,6 +22,11 @@ One engine holds the venue shares for one EarnVault. The [engine](../../../src/e
 [accounting tests](../../../test/earn/engines/veda/VedaEngineAccounting.t.sol) specify binding, units and admissible movements.
 A deployed engine is not evidence that the venue has granted it the Teller and Queue permissions it needs.
 
+A forwarder cannot redirect a payout, because every payout goes to the receiver the EarnVault stored
+at request time, but an owner-authorized forwarder can credit `settled` from inert balance and
+decouple payout from a real solve. The engine owner must therefore be a timelock or multisig, held
+together with the EarnVault operator, the forwarding solver owner, and the Veda RolesAuthority admin.
+
 ### VedaPeripheryRegistry
 
 The [registry](../../../src/earn/engines/veda/VedaPeripheryRegistry.sol) publishes versions of the Teller, Accountant and Queue used by a BoringVault.

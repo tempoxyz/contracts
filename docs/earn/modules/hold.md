@@ -74,7 +74,7 @@ redemption around one costs more than it captures, or both.
 
 The [funding calculation](../../../deployments/examples/hold-contribution.ts) returns a whole base-unit amount and the unpaid fraction to carry into the next interval. Its [cadence test](../../../deployments/examples/hold-contribution.test.ts) compares five-minute and daily funding at a constant balance and rate.
 
-Start with zero previous assets and remainder. If the amount is zero, save the observation and remainder without sending a transaction. Otherwise, approve and contribute the amount, then save the post-contribution balance, calculation timestamp and remainder only once the contribution succeeds. Reconcile an uncertain submission by hash before retrying.
+Start with zero previous assets and remainder. If the amount is zero, save the observation and remainder without sending a transaction. Otherwise, approve and contribute the amount. Keep the contribution hash (not the approval hash), calculation timestamp and remainder. Before advancing state, call `readFundedObservation`: it checks the receipt and re-reads `totalAssets()` at the successful receipt’s block. If confirmation or the read is unavailable, retry the read with the same hash, not the transfer.
 
 ## Deployment
 

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { marked, type TokensList } from 'marked'
 import { expect, test } from 'vitest'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -16,28 +17,33 @@ const paths = new Set(
   files.flatMap((path) => path.split('/').map((_, i, parts) => parts.slice(0, i + 1).join('/'))),
 )
 
-/** GitHub's heading anchors of one Markdown file, outside code fences. */
+const tokenCache = new Map<string, TokensList>()
+function documentTokens(path: string) {
+  let tokens = tokenCache.get(path)
+  if (!tokens) {
+    tokens = marked.lexer(readFileSync(join(root, path), 'utf8'))
+    tokenCache.set(path, tokens)
+  }
+  return tokens
+}
+
 const anchorCache = new Map<string, Set<string>>()
 function anchors(path: string) {
-  let found = anchorCache.get(path)
-  if (found) return found
-  found = new Set()
-  const counts = new Map<string, number>()
-  let fence = false
-  for (const line of readFileSync(join(root, path), 'utf8').split('\n')) {
-    if (/^\s*(```|~~~)/.test(line)) fence = !fence
-    const heading = fence ? null : /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(line)
-    if (!heading) continue
-    const slug = heading[1]!
+  const cached = anchorCache.get(path)
+  if (cached) return cached
+  const found = new Set<string>()
+  marked.walkTokens(documentTokens(path), (token) => {
+    if (token.type !== 'heading') return
+    const slug = token.text
       .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
       .replace(/<[^>]+>/g, '')
       .toLowerCase()
       .replace(/[^\p{L}\p{N}\s_-]/gu, '')
       .replace(/\s/g, '-')
-    const count = counts.get(slug) ?? 0
-    counts.set(slug, count + 1)
-    found.add(count === 0 ? slug : `${slug}-${count}`)
-  }
+    let anchor = slug
+    for (let suffix = 1; found.has(anchor); suffix++) anchor = `${slug}-${suffix}`
+    found.add(anchor)
+  })
   anchorCache.set(path, found)
   return found
 }
@@ -54,18 +60,38 @@ function broken(from: string, target: string, fromRoot = false) {
   return undefined
 }
 
-// Capture a path-shaped code label, if present, along with its destination.
-function brokenInlineLinks(file: string, line: string) {
-  const links = /(?:\[`([\w.-]+\/[\w./-]*)`)?\]\(([^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\)/g
+function brokenMarkdown(file: string, tokens: TokensList) {
   const problems: string[] = []
-  for (const [, label, target] of line.matchAll(links)) {
-    if (!target || /^(https?:|mailto:)/.test(target)) continue
-    const problem = broken(file, target)
+  const external = (href: string) => /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)
+  const check = (href: string) => {
+    if (!href || external(href)) return
+    const problem = broken(file, href)
     if (problem) problems.push(problem)
-    if (label && !target.startsWith('#') && broken(file, label, true) && broken(file, label))
-      problems.push(`displayed path ${label} does not exist`)
   }
+  marked.walkTokens(tokens, (token) => {
+    if (token.type === 'html') {
+      if (!token.raw.startsWith('<!--'))
+        for (const [, href] of token.raw.matchAll(/\b(?:src|srcset|href)="([^"#][^"]*)"/g))
+          check(href!)
+      return
+    }
+    if (token.type !== 'link' && token.type !== 'image') return
+    check(token.href)
+    if (token.type !== 'link' || external(token.href) || token.tokens?.length !== 1) return
+    const [first] = token.tokens
+    if (first?.type !== 'codespan') return
+    const label = first.text
+    if (!/^[\w.-]+\/[\w./-]*$/.test(label)) return
+    // A same-page link may label a concept such as HTTP/HTTPS rather than a source file.
+    if (token.href.startsWith('#') && !/\.[\w-]+$/.test(label)) return
+    if (broken(file, label, true) && broken(file, label))
+      problems.push(`displayed path ${label} does not exist`)
+  })
   return problems
+}
+
+function brokenInlineLinks(file: string, source: string) {
+  return brokenMarkdown(file, marked.lexer(source))
 }
 
 test('a renamed top-level directory cannot hide a stale path label', () => {
@@ -97,6 +123,22 @@ test('fragment links may label sections with slash-delimited terms', () => {
   ])
 })
 
+test('valid section anchors do not excuse stale source filenames in code labels', () => {
+  expect(brokenInlineLinks('docs/README.md', '[`retired/Factory.sol`](#domains)')).toEqual([
+    'displayed path retired/Factory.sol does not exist',
+  ])
+})
+
+test('literal link syntax cannot consume an adjacent reference link', () => {
+  const source = [
+    "The literal `[sample](https://example.com/ '` precedes [real][dest] and `')`.",
+    '',
+    '[dest]: vanished-file.md',
+  ].join('\n')
+  expect(brokenInlineLinks('docs/README.md', source)).toEqual(['vanished-file.md does not exist'])
+  expect(brokenInlineLinks('docs/README.md', '`[sample](vanished-file.md)`')).toEqual([])
+})
+
 test('local documentation links and anchors resolve', () => {
   const problems: string[] = []
   // Changing the two historical citations would change deployed bytecode. Allow one per source.
@@ -105,29 +147,24 @@ test('local documentation links and anchors resolve', () => {
     'src/earn/router/SingleZoneEarnRouter.sol',
   ])
   for (const file of files.filter((path) => /\.(md|tsx?|ya?ml|sol|json|toml)$/.test(path))) {
-    let fence = false
+    if (file.endsWith('.md')) {
+      for (const problem of brokenMarkdown(file, documentTokens(file)))
+        problems.push(`${file}: ${problem}`)
+      continue
+    }
+    // Contract NatSpec also cites repository Markdown outside docs/.
+    const contract = file.startsWith('src/') && file.endsWith('.sol')
+    const references = contract
+      ? /(?<![\w/.-])((?:[\w.-]+\/)+[\w.-]+\.md(?:#[\w-]+)?)/g
+      : /(?<![\w/.-])(?:\.\.\/)*(docs\/[\w./-]+\.md(?:#[\w-]+)?)/g
     readFileSync(join(root, file), 'utf8')
       .split('\n')
       .forEach((line, index) => {
-        const report = (problem: string | undefined) =>
-          problem && problems.push(`${file}:${index + 1}: ${problem}`)
-        if (!file.endsWith('.md')) {
-          // Contract NatSpec also cites repository Markdown outside docs/.
-          const contract = file.startsWith('src/') && file.endsWith('.sol')
-          const references = contract
-            ? /(?<![\w/.-])((?:[\w.-]+\/)+[\w.-]+\.md(?:#[\w-]+)?)/g
-            : /(?<![\w/.-])(?:\.\.\/)*(docs\/[\w./-]+\.md(?:#[\w-]+)?)/g
-          for (const [, target] of line.matchAll(references)) {
-            if (target === 'earn/src/AGENTS.md' && legacyGuide.delete(file)) continue
-            report(broken(file, target!, !contract || !/^\.{1,2}\//.test(target!)))
-          }
-          return
+        for (const [, target] of line.matchAll(references)) {
+          if (target === 'earn/src/AGENTS.md' && legacyGuide.delete(file)) continue
+          const problem = broken(file, target!, !contract || !/^\.{1,2}\//.test(target!))
+          if (problem) problems.push(`${file}:${index + 1}: ${problem}`)
         }
-        if (/^\s*(```|~~~)/.test(line)) fence = !fence
-        if (fence) return
-        for (const problem of brokenInlineLinks(file, line)) report(problem)
-        for (const [, target] of line.matchAll(/\b(?:src|srcset|href)="([^"#][^"]*)"/g))
-          if (!/^https?:/.test(target!)) report(broken(file, target!))
       })
   }
   expect(problems).toEqual([])

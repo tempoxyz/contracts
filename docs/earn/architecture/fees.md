@@ -96,7 +96,7 @@ EarnShare sent directly to EarnFees credits no claim.
 
 ## Accrual checkpoints
 
-The vault checkpoints before principal enters or exits so a holder cannot transfer already-earned fees to someone else.
+The vault checkpoints before principal enters or exits. With fresh valuation, it charges accrual that has reached the fee threshold; growth below that threshold can carry across the action. A stale fee valuation mints nothing and does not by itself block entry or exit.
 [Vault tests](../../../test/earn/core/EarnVaultFees.t.sol) exercise checkpoint timing, dilution, configuration changes and exits;
 [the E2E case](../../../e2e/modules/fees/pending.ts) compares pending previews with what the checkpoint actually mints.
 
@@ -155,8 +155,7 @@ fees later under the same rules.
 
 ## Queued withdrawals
 
-A redemption request burns the shares and reserves the resulting claim outside the active pool. Its fee terms come from the request snapshot,
-not the config current when it closes. Compare the [request and settlement tests](../../../test/earn/core/EarnVaultAsync.t.sol)
+A redemption request burns the shares and reserves the claim outside the active pool. Finalization pays the stored receiver without calculating another fee. Cancellation returns the position to the pool and can charge queued growth under the request’s snapshotted terms, not the current fee configuration. A stale cancellation waives that fee; it is not collected when the valuation becomes fresh. Compare the [request and settlement tests](../../../test/earn/core/EarnVaultAsync.t.sol)
 and [fee tests](../../../test/earn/core/EarnVaultFees.t.sol) with the [receiver flow](flows.md#async-redemption).
 
 ## Privacy

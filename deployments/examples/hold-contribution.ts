@@ -1,3 +1,6 @@
+import type { Address, Hash, PublicClient } from 'viem'
+import { earnVaultAbi } from '../abis/index.js'
+
 type Observation = { assets: bigint; timestamp: bigint }
 
 const divisor = 10_000n * 365n * 24n * 60n * 60n
@@ -17,4 +20,22 @@ export function holdContribution(
   const accrued =
     held * annualRateBps * (current.timestamp - previous.timestamp) + previous.remainder
   return { amount: accrued / divisor, remainder: accrued % divisor }
+}
+
+/** Recover the next observation from an already submitted contribution; this never sends a transaction. */
+export async function readFundedObservation(
+  client: Pick<PublicClient, 'getTransactionReceipt' | 'readContract'>,
+  vault: Address,
+  hash: Hash,
+  checkpoint: { timestamp: bigint; remainder: bigint },
+) {
+  const receipt = await client.getTransactionReceipt({ hash })
+  if (receipt.status !== 'success') throw new Error(`Contribution reverted: ${hash}`)
+  const assets = await client.readContract({
+    address: vault,
+    abi: earnVaultAbi,
+    functionName: 'totalAssets',
+    blockNumber: receipt.blockNumber,
+  })
+  return { assets, timestamp: checkpoint.timestamp, remainder: checkpoint.remainder }
 }

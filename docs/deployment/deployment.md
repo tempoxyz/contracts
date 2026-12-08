@@ -244,6 +244,8 @@ Use the live stack for the current engine, not its creation record. A permitted
 provenance; verify a replacement engine separately. Do not treat a source match for one component
 as an audit or as verification of the rest of the stack.
 
+A verified historical router may still lack the current ABI. Re-submitting verification does not upgrade it. Keep its recorded identity and use the original tooling, or plan a separate migration with the pool, Portal and callers. The [compatibility tests](../../deployments/modules/zone-router/compatibility.test.ts) distinguish this case from an RPC failure.
+
 ### Source verification
 
 For hosted deployments, `pnpm earn deploy` submits missing source to `https://contracts.tempo.xyz`,
