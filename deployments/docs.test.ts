@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { marked, type TokensList } from 'marked'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 // Membership in the Git file list is case-sensitive, like Linux CI and GitHub, unlike macOS.
@@ -27,12 +27,9 @@ function documentTokens(path: string) {
   return tokens
 }
 
-const anchorCache = new Map<string, Set<string>>()
-function anchors(path: string) {
-  const cached = anchorCache.get(path)
-  if (cached) return cached
-  const found = new Set<string>()
-  marked.walkTokens(documentTokens(path), (token) => {
+function collectAnchors(tokens: TokensList, found = new Set<string>()) {
+  const nextSuffix = new Map<string, number>()
+  marked.walkTokens(tokens, (token) => {
     if (token.type !== 'heading') return
     const slug = token.text
       .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -41,9 +38,23 @@ function anchors(path: string) {
       .replace(/[^\p{L}\p{N}\s_-]/gu, '')
       .replace(/\s/g, '-')
     let anchor = slug
-    for (let suffix = 1; found.has(anchor); suffix++) anchor = `${slug}-${suffix}`
+    if (found.has(anchor)) {
+      let suffix = nextSuffix.get(slug) ?? 1
+      do {
+        anchor = `${slug}-${suffix++}`
+      } while (found.has(anchor))
+      nextSuffix.set(slug, suffix)
+    }
     found.add(anchor)
   })
+  return found
+}
+
+const anchorCache = new Map<string, Set<string>>()
+function anchors(path: string) {
+  const cached = anchorCache.get(path)
+  if (cached) return cached
+  const found = collectAnchors(documentTokens(path))
   anchorCache.set(path, found)
   return found
 }
@@ -93,6 +104,17 @@ function brokenMarkdown(file: string, tokens: TokensList) {
 function brokenInlineLinks(file: string, source: string) {
   return brokenMarkdown(file, marked.lexer(source))
 }
+
+test('duplicate headings skip occupied suffixes without rescanning earlier ones', () => {
+  const count = 256
+  const found = new Set<string>()
+  const probes = vi.spyOn(found, 'has')
+  collectAnchors(marked.lexer('# Same-1\n' + '# Same\n'.repeat(count) + '# Same-2\n'), found)
+  expect(probes.mock.calls.length).toBeLessThanOrEqual(3 * count)
+  expect(found.size).toBe(count + 2)
+  expect(found.has(`same-${count}`)).toBe(true)
+  expect(found.has('same-2-1')).toBe(true)
+})
 
 test('a renamed top-level directory cannot hide a stale path label', () => {
   const from = 'docs/README.md'

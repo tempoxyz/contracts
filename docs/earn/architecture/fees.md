@@ -77,7 +77,11 @@ return. Entry and exit timing determine whether a holder takes part in later gro
 
 ### Waterfall
 
-Calculate each fixed fee on the same gross accrual. Subtract the fixed fees, cap the remaining fee base at the smaller of remaining accrual and assets remaining above the holder target (target value per share times supply, in asset units), then apply the excess rate.
+Each fixed fee uses the same gross accrual and includes that recipient's carried remainder. If the
+fixed fees exceed accrual, apportion the accrual by largest remainder and carry unpaid units forward.
+After fixed fees, apply the excess rate to the smaller of remaining accrual and assets above the
+holder target (target value per share times supply, in asset units). The excess fee uses its own
+carried remainder. Total fees cannot exceed gross accrual.
 [Fee calculation](../../../src/earn/core/EarnFeeMath.sol) · [Rounding, allocation and cap tests](../../../test/earn/core/EarnFeeMathFuzz.t.sol).
 
 ## High-water mark and target
