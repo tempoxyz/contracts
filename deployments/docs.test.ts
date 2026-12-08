@@ -54,12 +54,15 @@ function broken(from: string, target: string, fromRoot = false) {
   return undefined
 }
 
-// Link destinations can resolve even when the displayed paths are too stale to copy.
-function brokenPathLabels(file: string, line: string) {
+// Capture a path-shaped code label, if present, along with its destination.
+function brokenInlineLinks(file: string, line: string) {
+  const links = /(?:\[`([\w.-]+\/[\w./-]*)`)?\]\(([^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\)/g
   const problems: string[] = []
-  for (const [, label, target] of line.matchAll(/\[`([\w.-]+\/[\w./-]*)`\]\(([^)\s]+)\)/g)) {
-    if (/^(https?:|mailto:)/.test(target!)) continue
-    if (broken(file, label!, true) && broken(file, label!))
+  for (const [, label, target] of line.matchAll(links)) {
+    if (!target || /^(https?:|mailto:)/.test(target)) continue
+    const problem = broken(file, target)
+    if (problem) problems.push(problem)
+    if (label && !target.startsWith('#') && broken(file, label, true) && broken(file, label))
       problems.push(`displayed path ${label} does not exist`)
   }
   return problems
@@ -69,12 +72,29 @@ test('a renamed top-level directory cannot hide a stale path label', () => {
   const from = 'docs/README.md'
   const missing = 'removed-directory/EarnFactory.sol'
   const file = 'src/earn/core/EarnFactory.sol'
-  expect(brokenPathLabels(from, `[\`${missing}\`](../${file})`)).toEqual([
+  expect(brokenInlineLinks(from, `[\`${missing}\`](../${file})`)).toEqual([
     `displayed path ${missing} does not exist`,
   ])
   for (const label of [file, `../${file}`])
-    expect(brokenPathLabels(from, `[\`${label}\`](../${file})`)).toEqual([])
-  expect(brokenPathLabels(from, `[\`${missing}\`](https://example.com/)`)).toEqual([])
+    expect(brokenInlineLinks(from, `[\`${label}\`](../${file})`)).toEqual([])
+  expect(brokenInlineLinks(from, `[\`${missing}\`](https://example.com/)`)).toEqual([])
+})
+
+test('a link title does not hide a stale displayed path', () => {
+  const label = 'src/earn/core/EarnFactory-old.sol'
+  expect(
+    brokenInlineLinks(
+      'docs/README.md',
+      `[\`${label}\`](../src/earn/core/EarnFactory.sol "Factory")`,
+    ),
+  ).toEqual([`displayed path ${label} does not exist`])
+})
+
+test('fragment links may label sections with slash-delimited terms', () => {
+  expect(brokenInlineLinks('docs/README.md', '[`HTTP/HTTPS`](#domains)')).toEqual([])
+  expect(brokenInlineLinks('docs/README.md', '[`HTTP/HTTPS`](#missing)')).toEqual([
+    '#missing has no #missing',
+  ])
 })
 
 test('local documentation links and anchors resolve', () => {
@@ -105,9 +125,7 @@ test('local documentation links and anchors resolve', () => {
         }
         if (/^\s*(```|~~~)/.test(line)) fence = !fence
         if (fence) return
-        for (const [, target] of line.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g))
-          if (target && !/^(https?:|mailto:)/.test(target)) report(broken(file, target))
-        for (const problem of brokenPathLabels(file, line)) report(problem)
+        for (const problem of brokenInlineLinks(file, line)) report(problem)
         for (const [, target] of line.matchAll(/\b(?:src|srcset|href)="([^"#][^"]*)"/g))
           if (!/^https?:/.test(target!)) report(broken(file, target!))
       })
