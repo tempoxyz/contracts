@@ -307,9 +307,9 @@ test('guides run package scripts that exist', () => {
 
 test('guides select Foundry profiles that exist', () => {
   const profiles = new Set(
-    [...readFileSync(join(root, 'foundry.toml'), 'utf8').matchAll(/^\[profile\.([\w-]+)[.\]]/gm)].map(
-      ([, name]) => name!,
-    ),
+    [
+      ...readFileSync(join(root, 'foundry.toml'), 'utf8').matchAll(/^\[profile\.([\w-]+)[.\]]/gm),
+    ].map(([, name]) => name!),
   )
   const missing = guides.flatMap((file) =>
     [...readFileSync(join(root, file), 'utf8').matchAll(/FOUNDRY_PROFILE=([\w-]+)/g)]
