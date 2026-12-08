@@ -29,9 +29,17 @@ override the base asset's or venue's restrictions.
 
 ## Required members
 
+On a protected stack, keep the EarnVault, EarnFees, and every current fee recipient on the whitelist.
+Include the endpoints for each deployed module:
+
+- **Rewards:** the Merkle distributor and its treasury.
+- **Zone routing:** each router, its Zone's Portal, Messenger, active sequencers and Outbox, plus the
+  [mode's spenders when the route is intended to move EarnShare](../../zone/zone-router.md#deployment).
+- **Cards:** the stack's CardSpender and its payout target.
+
+[Hosted acceptance](../../../e2e/harness/validate.ts) checks the addresses returned by
+[`requiredAccessMembers`](../../../deployments/modules/earn/access-policy/membership.ts).
 A whitelist is shared state: removing an address from one stack can strand a claim in another.
-[Membership and removal checks](../../../deployments/modules/earn/access-policy/membership.ts) derive protocol principals and open-claim receivers;
-[membership tests](../../../deployments/modules/earn/access-policy/membership.test.ts) cover shared policies.
 
 ## Deployment and operations
 

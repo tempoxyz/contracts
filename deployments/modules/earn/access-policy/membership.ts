@@ -101,11 +101,7 @@ export async function readAccessStatus(client: ReadClient, deployment: EarnStack
   return { eligible }
 }
 
-/**
- * Every protocol address that moves EarnShare or the asset and so must stay on a protected
- * EarnShare's whitelist: the core contracts, each deployed step-created access member with the
- * principals it reads onchain, every capability's live principals, the owner, and the fee recipient.
- */
+/** Addresses the deployed stack needs on its whitelist, read from the current fee configuration and modules. */
 export async function requiredAccessMembers(client: ReadClient, deployment: EarnStack) {
   const contracts = accessMemberContracts.flatMap(({ output, member }) => {
     const address = stackAddress(deployment, output)
