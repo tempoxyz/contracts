@@ -329,7 +329,7 @@ ones, the report is fresh, and the queued E2E case passes. For a queued release 
 ## Tests
 
 - Foundry, under [`test/earn/engines/veda/`](../../../test/earn/engines/veda/), including [`VedaEngineFork.t.sol`](../../../test/earn/engines/veda/VedaEngineFork.t.sol)
-  ([mainnet fork](../../development/README.md#mainnet-fork)). Rate mutation, periphery rotation, and
+  ([mainnet fork](../../../.github/workflows/mainnet-fork.yml)). Rate mutation, periphery rotation, and
   deficit funding are covered only here.
 - E2E: [`e2e/modules/veda`](../../../e2e/modules/veda/module.ts), and the `veda` local variant.
 - Unit: [`veda-inspection.test.ts`](../../../deployments/modules/earn/engines/veda-inspection.test.ts).

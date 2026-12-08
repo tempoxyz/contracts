@@ -5,7 +5,7 @@ Zone), in stablecoin or in Tempo Earn shares, for each card provider. Two provid
 [Bridge](bridge/README.md), on its spender factory and clones, and [Rain](rain/README.md), on its
 collateral contracts. Both providers' contracts are used as they are.
 
-The `spend` domain sits in the repository's one Foundry project beside [Earn](../earn/overview.md)
+The `spend` domain sits in the repository's one Foundry project beside [Earn](../earn/architecture/system.md)
 and the [Zone router](../zone/README.md). It imports Earn from [`src/earn/`](../../src/earn/) and the
 Zone router from [`src/zone/`](../../src/zone/) by relative path rather than copies.
 

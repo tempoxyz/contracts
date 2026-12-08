@@ -159,7 +159,7 @@ describe('plan', () => {
     expect(run(['src/earn/Lib.sol'])).toEqual(['B', 'S'])
     expect(run(['test/spend/X.t.sol'])).toEqual(['A', 'B', 'S'])
     expect(run(['test/earn/X.t.sol'])).toEqual(['A'])
-    expect(run(['docs/README.md'])).toEqual([])
+    expect(run(['docs/audits.md'])).toEqual([])
   })
 
   test('selects through the helpers outside src/ that a suite imports', () => {

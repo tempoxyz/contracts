@@ -73,5 +73,5 @@ in CI. Keep fixture-only addresses in the fixture record, not the production pro
 ### Related pages
 
 Per-holder moves into and between stacks are in
-[existing vault migration](../modules/migration.md). Venue review and launch checks are in the
+[existing vault migration](../../../e2e/modules/zone/migration.ts). Venue review and launch checks are in the
 [production readiness checklist](../architecture/security-and-privacy.md#production-readiness-checklist).

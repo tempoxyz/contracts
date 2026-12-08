@@ -201,7 +201,7 @@ deployed a fixture on that L1, such as a key derived per workflow run; the deplo
 the stack's TIP-403 whitelist. `--eligible-account` is the one account the caller drives: it joins
 that whitelist and receives the revenue share, and when the Portal enforces access it must already
 hold the `Account` role. A relative `--out` resolves from the directory the command starts in. The
-checkout needs what a local run needs ([development](../development/README.md)).
+checkout needs what a local run needs ([contributing](../../CONTRIBUTING.md)).
 
 After deploying, it writes one file per value to `--out`, each holding the bare value without a
 trailing newline, named in `outputFiles` of [`localnet/src/devnet.ts`](../../localnet/src/devnet.ts).

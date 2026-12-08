@@ -187,7 +187,7 @@ Every token that crosses the Zone boundary must be enabled on the source Portal:
 and the EarnShare (a newly deployed EarnShare is not enabled automatically). With a conversion pool
 the vault asset never crosses the boundary; for a same-asset router it is the private asset. Public
 transfers, Portal refunds, and EarnShare movements are enforced by TIP-403; a protected EarnShare's
-required Zone members are listed in [access policy](access.md#required-members).
+required Zone members are listed in [access policy](../../../deployments/modules/earn/access-policy/membership.ts).
 
 Hosted Portals may also enforce account admission and callback-gateway registration. These are
 Zone-administrator permissions separate from token enablement and TIP-403 membership, and

@@ -18,8 +18,8 @@ import {
  * The `solar-verify` regression guard: runs Solar's deductive verifier over every contract with
  * formal specifications, one function per process, and compares each function's result with the
  * committed baseline, so a proof that passes today keeps passing. `update` rewrites the baseline,
- * `check` compares with it, and `plan` selects the contracts a change can affect. The development
- * guide documents the workflow (docs/development/README.md#formal-specifications).
+ * `check` compares with it, and `plan` selects the contracts a change can affect
+ * (`pnpm solar-verify --help`).
  */
 
 export const root = fileURLToPath(new URL('../../', import.meta.url))

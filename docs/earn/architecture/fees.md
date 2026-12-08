@@ -1,7 +1,7 @@
 # Earn fees
 
 Earn charges fees on growth, not principal. At a checkpoint the vault measures growth since the last settled value (its high-water mark) and mints any fee shares to EarnFees. An asynchronous redemption can outlive the current fee configuration, so a request made with active fees and a fresh valuation records the terms for later settlement.
-Function signatures are in the [contract reference](../reference/contracts.md#earnfees), transaction
+Function signatures are in the [contract reference](../../../src/interfaces/earn/IEarnFees.sol), transaction
 order in [fee accrual and claim](flows.md#fee-accrual-and-claim), and trust assumptions in
 [security and privacy](security-and-privacy.md).
 

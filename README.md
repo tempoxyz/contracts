@@ -24,7 +24,7 @@ deployment lifecycle, local Tempo L1 and Zone, E2E harness, and CI.
 
 | Domain                   | What it is                                                                                                  |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| [src/earn/](src/earn/)   | [Tempo Earn](docs/earn/overview.md): vault-backed stablecoin yield, the EarnVault and EarnShare             |
+| [src/earn/](src/earn/)   | [Tempo Earn](docs/earn/architecture/system.md): vault-backed stablecoin yield, the EarnVault and EarnShare  |
 | [src/zone/](src/zone/)   | [Zone router](docs/zone/README.md): Zone withdrawal callbacks for Earn and spends, its factory and spenders |
 | [src/spend/](src/spend/) | [Card spend](docs/spend/README.md): provider-agnostic contracts and each card provider's (Bridge, Rain)     |
 
@@ -51,9 +51,7 @@ pnpm deps     # pinned Solidity dependencies and the solar compiler
 pnpm verify
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers per-area commands and pull requests,
-[development](docs/development/README.md) owns the toolchain, checks, and CI, and the
-[documentation index](docs/README.md) names the canonical page for every topic.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers commands, checks, and pull requests.
 
 ## Add a domain
 

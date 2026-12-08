@@ -2,7 +2,7 @@
 
 This runbook owns what is deployed on hosted networks, how a network is added, and hosted
 troubleshooting. TIP-403 membership commands are in
-[access policy](../earn/modules/access.md#deployment-and-operations), and E2E in
+[access policy](../../deployments/modules/earn/access-policy/index.ts), and E2E in
 [E2E environments](e2e-environments.md).
 
 A profile's `deployment.json` is authoritative; do not infer

@@ -4,7 +4,7 @@ This runbook owns the shared deployment lifecycle: the `pnpm earn` commands, the
 verification, authority handoffs, and the [releases](#releases) of every shared contract
 (`pnpm release`). The authored profile JSON is in
 [deployment profiles](../../profiles/README.md), each capability's own steps in its
-[module page](../earn/README.md#capability-modules), engine installation in
+[module page](../earn/modules/), engine installation in
 [yield engines](../earn/integrations/engines.md#installation), and package exports in the
 [deployment package reference](../../deployments/README.md).
 
@@ -30,7 +30,7 @@ calls to distinguish actions the configured signer can perform from handoffs; `s
 local record or pending state without contacting the chain. Use `--watch` on `deploy` to wait for an
 external authority, or [verify](#rechecking-deployed-profiles) to recheck a completed deployment.
 For historical deployments, see [reviewed release identities](#releases); for policy membership,
-see [access operations](../earn/modules/access.md#deployment-and-operations).
+see [access operations](../../deployments/modules/earn/access-policy/index.ts).
 
 Every command loads only the ignored `.env.<profile-id>` beside the `profiles/` directory that holds
 the profile (the repository root for this repository's own;
@@ -332,7 +332,7 @@ Neither runs on a schedule; the [live-state check](#live-state-check) does.
 
 `pnpm live-state` ([`deployments/core/live.ts`](../../deployments/core/live.ts)) checks with read-only calls
 that each hosted network still runs what this checkout records, and exits 1 when any check fails.
-The [Live state workflow](../development/README.md#continuous-integration) runs it nightly on every
+The [Live state workflow](../../.github/workflows/live-state.yml) runs it nightly on every
 hosted network, with no key or secret. For each network it checks:
 
 - the RPC's chain ID, and each record's genesis hash;

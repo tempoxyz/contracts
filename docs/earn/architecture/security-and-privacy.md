@@ -97,7 +97,7 @@ Merkle root publisher are specified in [rewards](../modules/rewards.md).
 
 The external TIP-403 policy administrator controls eligibility, not issuance or backing. Its
 authority, the protocol members it must preserve, and the base-asset policy boundary are specified
-in [access policy](../modules/access.md).
+in [access policy](../../../deployments/modules/earn/access-policy/).
 
 ## Accounting protections
 
@@ -193,8 +193,7 @@ A stale expiring valuation suppresses fee crystallization without blocking exits
 ### Source ERC-4626 vaults
 
 Earn has no source-vault entrypoint; holders compose their own exit, and each supported source
-requires integration-specific review ([source-vault
-composition](../modules/migration.md#source-vault-composition)).
+requires integration-specific review.
 
 ### Permissionless contributions
 
