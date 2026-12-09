@@ -24,6 +24,7 @@ export {
   envPrivateKey,
   rpcConfiguration,
   rpcTransport,
+  zoneTransport,
 } from './chain/runtime.js'
 export { verifyContractSource } from './core/verify.js'
 export { planRelease, predictRelease } from './core/release.js'

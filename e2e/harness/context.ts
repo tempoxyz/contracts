@@ -1,8 +1,8 @@
 import { configuredTempoChain, type EarnStack } from '@tempoxyz/contracts/deployments/operations'
-import { configuredRpcTransport } from '@tempoxyz/contracts/deployments/node'
+import { configuredRpcTransport, zoneTransport } from '@tempoxyz/contracts/deployments/node'
 import { http, zeroAddress, type Account, type Address, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
-import { createClient, Store, Transport } from 'viem/tempo'
+import { createClient, Store } from 'viem/tempo'
 import type { StablecoinFixture } from '../fixtures/profile-fixture.js'
 import { configuredZoneChain, type E2eEnvironmentDefinition } from './environments.js'
 import { createTimings } from './support/timings.js'
@@ -27,14 +27,6 @@ export function createDeploymentPublicClient(
 }
 
 export type DeploymentPublicClient = ReturnType<typeof createDeploymentPublicClient>
-
-/** Uses Tempo API's trusted API-key path; direct RPCs retain caller-token isolation. */
-function createZoneTransport(url: string, options: Transport.HttpConfig) {
-  const headers = new Headers(options.fetchOptions?.headers)
-  if (!headers.get('tempo-api-key')?.trim()) return Transport.http(url, options)
-  const { store: _store, ...config } = options
-  return http(url, config)
-}
 
 type E2eProgressStage = 'INPUT' | 'ZONE' | 'L1' | 'RETURN' | 'CHECK' | 'CLEANUP'
 
@@ -84,7 +76,7 @@ export function createE2eContext(options: createE2eContext.Options) {
     const client = createClient({
       account,
       chain: zoneChain,
-      transport: createZoneTransport(zone.rpcUrl, {
+      transport: zoneTransport(zone.rpcUrl, {
         fetchOptions: { headers: zoneHeaders },
         timeout: 10_000,
         store,
@@ -95,7 +87,7 @@ export function createE2eContext(options: createE2eContext.Options) {
       ? createClient({
           account,
           chain: zoneChain,
-          transport: createZoneTransport(options.zoneSubmissionRpcUrl, {
+          transport: zoneTransport(options.zoneSubmissionRpcUrl, {
             timeout: 10_000,
             store,
           }),
@@ -129,7 +121,7 @@ export function createE2eContext(options: createE2eContext.Options) {
       chain: zoneChain,
       transport: options.localZoneProofRpcUrl
         ? http(options.localZoneProofRpcUrl, { timeout: 10_000 })
-        : createZoneTransport(zone.rpcUrl, {
+        : zoneTransport(zone.rpcUrl, {
             fetchOptions: { headers: zoneHeaders },
             timeout: 10_000,
             store: actors.user.zone!.store,
@@ -155,7 +147,7 @@ export function createE2eContext(options: createE2eContext.Options) {
       ? createClient({
           account: zeroAddress,
           chain: zoneChain,
-          transport: createZoneTransport(options.zoneSubmissionRpcUrl ?? zone.rpcUrl, {
+          transport: zoneTransport(options.zoneSubmissionRpcUrl ?? zone.rpcUrl, {
             fetchOptions: { headers: zoneHeaders },
             timeout: 10_000,
             store: actors.user.zone!.store,

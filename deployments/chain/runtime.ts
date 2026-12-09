@@ -1,10 +1,12 @@
 import {
   createPublicClient,
   http,
+  ResourceNotFoundRpcError,
   type Hex,
   type HttpTransportConfig,
   type PublicClient,
 } from 'viem'
+import { Transport as TempoTransport } from 'viem/tempo'
 
 /**
  * HTTP transport for lifecycle RPC clients. Hosted public RPCs enforce short burst limits, and
@@ -16,13 +18,57 @@ export function rpcTransport(url: string | undefined, config: HttpTransportConfi
   const headers = new Headers(config.fetchOptions?.headers)
   if (rpc.headers && !headers.has('Authorization'))
     headers.set('Authorization', rpc.headers.Authorization)
-  return http(rpc.url, {
-    retryCount: 6,
-    retryDelay: 250,
+  return http(
+    rpc.url,
+    retryUnimportedBlocks({
+      retryCount: 6,
+      retryDelay: 250,
+      ...config,
+      // viem merges headers by object spread, so a Headers instance would silently lose every entry.
+      fetchOptions: { ...config.fetchOptions, headers: Object.fromEntries(headers) },
+    }),
+  )
+}
+
+/**
+ * HTTP transport for Zone RPCs. Tempo API endpoints authenticate with `tempo-api-key` and take no
+ * Zone authorization, so they use a plain HTTP transport.
+ */
+export function zoneTransport(url: string, config: TempoTransport.HttpConfig = {}) {
+  if (!new Headers(config.fetchOptions?.headers).get('tempo-api-key')?.trim())
+    return TempoTransport.http(url, retryUnimportedBlocks(config))
+  const { store: _store, ...httpConfig } = config
+  return http(url, retryUnimportedBlocks(httpConfig))
+}
+
+/**
+ * Reports `-32001` as a 503 so viem's retry loop handles it: a load-balanced node may not have
+ * imported a block another node reported yet. Only the first chunk is parsed, so viem's body size
+ * limit still bounds larger responses.
+ */
+function retryUnimportedBlocks<config extends HttpTransportConfig>(config: config): config {
+  const fetchFn = config.fetchFn ?? fetch
+  return {
     ...config,
-    // viem merges headers by object spread, so a Headers instance would silently lose every entry.
-    fetchOptions: { ...config.fetchOptions, headers: Object.fromEntries(headers) },
-  })
+    fetchFn: async (input, init) => {
+      const response = await fetchFn(input, init)
+      const reader = response.ok ? response.clone().body?.getReader() : undefined
+      if (!reader) return response
+      const { value } = await reader.read()
+      // A tee'd branch's cancel settles only once the other branch is consumed too.
+      void reader.cancel()
+      if (!value) return response
+      const text = new TextDecoder().decode(value)
+      try {
+        if (JSON.parse(text).error?.code !== ResourceNotFoundRpcError.code) return response
+      } catch {
+        return response
+      }
+      void response.body?.cancel()
+      // No headers: the 200's Retry-After would otherwise override viem's backoff.
+      return new Response(text, { status: 503 })
+    },
+  }
 }
 
 const clients = new Map<string, PublicClient>()
