@@ -8,6 +8,7 @@ import {
   type PublicClient,
   type Transport,
 } from 'viem'
+import { Transport as TempoTransport } from 'viem/tempo'
 
 /**
  * HTTP transport for lifecycle RPC clients. Hosted public RPCs enforce short burst limits, and
@@ -29,10 +30,19 @@ export function rpcTransport(url: string | undefined, config: HttpTransportConfi
   return retryUnimportedBlocks(transport)
 }
 
+/**
+ * HTTP transport for Zone RPCs. Tempo API endpoints authenticate with `tempo-api-key` and take no
+ * Zone authorization, so they use a plain HTTP transport.
+ */
+export function zoneTransport(url: string, config: TempoTransport.HttpConfig = {}) {
+  if (!new Headers(config.fetchOptions?.headers).get('tempo-api-key')?.trim())
+    return retryUnimportedBlocks(TempoTransport.http(url, config))
+  const { store: _store, ...httpConfig } = config
+  return retryUnimportedBlocks(http(url, httpConfig))
+}
+
 /** Retries `-32001`: a load-balanced node may not have imported a block another node reported yet. */
-export function retryUnimportedBlocks<transport extends Transport>(
-  transport: transport,
-): transport {
+function retryUnimportedBlocks<transport extends Transport>(transport: transport): transport {
   return ((parameters) => {
     const configured = transport(parameters)
     const { retryCount, retryDelay = 0 } = configured.config

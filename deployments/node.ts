@@ -22,9 +22,9 @@ export { deploymentAddressKeysForProfile, type EarnDeploymentRecord } from './co
 export {
   configuredRpcTransport,
   envPrivateKey,
-  retryUnimportedBlocks,
   rpcConfiguration,
   rpcTransport,
+  zoneTransport,
 } from './chain/runtime.js'
 export { verifyContractSource } from './core/verify.js'
 export { planRelease, predictRelease } from './core/release.js'

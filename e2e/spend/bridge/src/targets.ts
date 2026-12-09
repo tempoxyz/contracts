@@ -34,8 +34,8 @@ import { sendSpenderAbi, zoneRouterAbi, zoneRouterFactoryAbi } from '@tempoxyz/c
 import {
   guardedTransactionRequest,
   loadEarnProfileBundle,
-  retryUnimportedBlocks,
   rpcTransport,
+  zoneTransport,
 } from '@tempoxyz/contracts/deployments/node'
 import { createClient as createTempoClient, Store, http as zoneHttp } from 'viem/tempo'
 import { tempoModerato } from 'viem/tempo/chains'
@@ -855,19 +855,17 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
       `Zone ${moderato.zone.id} portal ${portal} is not registered with the Zone factory`,
     )
   const zoneUrl = tempoApiRpcUrl(moderato.zone.chainId)
-  const zoneTransport = retryUnimportedBlocks(
-    http(zoneUrl, {
-      fetchOptions: { headers: { 'tempo-api-key': apiKey } },
-      timeout: 60_000,
-    }),
-  )
+  const hostedZoneTransport = zoneTransport(zoneUrl, {
+    fetchOptions: { headers: { 'tempo-api-key': apiKey } },
+    timeout: 60_000,
+  })
   const hostedZoneChain = zoneChain(
     moderato.zone.chainId,
     zoneUrl,
     `Moderato Zone ${moderato.zone.id}`,
     moderato.chainId,
   )
-  const zoneChainId = await publicClient(hostedZoneChain, zoneTransport).getChainId()
+  const zoneChainId = await publicClient(hostedZoneChain, hostedZoneTransport).getChainId()
   if (zoneChainId !== moderato.zone.chainId)
     throw new Error(`Tempo API served Zone chain ${zoneChainId}, not ${moderato.zone.chainId}`)
   step(3, `Moderato Zone ${moderato.zone.id} through Tempo API, portal ${portal}`)
@@ -1065,7 +1063,7 @@ export async function hosted(step: Step, options: { admit: boolean }): Promise<P
     // Tempo API's key authorizes the whole route, as Tempo Earn's hosted runs use it,
     // so no per-account authorization token is signed.
     async zoneClient(account) {
-      return walletClient(hostedZoneChain, zoneTransport, account)
+      return walletClient(hostedZoneChain, hostedZoneTransport, account)
     },
     async close() {},
   }
