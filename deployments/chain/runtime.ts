@@ -64,7 +64,8 @@ function retryUnimportedBlocks<config extends HttpTransportConfig>(config: confi
       } catch {
         return response
       }
-      return new Response(text, { status: 503, headers: response.headers })
+      // No headers: the 200's Retry-After would otherwise override viem's backoff.
+      return new Response(text, { status: 503 })
     },
   }
 }
