@@ -29,11 +29,7 @@ export function rpcTransport(url: string | undefined, config: HttpTransportConfi
   return retryUnimportedBlocks(transport)
 }
 
-/**
- * A load-balanced RPC spreads requests across nodes whose heads can differ by a block, so a read
- * pinned to a block one node just reported can reach another that has not imported it yet and fail
- * with `-32001`, which viem does not retry. Retry it with the transport's own backoff.
- */
+/** Retries `-32001`: a load-balanced node may not have imported a block another node reported yet. */
 function retryUnimportedBlocks(transport: HttpTransport): HttpTransport {
   return (parameters) => {
     const configured = transport(parameters)
@@ -41,7 +37,6 @@ function retryUnimportedBlocks(transport: HttpTransport): HttpTransport {
     const request: typeof configured.request = (args, options) =>
       withRetry(() => configured.request(args, options), {
         retryCount,
-        // Same exponential backoff viem applies to the errors it retries.
         delay: ({ count }) => ~~(1 << count) * retryDelay,
         shouldRetry: ({ error }) =>
           (error as { code?: unknown }).code === ResourceNotFoundRpcError.code,
