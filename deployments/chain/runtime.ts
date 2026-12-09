@@ -2,6 +2,7 @@ import {
   createPublicClient,
   http,
   ResourceNotFoundRpcError,
+  withRetry,
   type Hex,
   type HttpTransport,
   type HttpTransportConfig,
@@ -25,28 +26,26 @@ export function rpcTransport(url: string | undefined, config: HttpTransportConfi
     // viem merges headers by object spread, so a Headers instance would silently lose every entry.
     fetchOptions: { ...config.fetchOptions, headers: Object.fromEntries(headers) },
   })
-  return config.retryCount === 0 ? transport : retryUnimportedBlocks(transport)
+  return retryUnimportedBlocks(transport)
 }
 
 /**
  * A load-balanced RPC spreads requests across nodes whose heads can differ by a block, so a read
  * pinned to a block one node just reported can reach another that has not imported it yet and fail
- * with `-32001`, which viem does not retry. Retry it a few times, about a block apart.
+ * with `-32001`, which viem does not retry. Retry it with the transport's own backoff.
  */
 function retryUnimportedBlocks(transport: HttpTransport): HttpTransport {
   return (parameters) => {
     const configured = transport(parameters)
-    const request: typeof configured.request = async (args, options) => {
-      for (let attempt = 1; ; attempt++) {
-        try {
-          return await configured.request(args, options)
-        } catch (error) {
-          const code = (error as { code?: unknown }).code
-          if (attempt > 4 || code !== ResourceNotFoundRpcError.code) throw error
-          await new Promise((resolve) => setTimeout(resolve, 250 * attempt))
-        }
-      }
-    }
+    const { retryCount, retryDelay = 0 } = configured.config
+    const request: typeof configured.request = (args, options) =>
+      withRetry(() => configured.request(args, options), {
+        retryCount,
+        // Same exponential backoff viem applies to the errors it retries.
+        delay: ({ count }) => ~~(1 << count) * retryDelay,
+        shouldRetry: ({ error }) =>
+          (error as { code?: unknown }).code === ResourceNotFoundRpcError.code,
+      })
     return { ...configured, request }
   }
 }
