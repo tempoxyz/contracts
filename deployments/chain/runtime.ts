@@ -49,8 +49,9 @@ function retryUnimportedBlocks<transport extends Transport>(transport: transport
     const { retryCount, retryDelay = 0 } = configured.config
     const request: typeof configured.request = (args, options) =>
       withRetry(() => configured.request(args, options), {
-        retryCount,
-        delay: ({ count }) => ~~(1 << count) * retryDelay,
+        retryCount: options?.retryCount ?? retryCount,
+        delay: ({ count }) => ~~(1 << count) * (options?.retryDelay ?? retryDelay),
+        signal: options?.signal,
         // viem already retries non-2xx responses by status.
         shouldRetry: ({ error }) =>
           (error as { code?: unknown }).code === ResourceNotFoundRpcError.code &&
