@@ -137,4 +137,36 @@ describe('RPC headers on the wire', () => {
       )
     }
   })
+
+  test('retries a read pinned to a block the serving node has not imported yet', async () => {
+    let requests = 0
+    const server = createServer((_request, response) => {
+      requests++
+      response.setHeader('content-type', 'application/json')
+      response.end(
+        JSON.stringify(
+          requests <= 2
+            ? { jsonrpc: '2.0', id: 1, error: { code: -32001, message: 'header not found' } }
+            : { jsonrpc: '2.0', id: 1, result: '0x' },
+        ),
+      )
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Missing local RPC address')
+      const client = createPublicClient({
+        transport: rpcTransport(`http://127.0.0.1:${address.port}`),
+      })
+      await expect(
+        client.call({ to: '0x0000000000000000000000000000000000000001', blockNumber: 1n }),
+      ).resolves.toEqual({ data: undefined })
+      expect(requests).toBe(3)
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      )
+    }
+  })
 })

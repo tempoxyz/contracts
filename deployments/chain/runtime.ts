@@ -1,7 +1,9 @@
 import {
   createPublicClient,
   http,
+  ResourceNotFoundRpcError,
   type Hex,
+  type HttpTransport,
   type HttpTransportConfig,
   type PublicClient,
 } from 'viem'
@@ -16,13 +18,37 @@ export function rpcTransport(url: string | undefined, config: HttpTransportConfi
   const headers = new Headers(config.fetchOptions?.headers)
   if (rpc.headers && !headers.has('Authorization'))
     headers.set('Authorization', rpc.headers.Authorization)
-  return http(rpc.url, {
+  const transport = http(rpc.url, {
     retryCount: 6,
     retryDelay: 250,
     ...config,
     // viem merges headers by object spread, so a Headers instance would silently lose every entry.
     fetchOptions: { ...config.fetchOptions, headers: Object.fromEntries(headers) },
   })
+  return config.retryCount === 0 ? transport : retryUnimportedBlocks(transport)
+}
+
+/**
+ * A load-balanced RPC spreads requests across nodes whose heads can differ by a block, so a read
+ * pinned to a block one node just reported can reach another that has not imported it yet and fail
+ * with `-32001`, which viem does not retry. Retry it a few times, about a block apart.
+ */
+function retryUnimportedBlocks(transport: HttpTransport): HttpTransport {
+  return (parameters) => {
+    const configured = transport(parameters)
+    const request: typeof configured.request = async (args, options) => {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await configured.request(args, options)
+        } catch (error) {
+          const code = (error as { code?: unknown }).code
+          if (attempt > 4 || code !== ResourceNotFoundRpcError.code) throw error
+          await new Promise((resolve) => setTimeout(resolve, 250 * attempt))
+        }
+      }
+    }
+    return { ...configured, request }
+  }
 }
 
 const clients = new Map<string, PublicClient>()
