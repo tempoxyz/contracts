@@ -43,7 +43,8 @@ export function zoneTransport(url: string, config: TempoTransport.HttpConfig = {
 
 /**
  * Reports `-32001` as a 503 so viem's retry loop handles it: a load-balanced node may not have
- * imported a block another node reported yet.
+ * imported a block another node reported yet. Only the first chunk is parsed, so viem's body size
+ * limit still bounds larger responses.
  */
 function retryUnimportedBlocks<config extends HttpTransportConfig>(config: config): config {
   const fetchFn = config.fetchFn ?? fetch
@@ -51,13 +52,19 @@ function retryUnimportedBlocks<config extends HttpTransportConfig>(config: confi
     ...config,
     fetchFn: async (input, init) => {
       const response = await fetchFn(input, init)
-      if (!response.ok) return response
-      const body = await response
-        .clone()
-        .json()
-        .catch(() => undefined)
-      if (body?.error?.code !== ResourceNotFoundRpcError.code) return response
-      return new Response(JSON.stringify(body), { status: 503, headers: response.headers })
+      const reader = response.ok ? response.clone().body?.getReader() : undefined
+      if (!reader) return response
+      const { value } = await reader.read()
+      // A tee'd branch's cancel settles only once the other branch is consumed too.
+      void reader.cancel()
+      if (!value) return response
+      const text = new TextDecoder().decode(value)
+      try {
+        if (JSON.parse(text).error?.code !== ResourceNotFoundRpcError.code) return response
+      } catch {
+        return response
+      }
+      return new Response(text, { status: 503, headers: response.headers })
     },
   }
 }
