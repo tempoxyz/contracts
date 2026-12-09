@@ -1,5 +1,5 @@
 import { configuredTempoChain, type EarnStack } from '@tempoxyz/contracts/deployments/operations'
-import { configuredRpcTransport } from '@tempoxyz/contracts/deployments/node'
+import { configuredRpcTransport, retryUnimportedBlocks } from '@tempoxyz/contracts/deployments/node'
 import { http, zeroAddress, type Account, type Address, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { createClient, Store, Transport } from 'viem/tempo'
@@ -31,9 +31,10 @@ export type DeploymentPublicClient = ReturnType<typeof createDeploymentPublicCli
 /** Uses Tempo API's trusted API-key path; direct RPCs retain caller-token isolation. */
 function createZoneTransport(url: string, options: Transport.HttpConfig) {
   const headers = new Headers(options.fetchOptions?.headers)
-  if (!headers.get('tempo-api-key')?.trim()) return Transport.http(url, options)
+  if (!headers.get('tempo-api-key')?.trim())
+    return retryUnimportedBlocks(Transport.http(url, options))
   const { store: _store, ...config } = options
-  return http(url, config)
+  return retryUnimportedBlocks(http(url, config))
 }
 
 type E2eProgressStage = 'INPUT' | 'ZONE' | 'L1' | 'RETURN' | 'CHECK' | 'CLEANUP'

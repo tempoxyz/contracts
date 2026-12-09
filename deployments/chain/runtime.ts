@@ -4,9 +4,9 @@ import {
   ResourceNotFoundRpcError,
   withRetry,
   type Hex,
-  type HttpTransport,
   type HttpTransportConfig,
   type PublicClient,
+  type Transport,
 } from 'viem'
 
 /**
@@ -30,8 +30,10 @@ export function rpcTransport(url: string | undefined, config: HttpTransportConfi
 }
 
 /** Retries `-32001`: a load-balanced node may not have imported a block another node reported yet. */
-function retryUnimportedBlocks(transport: HttpTransport): HttpTransport {
-  return (parameters) => {
+export function retryUnimportedBlocks<transport extends Transport>(
+  transport: transport,
+): transport {
+  return ((parameters) => {
     const configured = transport(parameters)
     const { retryCount, retryDelay = 0 } = configured.config
     const request: typeof configured.request = (args, options) =>
@@ -42,7 +44,7 @@ function retryUnimportedBlocks(transport: HttpTransport): HttpTransport {
           (error as { code?: unknown }).code === ResourceNotFoundRpcError.code,
       })
     return { ...configured, request }
-  }
+  }) as transport
 }
 
 const clients = new Map<string, PublicClient>()
