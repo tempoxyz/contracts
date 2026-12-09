@@ -54,7 +54,9 @@ function retryUnimportedBlocks<transport extends Transport>(transport: transport
         // viem already retries non-2xx responses by status.
         shouldRetry: ({ error }) =>
           (error as { code?: unknown }).code === ResourceNotFoundRpcError.code &&
-          !(error as BaseError).walk((cause) => (cause as { status?: number }).status !== undefined),
+          !(error as BaseError).walk(
+            (cause) => (cause as { status?: number }).status !== undefined,
+          ),
       })
     return { ...configured, request }
   }) as transport
