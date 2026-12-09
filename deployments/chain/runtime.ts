@@ -1,4 +1,5 @@
 import {
+  type BaseError,
   createPublicClient,
   http,
   ResourceNotFoundRpcError,
@@ -50,8 +51,10 @@ function retryUnimportedBlocks<transport extends Transport>(transport: transport
       withRetry(() => configured.request(args, options), {
         retryCount,
         delay: ({ count }) => ~~(1 << count) * retryDelay,
+        // viem already retries non-2xx responses by status.
         shouldRetry: ({ error }) =>
-          (error as { code?: unknown }).code === ResourceNotFoundRpcError.code,
+          (error as { code?: unknown }).code === ResourceNotFoundRpcError.code &&
+          !(error as BaseError).walk((cause) => (cause as { status?: number }).status !== undefined),
       })
     return { ...configured, request }
   }) as transport
