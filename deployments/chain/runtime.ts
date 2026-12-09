@@ -1,15 +1,10 @@
 import {
-  type BaseError,
   createPublicClient,
   http,
-  HttpRequestError,
   ResourceNotFoundRpcError,
-  RpcRequestError,
-  withRetry,
   type Hex,
   type HttpTransportConfig,
   type PublicClient,
-  type Transport,
 } from 'viem'
 import { Transport as TempoTransport } from 'viem/tempo'
 
@@ -23,14 +18,16 @@ export function rpcTransport(url: string | undefined, config: HttpTransportConfi
   const headers = new Headers(config.fetchOptions?.headers)
   if (rpc.headers && !headers.has('Authorization'))
     headers.set('Authorization', rpc.headers.Authorization)
-  const transport = http(rpc.url, {
-    retryCount: 6,
-    retryDelay: 250,
-    ...config,
-    // viem merges headers by object spread, so a Headers instance would silently lose every entry.
-    fetchOptions: { ...config.fetchOptions, headers: Object.fromEntries(headers) },
-  })
-  return retryUnimportedBlocks(transport)
+  return http(
+    rpc.url,
+    retryUnimportedBlocks({
+      retryCount: 6,
+      retryDelay: 250,
+      ...config,
+      // viem merges headers by object spread, so a Headers instance would silently lose every entry.
+      fetchOptions: { ...config.fetchOptions, headers: Object.fromEntries(headers) },
+    }),
+  )
 }
 
 /**
@@ -39,32 +36,30 @@ export function rpcTransport(url: string | undefined, config: HttpTransportConfi
  */
 export function zoneTransport(url: string, config: TempoTransport.HttpConfig = {}) {
   if (!new Headers(config.fetchOptions?.headers).get('tempo-api-key')?.trim())
-    return retryUnimportedBlocks(TempoTransport.http(url, config))
+    return TempoTransport.http(url, retryUnimportedBlocks(config))
   const { store: _store, ...httpConfig } = config
-  return retryUnimportedBlocks(http(url, httpConfig))
+  return http(url, retryUnimportedBlocks(httpConfig))
 }
 
-/** Retries `-32001`: a load-balanced node may not have imported a block another node reported yet. */
-function retryUnimportedBlocks<transport extends Transport>(transport: transport): transport {
-  return ((parameters) => {
-    const configured = transport(parameters)
-    const { retryCount, retryDelay = 0 } = configured.config
-    const request: typeof configured.request = (args, options) =>
-      withRetry(() => configured.request(args, options), {
-        retryCount: options?.retryCount ?? retryCount,
-        delay: ({ count }) => ~~(1 << count) * (options?.retryDelay ?? retryDelay),
-        signal: options?.signal,
-        // viem already retries non-2xx responses by status.
-        shouldRetry: ({ error }) =>
-          (error as { code?: unknown }).code === ResourceNotFoundRpcError.code &&
-          (
-            (error as BaseError).walk(
-              (cause) => cause instanceof HttpRequestError || cause instanceof RpcRequestError,
-            ) as HttpRequestError | RpcRequestError | null
-          )?.status === undefined,
-      })
-    return { ...configured, request }
-  }) as transport
+/**
+ * Reports `-32001` as a 503 so viem's retry loop handles it: a load-balanced node may not have
+ * imported a block another node reported yet.
+ */
+function retryUnimportedBlocks<config extends HttpTransportConfig>(config: config): config {
+  const fetchFn = config.fetchFn ?? fetch
+  return {
+    ...config,
+    fetchFn: async (input, init) => {
+      const response = await fetchFn(input, init)
+      if (!response.ok) return response
+      const body = await response
+        .clone()
+        .json()
+        .catch(() => undefined)
+      if (body?.error?.code !== ResourceNotFoundRpcError.code) return response
+      return new Response(JSON.stringify(body), { status: 503, headers: response.headers })
+    },
+  }
 }
 
 const clients = new Map<string, PublicClient>()
