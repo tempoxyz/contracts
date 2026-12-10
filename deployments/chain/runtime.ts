@@ -158,15 +158,38 @@ function atBlock(
       }
       if (target.fallback === undefined) return at(target.block)
       // A head one node reported may be missing on the node serving the read; the fallback block
-      // still satisfies the floor.
+      // still satisfies the floor. Other errors, such as an execution revert, describe the head.
       try {
         const result = await at(target.block)
         if (result !== null) return result
-      } catch {}
+      } catch (error) {
+        if (!isMissingBlock(error)) throw error
+      }
       return at(target.fallback)
     }) as typeof resolved.request
     return { ...resolved, request }
   }
+}
+
+/**
+ * Whether `error` says the node lacks the requested block: `-32001`, which
+ * {@link retryUnimportedBlocks} reports as a 503, or a missing header or block message.
+ */
+function isMissingBlock(error: unknown): boolean {
+  for (let cause = error; cause instanceof Object; cause = (cause as { cause?: unknown }).cause) {
+    const { code, status, message } = cause as {
+      code?: unknown
+      status?: unknown
+      message?: unknown
+    }
+    if (code === ResourceNotFoundRpcError.code || status === 503) return true
+    if (
+      typeof message === 'string' &&
+      /header not found|block not found|unknown block/i.test(message)
+    )
+      return true
+  }
+  return false
 }
 
 /** The lifecycle transport of a configured RPC: its credential headers and a 60s request timeout. */

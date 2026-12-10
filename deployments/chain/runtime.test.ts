@@ -244,6 +244,45 @@ describe('reads pinned to a block', () => {
     }
   }, 60_000)
 
+  test('report a revert at the sampled head instead of reading the floor', async () => {
+    const calls: unknown[] = []
+    const server = createServer((request, response) => {
+      let body = ''
+      request.on('data', (chunk) => (body += chunk))
+      request.on('end', () => {
+        const { id, method, params } = JSON.parse(body)
+        response.setHeader('content-type', 'application/json')
+        if (method === 'eth_blockNumber')
+          return response.end(JSON.stringify({ jsonrpc: '2.0', id, result: '0x2b' }))
+        calls.push(params[1])
+        if (params[1] === '0x2b')
+          return response.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id,
+              error: { code: 3, message: 'execution reverted' },
+            }),
+          )
+        response.end(JSON.stringify({ jsonrpc: '2.0', id, result: '0x01' }))
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Missing local RPC address')
+      const url = `http://127.0.0.1:${address.port}`
+      raiseReadFloor(url, 42n)
+      const to = '0x00000000000000000000000000000000000000aa'
+      await expect(rpcClient(url).call({ to, data: '0x' })).rejects.toThrow(/revert/i)
+      expect(calls).not.toContain('0x2a')
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      )
+    }
+  })
+
   test('never read latest before a raised floor', async () => {
     const requests: { method: string; params: unknown[] }[] = []
     let head = '0x10'
