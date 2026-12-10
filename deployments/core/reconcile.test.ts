@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
@@ -54,6 +62,7 @@ const chain = vi.hoisted(() => ({
     }): Promise<{
       transactionHash: Hex
       status: string
+      blockNumber?: bigint
       contractAddress?: `0x${string}` | null
       logs?: TransactionReceipt['logs']
     }> => {
@@ -994,10 +1003,8 @@ describe('release contract steps', () => {
         String(cardsProfile.chainId),
       )
       mkdirSync(broadcast, { recursive: true })
-      writeFileSync(
-        join(broadcast, `${calldata.slice(2, 10)}-latest.json`),
-        JSON.stringify({ transactions: [{ hash: unmined }], receipts: [] }),
-      )
+      const stale = join(broadcast, `${calldata.slice(2, 10)}-latest.json`)
+      writeFileSync(stale, JSON.stringify({ transactions: [{ hash: unmined }], receipts: [] }))
       const action = planEarnDeployment(cardsProfile).find(
         ({ id }) => id === 'deploy-card-provider',
       )!
@@ -1017,8 +1024,12 @@ describe('release contract steps', () => {
           rawGasEstimate: false,
           pending,
           outputPath: foundryOutputPath(root, profilePath),
+          // Forge sent nothing, so the file is as it was before Forge ran.
+          broadcastBefore: statSync(stale).mtimeMs,
         },
       })
+      // The stale broadcast does not pin the post-Forge check to an earlier block.
+      expect(rpcClient).toHaveBeenCalledWith('http://chain.test', undefined)
       expect(recorded.actions['deploy-card-provider']).toMatchObject({
         transactions: [],
         verification: 'chain',
@@ -1176,6 +1187,7 @@ describe('broadcast receipt recovery', () => {
       chain.getTransactionReceipt.mockResolvedValue({
         transactionHash: fixture.hash,
         status: 'success',
+        blockNumber: 9n,
         contractAddress: fixture.controller,
         logs: [],
       })
@@ -1187,8 +1199,10 @@ describe('broadcast receipt recovery', () => {
         transactions: [fixture.hash],
         verification: 'broadcast',
       })
+      // The unsaved receipt still pins the post-Forge check to its block.
+      expect(rpcClient).toHaveBeenCalledWith(fixture.options.rpcUrl, 9n)
       expect(chain.getTransactionReceipt).toHaveBeenCalledWith({ hash: fixture.hash })
-      expect(chain.getTransactionReceipt).toHaveBeenCalledTimes(2)
+      expect(chain.getTransactionReceipt).toHaveBeenCalledTimes(3)
     } finally {
       fixture.cleanup()
     }

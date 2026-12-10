@@ -3,7 +3,7 @@ import {
   inspectEngineBindings,
   readEngineBinding,
 } from '../modules/earn/engines/index.js'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import {
   TransactionReceiptNotFoundError,
@@ -81,6 +81,11 @@ export type ReconciliationStep =
       calldata: `0x${string}`
       pending: PendingDeployment
       outputPath: string
+      /**
+       * The modification time of this step's latest Forge broadcast file before Forge runs, or
+       * null when there was none. A file Forge did not rewrite belongs to an earlier run.
+       */
+      broadcastBefore?: number | null
     }
 
 /**
@@ -268,19 +273,13 @@ export async function prepareLifecycleStep(
     const calldata = step.input(profile, pending.outputs, outputPath)
     const root = options.root
     assertFoundryProjectEnvironment(root)
+    const target = foundryScript(step, profile)
+    const broadcastRoot = foundryBroadcastPath(options.root, profilePath)
     return {
       kind: 'foundry',
       action,
       root,
-      arguments: [
-        'script',
-        foundryScript(step, profile),
-        '--sig',
-        calldata,
-        '--network',
-        'tempo',
-        '--broadcast',
-      ],
+      arguments: ['script', target, '--sig', calldata, '--network', 'tempo', '--broadcast'],
       // Only the deployer key reaches Forge; every other input is typed calldata. Receipts go
       // to `<root>/broadcast` too, where they are read back.
       environment: {
@@ -291,6 +290,7 @@ export async function prepareLifecycleStep(
       rawGasEstimate: step.rawGasEstimate === true,
       pending,
       outputPath,
+      broadcastBefore: modifiedAt(broadcastFile(broadcastRoot, target, calldata, profile.chainId)),
     }
   }
 
@@ -316,12 +316,16 @@ export async function recordFoundryAction(
     options,
     outputs,
     'exited successfully',
-    broadcastBlock(
-      options.step.environment.FOUNDRY_BROADCAST ??
-        foundryBroadcastPath(options.root, options.profilePath),
-      required(options.step.arguments[1], 'Foundry target'),
-      options.step.calldata,
-      options.profile.chainId,
+    await broadcastBlock(
+      rpcClient(options.rpcUrl),
+      broadcastFile(
+        options.step.environment.FOUNDRY_BROADCAST ??
+          foundryBroadcastPath(options.root, options.profilePath),
+        required(options.step.arguments[1], 'Foundry target'),
+        options.step.calldata,
+        options.profile.chainId,
+      ),
+      options.step.broadcastBefore,
     ),
   )
   // A factory call can return a contract someone created after planning; record the transaction
@@ -530,24 +534,54 @@ function readActionOutputs(path: string): Record<string, `0x${string}`> {
 }
 
 /** Forge names a calldata invocation's latest broadcast after the function selector. */
-/** The latest block among the successful receipts in a Forge broadcast file, if it has any. */
-function broadcastBlock(
-  root: string,
-  target: string,
-  calldata: `0x${string}`,
-  chainId: number,
-): bigint | undefined {
+function broadcastFile(root: string, target: string, calldata: `0x${string}`, chainId: number) {
   const script = basename(required(target.split(':')[0], 'Foundry script'))
-  const path = resolve(root, script, String(chainId), `${calldata.slice(2, 10)}-latest.json`)
-  if (!existsSync(path)) return undefined
+  return resolve(root, script, String(chainId), `${calldata.slice(2, 10)}-latest.json`)
+}
+
+function modifiedAt(path: string): number | null {
+  return existsSync(path) ? statSync(path).mtimeMs : null
+}
+
+/**
+ * The block of the last successful transaction this Forge run broadcast, where its effects are
+ * certainly visible. Undefined, meaning `latest`, when the broadcast file predates this run or any
+ * of its transactions has no receipt yet.
+ */
+async function broadcastBlock(
+  client: Pick<PublicClient, 'getTransactionReceipt'>,
+  path: string,
+  before: number | null | undefined,
+): Promise<bigint | undefined> {
+  const modified = modifiedAt(path)
+  if (modified === null || (before !== undefined && modified === before)) return undefined
   const raw = JSON.parse(readFileSync(path, 'utf8')) as {
-    receipts?: Array<{ status?: unknown; blockNumber?: unknown }>
+    transactions?: Array<{ hash?: unknown }>
+    receipts?: Array<{ transactionHash?: unknown; status?: unknown; blockNumber?: unknown }>
   }
+  const saved = new Map<string, { status?: unknown; blockNumber?: unknown }>()
+  for (const receipt of raw.receipts ?? [])
+    if (typeof receipt.transactionHash === 'string')
+      saved.set(receipt.transactionHash.toLowerCase(), receipt)
   let latest: bigint | undefined
-  for (const { status, blockNumber } of raw.receipts ?? []) {
-    if (status !== '0x1' || typeof blockNumber !== 'string' || !/^0x[0-9a-f]+$/i.test(blockNumber))
-      continue
-    const block = BigInt(blockNumber)
+  for (const { hash } of raw.transactions ?? []) {
+    if (!isBytes32(hash)) continue
+    const receipt = saved.get(hash.toLowerCase())
+    let block: bigint
+    if (
+      receipt &&
+      typeof receipt.blockNumber === 'string' &&
+      /^0x[0-9a-f]+$/i.test(receipt.blockNumber)
+    ) {
+      if (receipt.status !== '0x1') continue
+      block = BigInt(receipt.blockNumber)
+    } else {
+      // Forge can save a hash before its receipt; without one the final state block is unknown.
+      const fetched = await client.getTransactionReceipt({ hash }).catch(() => undefined)
+      if (!fetched || fetched.transactionHash.toLowerCase() !== hash.toLowerCase()) return undefined
+      if (fetched.status !== 'success') continue
+      block = fetched.blockNumber
+    }
     if (latest === undefined || block > latest) latest = block
   }
   return latest
@@ -573,9 +607,7 @@ async function successfulBroadcastTransactions(
   calldata: `0x${string}`,
   chainId: number,
 ): Promise<`0x${string}`[]> {
-  const script = basename(required(target.split(':')[0], 'Foundry script'))
-  const latest = `${calldata.slice(2, 10)}-latest.json`
-  const path = resolve(root, script, String(chainId), latest)
+  const path = broadcastFile(root, target, calldata, chainId)
   if (!existsSync(path)) return []
   const raw = JSON.parse(readFileSync(path, 'utf8')) as {
     transactions?: Array<{ hash?: unknown }>
