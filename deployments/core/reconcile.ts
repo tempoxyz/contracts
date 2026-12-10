@@ -557,22 +557,31 @@ async function broadcastBlock(
 ): Promise<bigint | undefined> {
   const modified = modifiedAt(path)
   if (modified === null || (before !== undefined && modified === before)) return undefined
-  let raw: {
-    transactions?: Array<{ hash?: unknown }>
-    receipts?: Array<{ transactionHash?: unknown; status?: unknown; blockNumber?: unknown }>
-  }
+  let raw: unknown
   try {
     raw = JSON.parse(readFileSync(path, 'utf8'))
   } catch {
     // Pinning is best effort; steps that need the broadcast as provenance read it strictly.
     return undefined
   }
+  const entries = (key: string) => {
+    const value =
+      raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>)[key] : []
+    if (value === undefined) return []
+    if (!Array.isArray(value)) return undefined
+    return value.filter(
+      (entry): entry is Record<string, unknown> => entry !== null && typeof entry === 'object',
+    )
+  }
+  const receipts = entries('receipts')
+  const transactions = entries('transactions')
+  if (receipts === undefined || transactions === undefined) return undefined
   const saved = new Map<string, { status?: unknown; blockNumber?: unknown }>()
-  for (const receipt of raw.receipts ?? [])
+  for (const receipt of receipts)
     if (typeof receipt.transactionHash === 'string')
       saved.set(receipt.transactionHash.toLowerCase(), receipt)
   let latest: bigint | undefined
-  for (const { hash } of raw.transactions ?? []) {
+  for (const { hash } of transactions) {
     if (!isBytes32(hash)) continue
     const receipt = saved.get(hash.toLowerCase())
     let block: bigint

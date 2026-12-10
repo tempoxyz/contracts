@@ -1048,30 +1048,38 @@ describe('release contract steps', () => {
       })
       // The stale broadcast does not pin the post-Forge check to an earlier block.
       expect(rpcClient).toHaveBeenCalledWith('http://chain.test', undefined)
-      // A broadcast file it cannot parse leaves the check on latest instead of failing the step.
-      writeFileSync(stale, '{')
-      vi.mocked(rpcClient).mockClear()
-      savePendingDeployment(profilePath, cardsProfile, pending)
-      await recordFoundryAction({
-        root,
-        profilePath,
-        profile: cardsProfile,
-        rpcUrl: 'http://chain.test',
-        step: {
-          kind: 'foundry',
-          action,
+      // A broadcast file it cannot parse, or one of an unexpected shape, leaves the check on latest
+      // instead of failing the step.
+      for (const contents of [
+        '{',
+        'null',
+        '{"transactions":{},"receipts":{}}',
+        '{"transactions":[null],"receipts":[null]}',
+      ]) {
+        writeFileSync(stale, contents)
+        vi.mocked(rpcClient).mockClear()
+        savePendingDeployment(profilePath, cardsProfile, pending)
+        await recordFoundryAction({
           root,
-          arguments: ['script', target],
-          environment: {},
-          calldata,
-          rawGasEstimate: false,
-          pending,
-          outputPath: foundryOutputPath(root, profilePath),
-          // Forge sent nothing, so the file is as it was before Forge ran.
-          broadcastBefore: null,
-        },
-      })
-      expect(rpcClient).toHaveBeenCalledWith('http://chain.test', undefined)
+          profilePath,
+          profile: cardsProfile,
+          rpcUrl: 'http://chain.test',
+          step: {
+            kind: 'foundry',
+            action,
+            root,
+            arguments: ['script', target],
+            environment: {},
+            calldata,
+            rawGasEstimate: false,
+            pending,
+            outputPath: foundryOutputPath(root, profilePath),
+            // Forge sent nothing, so the file is as it was before Forge ran.
+            broadcastBefore: null,
+          },
+        })
+        expect(rpcClient).toHaveBeenCalledWith('http://chain.test', undefined)
+      }
       expect(recorded.actions['deploy-card-provider']).toMatchObject({
         transactions: [],
         verification: 'chain',
