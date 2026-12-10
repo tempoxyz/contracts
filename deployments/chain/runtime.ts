@@ -93,7 +93,7 @@ export function raiseReadFloor(url: string, blockNumber: bigint) {
 export function rpcClient(url: string, blockNumber?: bigint): PublicClient {
   if (blockNumber !== undefined) {
     const block = numberToHex(blockNumber)
-    return createPublicClient({ transport: atBlock(rpcTransport(url), async () => block) })
+    return createPublicClient({ transport: atBlock(rpcTransport(url), async () => ({ block })) })
   }
   let client = clients.get(url)
   if (!client) {
@@ -101,7 +101,9 @@ export function rpcClient(url: string, blockNumber?: bigint): PublicClient {
       const floor = readFloors.get(url)
       if (floor === undefined) return undefined
       const head = BigInt((await request({ method: 'eth_blockNumber' })) as Hex)
-      return numberToHex(head > floor ? head : floor)
+      return head > floor
+        ? { block: numberToHex(head), fallback: numberToHex(floor) }
+        : { block: numberToHex(floor) }
     })
     clients.set(url, (client = createPublicClient({ transport })))
   }
@@ -121,13 +123,16 @@ const blockParameter: Readonly<Record<string, number>> = {
 
 /**
  * Serves the head and `latest` state reads as of the block `resolve` names, such as the block of
- * a receipt a check must observe; `undefined` leaves the request as it is. A load-balanced node
+ * a receipt a check must observe, then at its fallback if that fails; `undefined` leaves the
+ * request as it is. A load-balanced node
  * that has not imported the block answers `-32001`, which {@link rpcTransport} retries, or a null
  * block, retried here, instead of older state with no error.
  */
 function atBlock(
   transport: Transport,
-  resolve: (request: ReturnType<Transport>['request']) => Promise<Hex | undefined>,
+  resolve: (
+    request: ReturnType<Transport>['request'],
+  ) => Promise<{ block: Hex; fallback?: Hex } | undefined>,
 ): Transport {
   return (parameters) => {
     const resolved = transport(parameters)
@@ -138,16 +143,27 @@ function atBlock(
       const params = [...((args.params as unknown[] | undefined) ?? [])]
       if (index !== undefined && params[index] !== undefined && params[index] !== 'latest')
         return resolved.request(args, options)
-      const block = await resolve(resolved.request)
-      if (block === undefined) return resolved.request(args, options)
-      if (index === undefined) return block
-      params[index] = block
-      for (let attempt = 0; ; attempt++) {
-        const result = await resolved.request({ ...args, params }, options)
-        if (result !== null || args.method !== 'eth_getBlockByNumber' || attempt === 6)
-          return result
-        await new Promise((done) => setTimeout(done, 250 * 2 ** attempt))
+      const target = await resolve(resolved.request)
+      if (target === undefined) return resolved.request(args, options)
+      if (index === undefined) return target.block
+      const at = async (block: Hex) => {
+        const pinned = [...params]
+        pinned[index] = block
+        for (let attempt = 0; ; attempt++) {
+          const result = await resolved.request({ ...args, params: pinned }, options)
+          if (result !== null || args.method !== 'eth_getBlockByNumber' || attempt === 6)
+            return result
+          await new Promise((done) => setTimeout(done, 250 * 2 ** attempt))
+        }
       }
+      if (target.fallback === undefined) return at(target.block)
+      // A head one node reported may be missing on the node serving the read; the fallback block
+      // still satisfies the floor.
+      try {
+        const result = await at(target.block)
+        if (result !== null) return result
+      } catch {}
+      return at(target.fallback)
     }) as typeof resolved.request
     return { ...resolved, request }
   }
