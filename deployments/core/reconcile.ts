@@ -49,7 +49,7 @@ import {
   type PendingDeployment,
 } from './pending.js'
 import { pendingDeploymentPath } from './bundle.js'
-import { rpcClient } from '../chain/runtime.js'
+import { raiseReadFloor, rpcClient } from '../chain/runtime.js'
 import {
   authorityStep,
   capabilityModules,
@@ -410,6 +410,8 @@ async function requireSatisfied(
   block: bigint | undefined,
 ) {
   const { id } = options.step.action
+  // Later reads, such as the next step's prepare, must not observe state before this block either.
+  if (block !== undefined) raiseReadFloor(options.rpcUrl, block)
   const client = rpcClient(options.rpcUrl, block)
   if (!(await deploymentStep(id).satisfied(client, options.profile, outputs))) {
     throw new Error(`${id} ${outcome} but its expected state was not found onchain`)
@@ -555,9 +557,15 @@ async function broadcastBlock(
 ): Promise<bigint | undefined> {
   const modified = modifiedAt(path)
   if (modified === null || (before !== undefined && modified === before)) return undefined
-  const raw = JSON.parse(readFileSync(path, 'utf8')) as {
+  let raw: {
     transactions?: Array<{ hash?: unknown }>
     receipts?: Array<{ transactionHash?: unknown; status?: unknown; blockNumber?: unknown }>
+  }
+  try {
+    raw = JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    // Pinning is best effort; steps that need the broadcast as provenance read it strictly.
+    return undefined
   }
   const saved = new Map<string, { status?: unknown; blockNumber?: unknown }>()
   for (const receipt of raw.receipts ?? [])
@@ -601,7 +609,9 @@ async function receiptBlock(
     const receipt = await client
       .waitForTransactionReceipt({ hash, pollingInterval: 250 })
       .catch(() => undefined)
-    if (!receipt) return undefined
+    // Viem can resolve a replacement's receipt; only this transaction's own block will do.
+    if (!receipt || receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) return undefined
+    if (receipt.status !== 'success') return undefined
     if (latest === undefined || receipt.blockNumber > latest) latest = receipt.blockNumber
   }
   return latest

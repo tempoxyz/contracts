@@ -74,17 +74,37 @@ function retryUnimportedBlocks<config extends HttpTransportConfig>(config: confi
 }
 
 const clients = new Map<string, PublicClient>()
+const readFloors = new Map<string, bigint>()
 
-/** The lifecycle's read client for one RPC URL, shared by every step that reads through it. */
 /**
- * The lifecycle client for `url`. With `blockNumber`, it reads the chain as of that block: see
+ * Makes `url`'s shared client read `latest` no earlier than `blockNumber`, such as a receipt
+ * block this process already observed, so a load-balanced node behind it cannot serve older state.
+ */
+export function raiseReadFloor(url: string, blockNumber: bigint) {
+  const floor = readFloors.get(url)
+  if (floor === undefined || blockNumber > floor) readFloors.set(url, blockNumber)
+}
+
+/**
+ * The lifecycle client for `url`. With `blockNumber`, it reads the chain as of that block;
+ * otherwise `latest` is the head, but never before the floor {@link raiseReadFloor} set. See
  * {@link atBlock}.
  */
 export function rpcClient(url: string, blockNumber?: bigint): PublicClient {
-  if (blockNumber !== undefined)
-    return createPublicClient({ transport: atBlock(rpcTransport(url), blockNumber) })
+  if (blockNumber !== undefined) {
+    const block = numberToHex(blockNumber)
+    return createPublicClient({ transport: atBlock(rpcTransport(url), async () => block) })
+  }
   let client = clients.get(url)
-  if (!client) clients.set(url, (client = createPublicClient({ transport: rpcTransport(url) })))
+  if (!client) {
+    const transport = atBlock(rpcTransport(url), async (request) => {
+      const floor = readFloors.get(url)
+      if (floor === undefined) return undefined
+      const head = BigInt((await request({ method: 'eth_blockNumber' })) as Hex)
+      return numberToHex(head > floor ? head : floor)
+    })
+    clients.set(url, (client = createPublicClient({ transport })))
+  }
   return client
 }
 
@@ -100,21 +120,27 @@ const blockParameter: Readonly<Record<string, number>> = {
 }
 
 /**
- * Serves the head and `latest` state reads as of `blockNumber`, such as the block of a receipt a
- * check must observe. A load-balanced node that has not imported it answers `-32001`, which
- * {@link rpcTransport} retries, or a null block, retried here, instead of older state with no error.
+ * Serves the head and `latest` state reads as of the block `resolve` names, such as the block of
+ * a receipt a check must observe; `undefined` leaves the request as it is. A load-balanced node
+ * that has not imported the block answers `-32001`, which {@link rpcTransport} retries, or a null
+ * block, retried here, instead of older state with no error.
  */
-function atBlock(transport: Transport, blockNumber: bigint): Transport {
-  const block = numberToHex(blockNumber)
+function atBlock(
+  transport: Transport,
+  resolve: (request: ReturnType<Transport>['request']) => Promise<Hex | undefined>,
+): Transport {
   return (parameters) => {
     const resolved = transport(parameters)
     const request = (async (args, options) => {
-      if (args.method === 'eth_blockNumber') return block
       const index = blockParameter[args.method]
-      if (index === undefined) return resolved.request(args, options)
-      const params = [...((args.params as unknown[] | undefined) ?? [])]
-      if (params[index] !== undefined && params[index] !== 'latest')
+      if (args.method !== 'eth_blockNumber' && index === undefined)
         return resolved.request(args, options)
+      const params = [...((args.params as unknown[] | undefined) ?? [])]
+      if (index !== undefined && params[index] !== undefined && params[index] !== 'latest')
+        return resolved.request(args, options)
+      const block = await resolve(resolved.request)
+      if (block === undefined) return resolved.request(args, options)
+      if (index === undefined) return block
       params[index] = block
       for (let attempt = 0; ; attempt++) {
         const result = await resolved.request({ ...args, params }, options)

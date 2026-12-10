@@ -75,7 +75,11 @@ const chain = vi.hoisted(() => ({
   ),
   getCode: vi.fn(async (_parameters: { address: string }): Promise<string> => '0x60'),
   readContract: vi.fn(),
-  waitForTransactionReceipt: vi.fn(async (_parameters: { hash: Hex }) => ({ blockNumber: 7n })),
+  waitForTransactionReceipt: vi.fn(async ({ hash }: { hash: Hex }) => ({
+    transactionHash: hash,
+    status: 'success',
+    blockNumber: 7n,
+  })),
 }))
 vi.mock(import('../chain/runtime.js'), async (original) => ({
   ...(await original()),
@@ -745,6 +749,15 @@ describe('Earn deployment lifecycle', () => {
         chain.waitForTransactionReceipt.mockRejectedValueOnce(new Error('timed out'))
         await recordAuthorityAction({ ...options, step: handoff, transactions: [hash] })
         expect(rpcClient).toHaveBeenLastCalledWith(options.rpcUrl, undefined)
+        // So does a replacement's receipt, which says nothing about this transaction's block.
+        vi.mocked(rpcClient).mockClear()
+        chain.waitForTransactionReceipt.mockResolvedValueOnce({
+          transactionHash: `0x${'ef'.repeat(32)}`,
+          status: 'success',
+          blockNumber: 9n,
+        })
+        await recordAuthorityAction({ ...options, step: handoff, transactions: [hash] })
+        expect(rpcClient).toHaveBeenLastCalledWith(options.rpcUrl, undefined)
         const complete = await prepareLifecycleStep(options)
         expect(complete.kind).toBe('complete')
         expect(await prepareLifecycleStep(options)).toEqual(complete)
@@ -1034,6 +1047,30 @@ describe('release contract steps', () => {
         },
       })
       // The stale broadcast does not pin the post-Forge check to an earlier block.
+      expect(rpcClient).toHaveBeenCalledWith('http://chain.test', undefined)
+      // A broadcast file it cannot parse leaves the check on latest instead of failing the step.
+      writeFileSync(stale, '{')
+      vi.mocked(rpcClient).mockClear()
+      savePendingDeployment(profilePath, cardsProfile, pending)
+      await recordFoundryAction({
+        root,
+        profilePath,
+        profile: cardsProfile,
+        rpcUrl: 'http://chain.test',
+        step: {
+          kind: 'foundry',
+          action,
+          root,
+          arguments: ['script', target],
+          environment: {},
+          calldata,
+          rawGasEstimate: false,
+          pending,
+          outputPath: foundryOutputPath(root, profilePath),
+          // Forge sent nothing, so the file is as it was before Forge ran.
+          broadcastBefore: null,
+        },
+      })
       expect(rpcClient).toHaveBeenCalledWith('http://chain.test', undefined)
       expect(recorded.actions['deploy-card-provider']).toMatchObject({
         transactions: [],
