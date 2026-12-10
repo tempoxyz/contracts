@@ -312,7 +312,18 @@ export async function recordFoundryAction(
     ...options.step.pending.outputs,
     ...readActionOutputs(pendingDeploymentPath(options.profilePath)),
   }
-  await requireSatisfied(options, outputs, 'exited successfully')
+  await requireSatisfied(
+    options,
+    outputs,
+    'exited successfully',
+    broadcastBlock(
+      options.step.environment.FOUNDRY_BROADCAST ??
+        foundryBroadcastPath(options.root, options.profilePath),
+      required(options.step.arguments[1], 'Foundry target'),
+      options.step.calldata,
+      options.profile.chainId,
+    ),
+  )
   // A factory call can return a contract someone created after planning; record the transaction
   // that created it, which the factory's event names, rather than this run's call.
   const step = deploymentStep(options.step.action.id)
@@ -364,7 +375,12 @@ export async function recordAuthorityAction(options: {
   step: Extract<ReconciliationStep, { kind: 'handoff' }>
   transactions: `0x${string}`[]
 }) {
-  await requireSatisfied(options, options.step.pending.outputs, 'transaction succeeded')
+  await requireSatisfied(
+    options,
+    options.step.pending.outputs,
+    'transaction succeeded',
+    await receiptBlock(rpcClient(options.rpcUrl), options.transactions),
+  )
   const pending = completeAction(
     options.step.pending,
     options.step.action.id,
@@ -375,6 +391,10 @@ export async function recordAuthorityAction(options: {
   return pending
 }
 
+/**
+ * Checks the step's state as of `block`, the latest block of the transactions that set it: a
+ * load-balanced RPC can serve `latest` from a node that has not imported that block yet.
+ */
 async function requireSatisfied(
   options: {
     profile: EarnDeploymentProfile
@@ -383,9 +403,11 @@ async function requireSatisfied(
   },
   outputs: Record<string, Address>,
   outcome: string,
+  block: bigint | undefined,
 ) {
   const { id } = options.step.action
-  if (!(await deploymentStep(id).satisfied(rpcClient(options.rpcUrl), options.profile, outputs))) {
+  const client = rpcClient(options.rpcUrl, block)
+  if (!(await deploymentStep(id).satisfied(client, options.profile, outputs))) {
     throw new Error(`${id} ${outcome} but its expected state was not found onchain`)
   }
 }
@@ -508,6 +530,42 @@ function readActionOutputs(path: string): Record<string, `0x${string}`> {
 }
 
 /** Forge names a calldata invocation's latest broadcast after the function selector. */
+/** The latest block among the successful receipts in a Forge broadcast file, if it has any. */
+function broadcastBlock(
+  root: string,
+  target: string,
+  calldata: `0x${string}`,
+  chainId: number,
+): bigint | undefined {
+  const script = basename(required(target.split(':')[0], 'Foundry script'))
+  const path = resolve(root, script, String(chainId), `${calldata.slice(2, 10)}-latest.json`)
+  if (!existsSync(path)) return undefined
+  const raw = JSON.parse(readFileSync(path, 'utf8')) as {
+    receipts?: Array<{ status?: unknown; blockNumber?: unknown }>
+  }
+  let latest: bigint | undefined
+  for (const { status, blockNumber } of raw.receipts ?? []) {
+    if (status !== '0x1' || typeof blockNumber !== 'string' || !/^0x[0-9a-f]+$/i.test(blockNumber))
+      continue
+    const block = BigInt(blockNumber)
+    if (latest === undefined || block > latest) latest = block
+  }
+  return latest
+}
+
+/** The latest block among `transactions`' receipts, waiting for a node that has them. */
+async function receiptBlock(
+  client: Pick<PublicClient, 'waitForTransactionReceipt'>,
+  transactions: readonly `0x${string}`[],
+): Promise<bigint | undefined> {
+  let latest: bigint | undefined
+  for (const hash of transactions) {
+    const { blockNumber } = await client.waitForTransactionReceipt({ hash, pollingInterval: 250 })
+    if (latest === undefined || blockNumber > latest) latest = blockNumber
+  }
+  return latest
+}
+
 async function successfulBroadcastTransactions(
   client: Pick<PublicClient, 'getTransactionReceipt'>,
   root: string,

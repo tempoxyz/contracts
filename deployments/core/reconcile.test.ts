@@ -43,6 +43,7 @@ import {
 import { deploymentStep } from '../modules/index.js'
 import * as Inspection from './inspection.js'
 import { pendingDeploymentPath } from './bundle.js'
+import { rpcClient } from '../chain/runtime.js'
 
 const chain = vi.hoisted(() => ({
   getBlockNumber: vi.fn(async () => 250_000n),
@@ -65,10 +66,11 @@ const chain = vi.hoisted(() => ({
   ),
   getCode: vi.fn(async (_parameters: { address: string }): Promise<string> => '0x60'),
   readContract: vi.fn(),
+  waitForTransactionReceipt: vi.fn(async (_parameters: { hash: Hex }) => ({ blockNumber: 7n })),
 }))
 vi.mock(import('../chain/runtime.js'), async (original) => ({
   ...(await original()),
-  rpcClient: () => chain as never,
+  rpcClient: vi.fn(() => chain as never),
 }))
 // Profiles bind to the released ZoneRouterFactory; the registry records none yet, so release one here.
 const releasedZoneRouterFactory = vi.hoisted(
@@ -722,7 +724,13 @@ describe('Earn deployment lifecycle', () => {
         ).rejects.toThrow('expected state')
 
         Object.assign(engine, { owner: profile.owner, earnVault: core.earnVault })
+        vi.mocked(rpcClient).mockClear()
         await recordAuthorityAction({ ...options, step: handoff, transactions: [hash] })
+        // The check reads at the transaction's block, not a load-balanced node's latest.
+        expect(chain.waitForTransactionReceipt).toHaveBeenCalledWith(
+          expect.objectContaining({ hash }),
+        )
+        expect(rpcClient).toHaveBeenCalledWith(options.rpcUrl, 7n)
         const complete = await prepareLifecycleStep(options)
         expect(complete.kind).toBe('complete')
         expect(await prepareLifecycleStep(options)).toEqual(complete)
@@ -890,9 +898,10 @@ describe('Earn deployment lifecycle', () => {
         join(broadcast, '12345678-latest.json'),
         JSON.stringify({
           transactions: [{ hash: reuse }],
-          receipts: [{ transactionHash: reuse, status: '0x1' }],
+          receipts: [{ transactionHash: reuse, status: '0x1', blockNumber: '0x2a' }],
         }),
       )
+      vi.mocked(rpcClient).mockClear()
       const recorded = await recordFoundryAction({
         root,
         profilePath,
@@ -903,7 +912,7 @@ describe('Earn deployment lifecycle', () => {
           action: planEarnDeployment(routerProfile).find(({ id }) => id === 'deploy-zone-router')!,
           root: checkout,
           arguments: ['script', 'script/zone/deploy/DeployZoneRouter.s.sol:DeployZoneRouterScript'],
-          environment: {},
+          environment: { FOUNDRY_BROADCAST: join(root, 'broadcast') },
           calldata,
           rawGasEstimate: true,
           pending: { ...pending, outputs: { ...pending.outputs, zoneRouter: router } },
@@ -911,6 +920,8 @@ describe('Earn deployment lifecycle', () => {
         },
       })
       expect(recorded.actions['deploy-zone-router']?.transactions).toEqual([creation])
+      // The broadcast's receipt block pins the post-broadcast check.
+      expect(rpcClient).toHaveBeenCalledWith('http://chain.test', 42n)
       savePendingDeployment(profilePath, routerProfile, {
         ...pending,
         latestOutputs: { zoneRouter: router },

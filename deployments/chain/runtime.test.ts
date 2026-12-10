@@ -4,6 +4,7 @@ import { describe, expect, test } from 'vitest'
 
 import {
   configuredRpcTransport,
+  rpcClient,
   rpcConfiguration,
   rpcTransport,
   sanitizedDiagnostic,
@@ -130,6 +131,71 @@ describe('RPC headers on the wire', () => {
       })
       await expect(client.getChainId()).resolves.toBe(4217)
       expect(authorization).toBe('Bearer caller-token')
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      )
+    }
+  })
+})
+
+describe('reads pinned to a block', () => {
+  test('serve the head and latest reads at the block, retrying nodes that have not imported it', async () => {
+    const requests: { method: string; params: unknown[] }[] = []
+    let callsBehind = 2
+    let blocksBehind = 1
+    const server = createServer((request, response) => {
+      let body = ''
+      request.on('data', (chunk) => (body += chunk))
+      request.on('end', () => {
+        const { id, method, params } = JSON.parse(body)
+        requests.push({ method, params })
+        response.setHeader('content-type', 'application/json')
+        // A load-balanced node one block behind: it rejects the call and has no such block yet.
+        if (method === 'eth_call' && params[1] === '0x2a' && callsBehind-- > 0)
+          return response.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id,
+              error: { code: -32001, message: 'header not found' },
+            }),
+          )
+        if (method === 'eth_getBlockByNumber' && blocksBehind-- > 0)
+          return response.end(JSON.stringify({ jsonrpc: '2.0', id, result: null }))
+        if (method === 'eth_getBlockByNumber')
+          return response.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id,
+              result: { number: params[0], hash: `0x${'11'.repeat(32)}`, timestamp: '0x1' },
+            }),
+          )
+        response.end(JSON.stringify({ jsonrpc: '2.0', id, result: '0x01' }))
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Missing local RPC address')
+      const client = rpcClient(`http://127.0.0.1:${address.port}`, 42n)
+      const to = '0x00000000000000000000000000000000000000aa'
+      await expect(client.getBlockNumber({ cacheTime: 0 })).resolves.toBe(42n)
+      await expect(client.call({ to, data: '0x' })).resolves.toEqual({ data: '0x01' })
+      await expect(client.getBlock()).resolves.toMatchObject({ number: 42n })
+      await client.getCode({ address: to, blockNumber: 7n })
+      expect(requests.map(({ method }) => method)).toEqual([
+        'eth_call',
+        'eth_call',
+        'eth_call',
+        'eth_getBlockByNumber',
+        'eth_getBlockByNumber',
+        'eth_getCode',
+      ])
+      expect(requests[2]?.params[1]).toBe('0x2a')
+      expect(requests[4]?.params[0]).toBe('0x2a')
+      // An explicit block is left as the caller asked.
+      expect(requests[5]?.params[1]).toBe('0x7')
     } finally {
       server.closeAllConnections()
       await new Promise<void>((resolve, reject) =>

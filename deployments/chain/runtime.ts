@@ -1,10 +1,12 @@
 import {
   createPublicClient,
   http,
+  numberToHex,
   ResourceNotFoundRpcError,
   type Hex,
   type HttpTransportConfig,
   type PublicClient,
+  type Transport,
 } from 'viem'
 import { Transport as TempoTransport } from 'viem/tempo'
 
@@ -74,10 +76,55 @@ function retryUnimportedBlocks<config extends HttpTransportConfig>(config: confi
 const clients = new Map<string, PublicClient>()
 
 /** The lifecycle's read client for one RPC URL, shared by every step that reads through it. */
-export function rpcClient(url: string): PublicClient {
+/**
+ * The lifecycle client for `url`. With `blockNumber`, it reads the chain as of that block: see
+ * {@link atBlock}.
+ */
+export function rpcClient(url: string, blockNumber?: bigint): PublicClient {
+  if (blockNumber !== undefined)
+    return createPublicClient({ transport: atBlock(rpcTransport(url), blockNumber) })
   let client = clients.get(url)
   if (!client) clients.set(url, (client = createPublicClient({ transport: rpcTransport(url) })))
   return client
+}
+
+/** Position of the block parameter in state reads that default to `latest`. */
+const blockParameter: Readonly<Record<string, number>> = {
+  eth_call: 1,
+  eth_getBalance: 1,
+  eth_getBlockByNumber: 0,
+  eth_getCode: 1,
+  eth_getProof: 2,
+  eth_getStorageAt: 2,
+  eth_getTransactionCount: 1,
+}
+
+/**
+ * Serves the head and `latest` state reads as of `blockNumber`, such as the block of a receipt a
+ * check must observe. A load-balanced node that has not imported it answers `-32001`, which
+ * {@link rpcTransport} retries, or a null block, retried here, instead of older state with no error.
+ */
+function atBlock(transport: Transport, blockNumber: bigint): Transport {
+  const block = numberToHex(blockNumber)
+  return (parameters) => {
+    const resolved = transport(parameters)
+    const request = (async (args, options) => {
+      if (args.method === 'eth_blockNumber') return block
+      const index = blockParameter[args.method]
+      if (index === undefined) return resolved.request(args, options)
+      const params = [...((args.params as unknown[] | undefined) ?? [])]
+      if (params[index] !== undefined && params[index] !== 'latest')
+        return resolved.request(args, options)
+      params[index] = block
+      for (let attempt = 0; ; attempt++) {
+        const result = await resolved.request({ ...args, params }, options)
+        if (result !== null || args.method !== 'eth_getBlockByNumber' || attempt === 6)
+          return result
+        await new Promise((done) => setTimeout(done, 250 * 2 ** attempt))
+      }
+    }) as typeof resolved.request
+    return { ...resolved, request }
+  }
 }
 
 /** The lifecycle transport of a configured RPC: its credential headers and a 60s request timeout. */
