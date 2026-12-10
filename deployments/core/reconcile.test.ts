@@ -740,6 +740,11 @@ describe('Earn deployment lifecycle', () => {
           expect.objectContaining({ hash }),
         )
         expect(rpcClient).toHaveBeenCalledWith(options.rpcUrl, 7n)
+        // A receipt that cannot be fetched falls back to latest instead of failing the step.
+        vi.mocked(rpcClient).mockClear()
+        chain.waitForTransactionReceipt.mockRejectedValueOnce(new Error('timed out'))
+        await recordAuthorityAction({ ...options, step: handoff, transactions: [hash] })
+        expect(rpcClient).toHaveBeenLastCalledWith(options.rpcUrl, undefined)
         const complete = await prepareLifecycleStep(options)
         expect(complete.kind).toBe('complete')
         expect(await prepareLifecycleStep(options)).toEqual(complete)

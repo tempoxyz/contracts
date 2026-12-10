@@ -587,15 +587,22 @@ async function broadcastBlock(
   return latest
 }
 
-/** The latest block among `transactions`' receipts, waiting for a node that has them. */
+/**
+ * The latest block among `transactions`' receipts, waiting for a node that has them. Undefined,
+ * meaning `latest`, when a receipt cannot be fetched.
+ */
 async function receiptBlock(
   client: Pick<PublicClient, 'waitForTransactionReceipt'>,
   transactions: readonly `0x${string}`[],
 ): Promise<bigint | undefined> {
   let latest: bigint | undefined
   for (const hash of transactions) {
-    const { blockNumber } = await client.waitForTransactionReceipt({ hash, pollingInterval: 250 })
-    if (latest === undefined || blockNumber > latest) latest = blockNumber
+    // The transaction already succeeded; without its receipt the check falls back to `latest`.
+    const receipt = await client
+      .waitForTransactionReceipt({ hash, pollingInterval: 250 })
+      .catch(() => undefined)
+    if (!receipt) return undefined
+    if (latest === undefined || receipt.blockNumber > latest) latest = receipt.blockNumber
   }
   return latest
 }
