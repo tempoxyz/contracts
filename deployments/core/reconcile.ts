@@ -585,15 +585,16 @@ async function broadcastBlock(
     if (!isBytes32(hash)) continue
     const receipt = saved.get(hash.toLowerCase())
     let block: bigint
+    if (receipt?.status === '0x0') continue
     if (
-      receipt &&
+      receipt?.status === '0x1' &&
       typeof receipt.blockNumber === 'string' &&
       /^0x[0-9a-f]+$/i.test(receipt.blockNumber)
     ) {
-      if (receipt.status !== '0x1') continue
       block = BigInt(receipt.blockNumber)
     } else {
-      // Forge can save a hash before its receipt; without one the final state block is unknown.
+      // Forge can save a hash before its receipt, or a receipt without a status; without a
+      // complete one the final state block is unknown.
       const fetched = await client.getTransactionReceipt({ hash }).catch(() => undefined)
       if (!fetched || fetched.transactionHash.toLowerCase() !== hash.toLowerCase()) return undefined
       if (fetched.status !== 'success') continue

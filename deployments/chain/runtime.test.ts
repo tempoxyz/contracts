@@ -204,45 +204,58 @@ describe('reads pinned to a block', () => {
       )
     }
   })
-  test('fall back to the floor when the node serving a read lacks the sampled head', async () => {
-    const calls: unknown[] = []
-    const server = createServer((request, response) => {
-      let body = ''
-      request.on('data', (chunk) => (body += chunk))
-      request.on('end', () => {
-        const { id, method, params } = JSON.parse(body)
-        response.setHeader('content-type', 'application/json')
-        if (method === 'eth_blockNumber')
-          return response.end(JSON.stringify({ jsonrpc: '2.0', id, result: '0x2b' }))
-        calls.push(params[1])
-        // Another node reported head 43; this one has only the floor block 42.
-        if (params[1] === '0x2b')
-          return response.end(
-            JSON.stringify({
-              jsonrpc: '2.0',
-              id,
-              error: { code: -32001, message: 'header not found' },
-            }),
-          )
-        response.end(JSON.stringify({ jsonrpc: '2.0', id, result: '0x01' }))
+  test.each([
+    ['resample the head', ['0x2c', '0x2b'], '0x2b'],
+    ['fail instead of reading the floor', ['0x2c'], undefined],
+  ])(
+    '%s when the node serving a read lacks the sampled head',
+    async (_label, heads, read) => {
+      const calls: unknown[] = []
+      let samples = 0
+      const server = createServer((request, response) => {
+        let body = ''
+        request.on('data', (chunk) => (body += chunk))
+        request.on('end', () => {
+          const { id, method, params } = JSON.parse(body)
+          response.setHeader('content-type', 'application/json')
+          if (method === 'eth_blockNumber') {
+            const result = heads[Math.min(samples++, heads.length - 1)]
+            return response.end(JSON.stringify({ jsonrpc: '2.0', id, result }))
+          }
+          calls.push(params[1])
+          // Another node reported head 44; this one has blocks up to 43, above the floor 42.
+          if (params[1] === '0x2c')
+            return response.end(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id,
+                error: { code: -32001, message: 'header not found' },
+              }),
+            )
+          response.end(JSON.stringify({ jsonrpc: '2.0', id, result: '0x01' }))
+        })
       })
-    })
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-    try {
-      const address = server.address()
-      if (!address || typeof address === 'string') throw new Error('Missing local RPC address')
-      const url = `http://127.0.0.1:${address.port}`
-      raiseReadFloor(url, 42n)
-      const to = '0x00000000000000000000000000000000000000aa'
-      await expect(rpcClient(url).call({ to, data: '0x' })).resolves.toEqual({ data: '0x01' })
-      expect(calls.at(-1)).toBe('0x2a')
-    } finally {
-      server.closeAllConnections()
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      )
-    }
-  }, 60_000)
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      try {
+        const address = server.address()
+        if (!address || typeof address === 'string') throw new Error('Missing local RPC address')
+        const url = `http://127.0.0.1:${address.port}`
+        raiseReadFloor(url, 42n)
+        const to = '0x00000000000000000000000000000000000000aa'
+        if (read) {
+          await expect(rpcClient(url).call({ to, data: '0x' })).resolves.toEqual({ data: '0x01' })
+          expect(calls.at(-1)).toBe(read)
+        } else await expect(rpcClient(url).call({ to, data: '0x' })).rejects.toThrow()
+        expect(calls).not.toContain('0x2a')
+      } finally {
+        server.closeAllConnections()
+        await new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        )
+      }
+    },
+    60_000,
+  )
 
   test('report a revert at the sampled head instead of reading the floor', async () => {
     const calls: unknown[] = []

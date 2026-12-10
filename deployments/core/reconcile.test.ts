@@ -949,6 +949,42 @@ describe('Earn deployment lifecycle', () => {
       expect(recorded.actions['deploy-zone-router']?.transactions).toEqual([creation])
       // The broadcast's receipt block pins the post-broadcast check.
       expect(rpcClient).toHaveBeenCalledWith('http://chain.test', 42n)
+      // A saved receipt without a status is looked up rather than taken as failed.
+      const later: Hex = `0x${'7f'.repeat(32)}`
+      writeFileSync(
+        join(broadcast, '12345678-latest.json'),
+        JSON.stringify({
+          transactions: [{ hash: reuse }, { hash: later }],
+          receipts: [
+            { transactionHash: reuse, status: '0x1', blockNumber: '0x2a' },
+            { transactionHash: later, blockNumber: '0x2b' },
+          ],
+        }),
+      )
+      chain.getTransactionReceipt.mockImplementationOnce(async () => ({
+        transactionHash: later,
+        status: 'success',
+        blockNumber: 43n,
+      }))
+      vi.mocked(rpcClient).mockClear()
+      await recordFoundryAction({
+        root,
+        profilePath,
+        profile: routerProfile,
+        rpcUrl: 'http://chain.test',
+        step: {
+          kind: 'foundry',
+          action: planEarnDeployment(routerProfile).find(({ id }) => id === 'deploy-zone-router')!,
+          root: checkout,
+          arguments: ['script', 'script/zone/deploy/DeployZoneRouter.s.sol:DeployZoneRouterScript'],
+          environment: { FOUNDRY_BROADCAST: join(root, 'broadcast') },
+          calldata,
+          rawGasEstimate: true,
+          pending: { ...pending, outputs: { ...pending.outputs, zoneRouter: router } },
+          outputPath: join(root, '.earn', 'out.json'),
+        },
+      })
+      expect(rpcClient).toHaveBeenCalledWith('http://chain.test', 43n)
       savePendingDeployment(profilePath, routerProfile, {
         ...pending,
         latestOutputs: { zoneRouter: router },

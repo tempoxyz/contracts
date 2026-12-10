@@ -93,7 +93,7 @@ export function raiseReadFloor(url: string, blockNumber: bigint) {
 export function rpcClient(url: string, blockNumber?: bigint): PublicClient {
   if (blockNumber !== undefined) {
     const block = numberToHex(blockNumber)
-    return createPublicClient({ transport: atBlock(rpcTransport(url), async () => ({ block })) })
+    return createPublicClient({ transport: atBlock(rpcTransport(url), async () => block) })
   }
   let client = clients.get(url)
   if (!client) {
@@ -101,9 +101,7 @@ export function rpcClient(url: string, blockNumber?: bigint): PublicClient {
       const floor = readFloors.get(url)
       if (floor === undefined) return undefined
       const head = BigInt((await request({ method: 'eth_blockNumber' })) as Hex)
-      return head > floor
-        ? { block: numberToHex(head), fallback: numberToHex(floor) }
-        : { block: numberToHex(floor) }
+      return numberToHex(head > floor ? head : floor)
     })
     clients.set(url, (client = createPublicClient({ transport })))
   }
@@ -123,16 +121,15 @@ const blockParameter: Readonly<Record<string, number>> = {
 
 /**
  * Serves the head and `latest` state reads as of the block `resolve` names, such as the block of
- * a receipt a check must observe, then at its fallback if that fails; `undefined` leaves the
- * request as it is. A load-balanced node
+ * a receipt a check must observe; `undefined` leaves the request as it is. A load-balanced node
  * that has not imported the block answers `-32001`, which {@link rpcTransport} retries, or a null
- * block, retried here, instead of older state with no error.
+ * block, retried here, instead of older state with no error. If the block stays missing, `resolve`
+ * is asked again, since a head one node reported may be ahead of the node serving the read; a
+ * read never moves below what `resolve` names, so it fails rather than return older state.
  */
 function atBlock(
   transport: Transport,
-  resolve: (
-    request: ReturnType<Transport>['request'],
-  ) => Promise<{ block: Hex; fallback?: Hex } | undefined>,
+  resolve: (request: ReturnType<Transport>['request']) => Promise<Hex | undefined>,
 ): Transport {
   return (parameters) => {
     const resolved = transport(parameters)
@@ -143,9 +140,9 @@ function atBlock(
       const params = [...((args.params as unknown[] | undefined) ?? [])]
       if (index !== undefined && params[index] !== undefined && params[index] !== 'latest')
         return resolved.request(args, options)
-      const target = await resolve(resolved.request)
-      if (target === undefined) return resolved.request(args, options)
-      if (index === undefined) return target.block
+      let block = await resolve(resolved.request)
+      if (block === undefined) return resolved.request(args, options)
+      if (index === undefined) return block
       const at = async (block: Hex) => {
         const pinned = [...params]
         pinned[index] = block
@@ -156,16 +153,24 @@ function atBlock(
           await new Promise((done) => setTimeout(done, 250 * 2 ** attempt))
         }
       }
-      if (target.fallback === undefined) return at(target.block)
-      // A head one node reported may be missing on the node serving the read; the fallback block
-      // still satisfies the floor. Other errors, such as an execution revert, describe the head.
-      try {
-        const result = await at(target.block)
-        if (result !== null) return result
-      } catch (error) {
-        if (!isMissingBlock(error)) throw error
+      for (let resample = 0; ; resample++) {
+        let missing: unknown
+        try {
+          const result = await at(block)
+          if (result !== null) return result
+          missing = result
+        } catch (error) {
+          // Other errors, such as an execution revert, describe the block that was read.
+          if (!isMissingBlock(error)) throw error
+          missing = error
+        }
+        const next = resample < 3 ? await resolve(resolved.request) : undefined
+        if (next === undefined || next === block) {
+          if (missing === null) return null
+          throw missing
+        }
+        block = next
       }
-      return at(target.fallback)
     }) as typeof resolved.request
     return { ...resolved, request }
   }
