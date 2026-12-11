@@ -3,7 +3,7 @@ import {
   inspectEngineBindings,
   readEngineBinding,
 } from '../modules/earn/engines/index.js'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import {
   TransactionReceiptNotFoundError,
@@ -49,7 +49,7 @@ import {
   type PendingDeployment,
 } from './pending.js'
 import { pendingDeploymentPath } from './bundle.js'
-import { rpcClient } from '../chain/runtime.js'
+import { raiseReadFloor, rpcClient } from '../chain/runtime.js'
 import {
   authorityStep,
   capabilityModules,
@@ -81,6 +81,11 @@ export type ReconciliationStep =
       calldata: `0x${string}`
       pending: PendingDeployment
       outputPath: string
+      /**
+       * The modification time of this step's latest Forge broadcast file before Forge runs, or
+       * null when there was none. A file Forge did not rewrite belongs to an earlier run.
+       */
+      broadcastBefore?: number | null
     }
 
 /**
@@ -268,19 +273,13 @@ export async function prepareLifecycleStep(
     const calldata = step.input(profile, pending.outputs, outputPath)
     const root = options.root
     assertFoundryProjectEnvironment(root)
+    const target = foundryScript(step, profile)
+    const broadcastRoot = foundryBroadcastPath(options.root, profilePath)
     return {
       kind: 'foundry',
       action,
       root,
-      arguments: [
-        'script',
-        foundryScript(step, profile),
-        '--sig',
-        calldata,
-        '--network',
-        'tempo',
-        '--broadcast',
-      ],
+      arguments: ['script', target, '--sig', calldata, '--network', 'tempo', '--broadcast'],
       // Only the deployer key reaches Forge; every other input is typed calldata. Receipts go
       // to `<root>/broadcast` too, where they are read back.
       environment: {
@@ -291,6 +290,7 @@ export async function prepareLifecycleStep(
       rawGasEstimate: step.rawGasEstimate === true,
       pending,
       outputPath,
+      broadcastBefore: modifiedAt(broadcastFile(broadcastRoot, target, calldata, profile.chainId)),
     }
   }
 
@@ -312,7 +312,22 @@ export async function recordFoundryAction(
     ...options.step.pending.outputs,
     ...readActionOutputs(pendingDeploymentPath(options.profilePath)),
   }
-  await requireSatisfied(options, outputs, 'exited successfully')
+  await requireSatisfied(
+    options,
+    outputs,
+    'exited successfully',
+    await broadcastBlock(
+      rpcClient(options.rpcUrl),
+      broadcastFile(
+        options.step.environment.FOUNDRY_BROADCAST ??
+          foundryBroadcastPath(options.root, options.profilePath),
+        required(options.step.arguments[1], 'Foundry target'),
+        options.step.calldata,
+        options.profile.chainId,
+      ),
+      options.step.broadcastBefore,
+    ),
+  )
   // A factory call can return a contract someone created after planning; record the transaction
   // that created it, which the factory's event names, rather than this run's call.
   const step = deploymentStep(options.step.action.id)
@@ -364,7 +379,12 @@ export async function recordAuthorityAction(options: {
   step: Extract<ReconciliationStep, { kind: 'handoff' }>
   transactions: `0x${string}`[]
 }) {
-  await requireSatisfied(options, options.step.pending.outputs, 'transaction succeeded')
+  await requireSatisfied(
+    options,
+    options.step.pending.outputs,
+    'transaction succeeded',
+    await receiptBlock(rpcClient(options.rpcUrl), options.transactions),
+  )
   const pending = completeAction(
     options.step.pending,
     options.step.action.id,
@@ -375,6 +395,10 @@ export async function recordAuthorityAction(options: {
   return pending
 }
 
+/**
+ * Checks the step's state as of `block`, the latest block of the transactions that set it: a
+ * load-balanced RPC can serve `latest` from a node that has not imported that block yet.
+ */
 async function requireSatisfied(
   options: {
     profile: EarnDeploymentProfile
@@ -383,9 +407,13 @@ async function requireSatisfied(
   },
   outputs: Record<string, Address>,
   outcome: string,
+  block: bigint | undefined,
 ) {
   const { id } = options.step.action
-  if (!(await deploymentStep(id).satisfied(rpcClient(options.rpcUrl), options.profile, outputs))) {
+  // Later reads, such as the next step's prepare, must not observe state before this block either.
+  if (block !== undefined) raiseReadFloor(options.rpcUrl, block)
+  const client = rpcClient(options.rpcUrl, block)
+  if (!(await deploymentStep(id).satisfied(client, options.profile, outputs))) {
     throw new Error(`${id} ${outcome} but its expected state was not found onchain`)
   }
 }
@@ -508,6 +536,97 @@ function readActionOutputs(path: string): Record<string, `0x${string}`> {
 }
 
 /** Forge names a calldata invocation's latest broadcast after the function selector. */
+function broadcastFile(root: string, target: string, calldata: `0x${string}`, chainId: number) {
+  const script = basename(required(target.split(':')[0], 'Foundry script'))
+  return resolve(root, script, String(chainId), `${calldata.slice(2, 10)}-latest.json`)
+}
+
+function modifiedAt(path: string): number | null {
+  return existsSync(path) ? statSync(path).mtimeMs : null
+}
+
+/**
+ * The block of the last successful transaction this Forge run broadcast, where its effects are
+ * certainly visible. Undefined, meaning `latest`, when the broadcast file predates this run or any
+ * of its transactions has no receipt yet.
+ */
+async function broadcastBlock(
+  client: Pick<PublicClient, 'getTransactionReceipt'>,
+  path: string,
+  before: number | null | undefined,
+): Promise<bigint | undefined> {
+  const modified = modifiedAt(path)
+  if (modified === null || (before !== undefined && modified === before)) return undefined
+  let raw: unknown
+  try {
+    raw = JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    // Pinning is best effort; steps that need the broadcast as provenance read it strictly.
+    return undefined
+  }
+  const entries = (key: string) => {
+    const value =
+      raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>)[key] : []
+    if (value === undefined) return []
+    if (!Array.isArray(value)) return undefined
+    return value.filter(
+      (entry): entry is Record<string, unknown> => entry !== null && typeof entry === 'object',
+    )
+  }
+  const receipts = entries('receipts')
+  const transactions = entries('transactions')
+  if (receipts === undefined || transactions === undefined) return undefined
+  const saved = new Map<string, { status?: unknown; blockNumber?: unknown }>()
+  for (const receipt of receipts)
+    if (typeof receipt.transactionHash === 'string')
+      saved.set(receipt.transactionHash.toLowerCase(), receipt)
+  let latest: bigint | undefined
+  for (const { hash } of transactions) {
+    if (!isBytes32(hash)) continue
+    const receipt = saved.get(hash.toLowerCase())
+    let block: bigint
+    if (receipt?.status === '0x0') continue
+    if (
+      receipt?.status === '0x1' &&
+      typeof receipt.blockNumber === 'string' &&
+      /^0x[0-9a-f]+$/i.test(receipt.blockNumber)
+    ) {
+      block = BigInt(receipt.blockNumber)
+    } else {
+      // Forge can save a hash before its receipt, or a receipt without a status; without a
+      // complete one the final state block is unknown.
+      const fetched = await client.getTransactionReceipt({ hash }).catch(() => undefined)
+      if (!fetched || fetched.transactionHash.toLowerCase() !== hash.toLowerCase()) return undefined
+      if (fetched.status !== 'success') continue
+      block = fetched.blockNumber
+    }
+    if (latest === undefined || block > latest) latest = block
+  }
+  return latest
+}
+
+/**
+ * The latest block among `transactions`' receipts, waiting for a node that has them. Undefined,
+ * meaning `latest`, when a receipt cannot be fetched.
+ */
+async function receiptBlock(
+  client: Pick<PublicClient, 'waitForTransactionReceipt'>,
+  transactions: readonly `0x${string}`[],
+): Promise<bigint | undefined> {
+  let latest: bigint | undefined
+  for (const hash of transactions) {
+    // The transaction already succeeded; without its receipt the check falls back to `latest`.
+    const receipt = await client
+      .waitForTransactionReceipt({ hash, pollingInterval: 250 })
+      .catch(() => undefined)
+    // Viem can resolve a replacement's receipt; only this transaction's own block will do.
+    if (!receipt || receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) return undefined
+    if (receipt.status !== 'success') return undefined
+    if (latest === undefined || receipt.blockNumber > latest) latest = receipt.blockNumber
+  }
+  return latest
+}
+
 async function successfulBroadcastTransactions(
   client: Pick<PublicClient, 'getTransactionReceipt'>,
   root: string,
@@ -515,9 +634,7 @@ async function successfulBroadcastTransactions(
   calldata: `0x${string}`,
   chainId: number,
 ): Promise<`0x${string}`[]> {
-  const script = basename(required(target.split(':')[0], 'Foundry script'))
-  const latest = `${calldata.slice(2, 10)}-latest.json`
-  const path = resolve(root, script, String(chainId), latest)
+  const path = broadcastFile(root, target, calldata, chainId)
   if (!existsSync(path)) return []
   const raw = JSON.parse(readFileSync(path, 'utf8')) as {
     transactions?: Array<{ hash?: unknown }>

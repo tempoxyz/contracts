@@ -1,10 +1,12 @@
 import {
   createPublicClient,
   http,
+  numberToHex,
   ResourceNotFoundRpcError,
   type Hex,
   type HttpTransportConfig,
   type PublicClient,
+  type Transport,
 } from 'viem'
 import { Transport as TempoTransport } from 'viem/tempo'
 
@@ -72,12 +74,127 @@ function retryUnimportedBlocks<config extends HttpTransportConfig>(config: confi
 }
 
 const clients = new Map<string, PublicClient>()
+const readFloors = new Map<string, bigint>()
 
-/** The lifecycle's read client for one RPC URL, shared by every step that reads through it. */
-export function rpcClient(url: string): PublicClient {
+/**
+ * Makes `url`'s shared client read `latest` no earlier than `blockNumber`, such as a receipt
+ * block this process already observed, so a load-balanced node behind it cannot serve older state.
+ */
+export function raiseReadFloor(url: string, blockNumber: bigint) {
+  const floor = readFloors.get(url)
+  if (floor === undefined || blockNumber > floor) readFloors.set(url, blockNumber)
+}
+
+/**
+ * The lifecycle client for `url`. With `blockNumber`, it reads the chain as of that block;
+ * otherwise `latest` is the head, but never before the floor {@link raiseReadFloor} set. See
+ * {@link atBlock}.
+ */
+export function rpcClient(url: string, blockNumber?: bigint): PublicClient {
+  if (blockNumber !== undefined) {
+    const block = numberToHex(blockNumber)
+    return createPublicClient({ transport: atBlock(rpcTransport(url), async () => block) })
+  }
   let client = clients.get(url)
-  if (!client) clients.set(url, (client = createPublicClient({ transport: rpcTransport(url) })))
+  if (!client) {
+    const transport = atBlock(rpcTransport(url), async (request) => {
+      const floor = readFloors.get(url)
+      if (floor === undefined) return undefined
+      const head = BigInt((await request({ method: 'eth_blockNumber' })) as Hex)
+      return numberToHex(head > floor ? head : floor)
+    })
+    clients.set(url, (client = createPublicClient({ transport })))
+  }
   return client
+}
+
+/** Position of the block parameter in state reads that default to `latest`. */
+const blockParameter: Readonly<Record<string, number>> = {
+  eth_call: 1,
+  eth_getBalance: 1,
+  eth_getBlockByNumber: 0,
+  eth_getCode: 1,
+  eth_getProof: 2,
+  eth_getStorageAt: 2,
+  eth_getTransactionCount: 1,
+}
+
+/**
+ * Serves the head and `latest` state reads as of the block `resolve` names, such as the block of
+ * a receipt a check must observe; `undefined` leaves the request as it is. A load-balanced node
+ * that has not imported the block answers `-32001`, which {@link rpcTransport} retries, or a null
+ * block, retried here, instead of older state with no error. If the block stays missing, `resolve`
+ * is asked again, since a head one node reported may be ahead of the node serving the read; a
+ * read never moves below what `resolve` names, so it fails rather than return older state.
+ */
+function atBlock(
+  transport: Transport,
+  resolve: (request: ReturnType<Transport>['request']) => Promise<Hex | undefined>,
+): Transport {
+  return (parameters) => {
+    const resolved = transport(parameters)
+    const request = (async (args, options) => {
+      const index = blockParameter[args.method]
+      if (args.method !== 'eth_blockNumber' && index === undefined)
+        return resolved.request(args, options)
+      const params = [...((args.params as unknown[] | undefined) ?? [])]
+      if (index !== undefined && params[index] !== undefined && params[index] !== 'latest')
+        return resolved.request(args, options)
+      let block = await resolve(resolved.request)
+      if (block === undefined) return resolved.request(args, options)
+      if (index === undefined) return block
+      const at = async (block: Hex) => {
+        const pinned = [...params]
+        pinned[index] = block
+        for (let attempt = 0; ; attempt++) {
+          const result = await resolved.request({ ...args, params: pinned }, options)
+          if (result !== null || args.method !== 'eth_getBlockByNumber' || attempt === 6)
+            return result
+          await new Promise((done) => setTimeout(done, 250 * 2 ** attempt))
+        }
+      }
+      for (let resample = 0; ; resample++) {
+        let missing: unknown
+        try {
+          const result = await at(block)
+          if (result !== null) return result
+          missing = result
+        } catch (error) {
+          // Other errors, such as an execution revert, describe the block that was read.
+          if (!isMissingBlock(error)) throw error
+          missing = error
+        }
+        const next = resample < 3 ? await resolve(resolved.request) : undefined
+        if (next === undefined || next === block) {
+          if (missing === null) return null
+          throw missing
+        }
+        block = next
+      }
+    }) as typeof resolved.request
+    return { ...resolved, request }
+  }
+}
+
+/**
+ * Whether `error` says the node lacks the requested block: `-32001`, which
+ * {@link retryUnimportedBlocks} reports as a 503, or a missing header or block message.
+ */
+function isMissingBlock(error: unknown): boolean {
+  for (let cause = error; cause instanceof Object; cause = (cause as { cause?: unknown }).cause) {
+    const { code, status, message } = cause as {
+      code?: unknown
+      status?: unknown
+      message?: unknown
+    }
+    if (code === ResourceNotFoundRpcError.code || status === 503) return true
+    if (
+      typeof message === 'string' &&
+      /header not found|block not found|unknown block/i.test(message)
+    )
+      return true
+  }
+  return false
 }
 
 /** The lifecycle transport of a configured RPC: its credential headers and a 60s request timeout. */

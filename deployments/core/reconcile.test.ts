@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
@@ -43,6 +51,7 @@ import {
 import { deploymentStep } from '../modules/index.js'
 import * as Inspection from './inspection.js'
 import { pendingDeploymentPath } from './bundle.js'
+import { rpcClient } from '../chain/runtime.js'
 
 const chain = vi.hoisted(() => ({
   getBlockNumber: vi.fn(async () => 250_000n),
@@ -53,6 +62,7 @@ const chain = vi.hoisted(() => ({
     }): Promise<{
       transactionHash: Hex
       status: string
+      blockNumber?: bigint
       contractAddress?: `0x${string}` | null
       logs?: TransactionReceipt['logs']
     }> => {
@@ -65,10 +75,15 @@ const chain = vi.hoisted(() => ({
   ),
   getCode: vi.fn(async (_parameters: { address: string }): Promise<string> => '0x60'),
   readContract: vi.fn(),
+  waitForTransactionReceipt: vi.fn(async ({ hash }: { hash: Hex }) => ({
+    transactionHash: hash,
+    status: 'success',
+    blockNumber: 7n,
+  })),
 }))
 vi.mock(import('../chain/runtime.js'), async (original) => ({
   ...(await original()),
-  rpcClient: () => chain as never,
+  rpcClient: vi.fn(() => chain as never),
 }))
 // Profiles bind to the released ZoneRouterFactory; the registry records none yet, so release one here.
 const releasedZoneRouterFactory = vi.hoisted(
@@ -722,7 +737,27 @@ describe('Earn deployment lifecycle', () => {
         ).rejects.toThrow('expected state')
 
         Object.assign(engine, { owner: profile.owner, earnVault: core.earnVault })
+        vi.mocked(rpcClient).mockClear()
         await recordAuthorityAction({ ...options, step: handoff, transactions: [hash] })
+        // The check reads at the transaction's block, not a load-balanced node's latest.
+        expect(chain.waitForTransactionReceipt).toHaveBeenCalledWith(
+          expect.objectContaining({ hash }),
+        )
+        expect(rpcClient).toHaveBeenCalledWith(options.rpcUrl, 7n)
+        // A receipt that cannot be fetched falls back to latest instead of failing the step.
+        vi.mocked(rpcClient).mockClear()
+        chain.waitForTransactionReceipt.mockRejectedValueOnce(new Error('timed out'))
+        await recordAuthorityAction({ ...options, step: handoff, transactions: [hash] })
+        expect(rpcClient).toHaveBeenLastCalledWith(options.rpcUrl, undefined)
+        // So does a replacement's receipt, which says nothing about this transaction's block.
+        vi.mocked(rpcClient).mockClear()
+        chain.waitForTransactionReceipt.mockResolvedValueOnce({
+          transactionHash: `0x${'ef'.repeat(32)}`,
+          status: 'success',
+          blockNumber: 9n,
+        })
+        await recordAuthorityAction({ ...options, step: handoff, transactions: [hash] })
+        expect(rpcClient).toHaveBeenLastCalledWith(options.rpcUrl, undefined)
         const complete = await prepareLifecycleStep(options)
         expect(complete.kind).toBe('complete')
         expect(await prepareLifecycleStep(options)).toEqual(complete)
@@ -890,9 +925,10 @@ describe('Earn deployment lifecycle', () => {
         join(broadcast, '12345678-latest.json'),
         JSON.stringify({
           transactions: [{ hash: reuse }],
-          receipts: [{ transactionHash: reuse, status: '0x1' }],
+          receipts: [{ transactionHash: reuse, status: '0x1', blockNumber: '0x2a' }],
         }),
       )
+      vi.mocked(rpcClient).mockClear()
       const recorded = await recordFoundryAction({
         root,
         profilePath,
@@ -903,7 +939,7 @@ describe('Earn deployment lifecycle', () => {
           action: planEarnDeployment(routerProfile).find(({ id }) => id === 'deploy-zone-router')!,
           root: checkout,
           arguments: ['script', 'script/zone/deploy/DeployZoneRouter.s.sol:DeployZoneRouterScript'],
-          environment: {},
+          environment: { FOUNDRY_BROADCAST: join(root, 'broadcast') },
           calldata,
           rawGasEstimate: true,
           pending: { ...pending, outputs: { ...pending.outputs, zoneRouter: router } },
@@ -911,6 +947,44 @@ describe('Earn deployment lifecycle', () => {
         },
       })
       expect(recorded.actions['deploy-zone-router']?.transactions).toEqual([creation])
+      // The broadcast's receipt block pins the post-broadcast check.
+      expect(rpcClient).toHaveBeenCalledWith('http://chain.test', 42n)
+      // A saved receipt without a status is looked up rather than taken as failed.
+      const later: Hex = `0x${'7f'.repeat(32)}`
+      writeFileSync(
+        join(broadcast, '12345678-latest.json'),
+        JSON.stringify({
+          transactions: [{ hash: reuse }, { hash: later }],
+          receipts: [
+            { transactionHash: reuse, status: '0x1', blockNumber: '0x2a' },
+            { transactionHash: later, blockNumber: '0x2b' },
+          ],
+        }),
+      )
+      chain.getTransactionReceipt.mockImplementationOnce(async () => ({
+        transactionHash: later,
+        status: 'success',
+        blockNumber: 43n,
+      }))
+      vi.mocked(rpcClient).mockClear()
+      await recordFoundryAction({
+        root,
+        profilePath,
+        profile: routerProfile,
+        rpcUrl: 'http://chain.test',
+        step: {
+          kind: 'foundry',
+          action: planEarnDeployment(routerProfile).find(({ id }) => id === 'deploy-zone-router')!,
+          root: checkout,
+          arguments: ['script', 'script/zone/deploy/DeployZoneRouter.s.sol:DeployZoneRouterScript'],
+          environment: { FOUNDRY_BROADCAST: join(root, 'broadcast') },
+          calldata,
+          rawGasEstimate: true,
+          pending: { ...pending, outputs: { ...pending.outputs, zoneRouter: router } },
+          outputPath: join(root, '.earn', 'out.json'),
+        },
+      })
+      expect(rpcClient).toHaveBeenCalledWith('http://chain.test', 43n)
       savePendingDeployment(profilePath, routerProfile, {
         ...pending,
         latestOutputs: { zoneRouter: router },
@@ -983,10 +1057,8 @@ describe('release contract steps', () => {
         String(cardsProfile.chainId),
       )
       mkdirSync(broadcast, { recursive: true })
-      writeFileSync(
-        join(broadcast, `${calldata.slice(2, 10)}-latest.json`),
-        JSON.stringify({ transactions: [{ hash: unmined }], receipts: [] }),
-      )
+      const stale = join(broadcast, `${calldata.slice(2, 10)}-latest.json`)
+      writeFileSync(stale, JSON.stringify({ transactions: [{ hash: unmined }], receipts: [] }))
       const action = planEarnDeployment(cardsProfile).find(
         ({ id }) => id === 'deploy-card-provider',
       )!
@@ -1006,8 +1078,44 @@ describe('release contract steps', () => {
           rawGasEstimate: false,
           pending,
           outputPath: foundryOutputPath(root, profilePath),
+          // Forge sent nothing, so the file is as it was before Forge ran.
+          broadcastBefore: statSync(stale).mtimeMs,
         },
       })
+      // The stale broadcast does not pin the post-Forge check to an earlier block.
+      expect(rpcClient).toHaveBeenCalledWith('http://chain.test', undefined)
+      // A broadcast file it cannot parse, or one of an unexpected shape, leaves the check on latest
+      // instead of failing the step.
+      for (const contents of [
+        '{',
+        'null',
+        '{"transactions":{},"receipts":{}}',
+        '{"transactions":[null],"receipts":[null]}',
+      ]) {
+        writeFileSync(stale, contents)
+        vi.mocked(rpcClient).mockClear()
+        savePendingDeployment(profilePath, cardsProfile, pending)
+        await recordFoundryAction({
+          root,
+          profilePath,
+          profile: cardsProfile,
+          rpcUrl: 'http://chain.test',
+          step: {
+            kind: 'foundry',
+            action,
+            root,
+            arguments: ['script', target],
+            environment: {},
+            calldata,
+            rawGasEstimate: false,
+            pending,
+            outputPath: foundryOutputPath(root, profilePath),
+            // Forge sent nothing, so the file is as it was before Forge ran.
+            broadcastBefore: null,
+          },
+        })
+        expect(rpcClient).toHaveBeenCalledWith('http://chain.test', undefined)
+      }
       expect(recorded.actions['deploy-card-provider']).toMatchObject({
         transactions: [],
         verification: 'chain',
@@ -1165,6 +1273,7 @@ describe('broadcast receipt recovery', () => {
       chain.getTransactionReceipt.mockResolvedValue({
         transactionHash: fixture.hash,
         status: 'success',
+        blockNumber: 9n,
         contractAddress: fixture.controller,
         logs: [],
       })
@@ -1176,8 +1285,10 @@ describe('broadcast receipt recovery', () => {
         transactions: [fixture.hash],
         verification: 'broadcast',
       })
+      // The unsaved receipt still pins the post-Forge check to its block.
+      expect(rpcClient).toHaveBeenCalledWith(fixture.options.rpcUrl, 9n)
       expect(chain.getTransactionReceipt).toHaveBeenCalledWith({ hash: fixture.hash })
-      expect(chain.getTransactionReceipt).toHaveBeenCalledTimes(2)
+      expect(chain.getTransactionReceipt).toHaveBeenCalledTimes(3)
     } finally {
       fixture.cleanup()
     }
