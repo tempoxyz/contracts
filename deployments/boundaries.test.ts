@@ -84,11 +84,12 @@ function imports(file: string) {
 }
 
 /** The card provider a path belongs to, its vendored code included. */
-const provider = (path: string) =>
-  /^(?:src\/spend\/providers|vendor)\/(bridge|rain)\//.exec(path)?.[1]
+const provider = (path: string) => /^(?:src\/spend\/providers|vendor)\/([^/]+)\//.exec(path)?.[1]
 
 /** Why importing the target from the file crosses a domain boundary, if it does. */
 function crossing(file: string, target: string): string | undefined {
+  if (/^src\/earn\/(core|router)\//.test(file) && target.startsWith('src/earn/engines/'))
+    return 'the vault and router depend on engine interfaces, not venue implementations'
   if (
     /^src\/(earn|interfaces\/earn)\//.test(file) &&
     /^src\/(zone|spend|interfaces\/(zone|spend))\//.test(target)
@@ -115,6 +116,14 @@ function crossing(file: string, target: string): string | undefined {
 
 describe('Solidity domain boundaries', () => {
   test('classifies crossings', () => {
+    for (const file of [
+      'src/earn/core/EarnVault.sol',
+      'src/earn/router/SingleZoneEarnRouter.sol',
+    ]) {
+      expect(crossing(file, 'src/earn/engines/hold/HoldEngine.sol')).toBeDefined()
+      expect(crossing(file, 'src/interfaces/earn/engines/IEarnEngine.sol')).toBeUndefined()
+    }
+    expect(crossing('src/spend/providers/new/X.sol', 'vendor/rain/Y.sol')).toBeDefined()
     expect(crossing('src/earn/core/EarnVault.sol', 'src/zone/ZoneRouter.sol')).toBeDefined()
     expect(
       crossing('src/zone/ZoneRouter.sol', 'src/interfaces/earn/IEarnVault.sol'),
@@ -145,6 +154,43 @@ describe('Solidity domain boundaries', () => {
       '// comment\rimport "\\x2e/J\\u002esol";',
     ].join('\n')
     expect(lex(source).paths).toEqual(['../zone/B.sol', './D.sol', 'g/G.sol', './I.sol', './J.sol'])
+  })
+
+  test('each domain has interfaces, tests and deployment scripts in the shared project', () => {
+    const files = tracked('src/**.sol', 'test/**.sol', 'script/**.sol')
+    const domains = new Set(
+      files.flatMap((file) => {
+        const domain = /^src\/(?!demo\/|interfaces\/)([^/]+)\//.exec(file)?.[1]
+        return domain ? [domain] : []
+      }),
+    )
+    for (const domain of domains) {
+      for (const folder of ['src/interfaces', 'test', 'script']) {
+        const prefix = folder + '/' + domain + '/'
+        expect(
+          files.some((path) => path.startsWith(prefix)),
+          prefix,
+        ).toBe(true)
+      }
+    }
+    // The Rain fixture reproduces the upstream compiler settings for vendored sources.
+    expect(
+      tracked('foundry.toml', '*/foundry.toml', ':!vendor/**', ':!script/spend/rain/foundry.toml'),
+    ).toEqual(['foundry.toml'])
+  })
+
+  test('first-party Solidity declares a license and imports local sources relatively', () => {
+    const files = tracked('src/**.sol', 'test/**.sol', 'script/**.sol')
+    expect(files.filter((file) => !/^\/\/ SPDX-License-Identifier: \S/.test(read(file)))).toEqual(
+      [],
+    )
+    expect(
+      tracked('src/**.sol').flatMap((file) =>
+        lex(read(file))
+          .paths.filter((path) => path.startsWith('src/'))
+          .map((path) => file + ': ' + path),
+      ),
+    ).toEqual([])
   })
 
   test('imports flow from spend to Zone to Earn, with providers kept apart', () => {
@@ -395,6 +441,14 @@ test('the repository carries no implicit agent instructions', () => {
     'AGENTS.md',
     'AGENTS.override.md',
     'CLAUDE.md',
+    'CLAUDE.local.md',
+    'GEMINI.md',
+    '.windsurfrules',
+    '.windsurf/rules/**',
+    '.github/agents/**',
+    '.github/prompts/**',
+    '.cursor/commands/**',
+    '.claude/commands/**',
     'SKILL.md',
     '.cursorrules',
     '.cursor/rules/**',

@@ -14,22 +14,7 @@ manifest. Local E2E consumes the typed localnet state directly.
 ## Cases and selection
 
 Run `pnpm e2e:local -- --list` to print case IDs, groups and descriptions without starting a
-network. Each [module folder](../../e2e/modules/) is a group; the [registry](../../e2e/harness/modules.ts)
-discovers its cases. A case owns the setup and assertions for one user interaction; shared actions
-perform the transactions.
-
-A run takes at most one selector:
-
-- no selector runs the `default: true` acceptance cases the target supports: a public lifecycle,
-  plus the Zone lifecycle and protected-access acceptance cases when the stack offers them;
-- `--case <id>` runs one case, the smallest isolating flow;
-- `--group <module>` runs one module's cases;
-- `--all` runs every case the target supports;
-- `--launch` is the release gate: every `launch: true` case the target supports.
-
-`--variant <engine kind|all>` picks the local stack's engine (default `erc4626`); a local run with
-`--earn-file <profile.json>` uses the profile's engine instead. `--shard <index>/<count>` splits the
-selection into `count` bins balanced by each case's `weight`.
+network. Use `--case <id>` to isolate a failure and `--launch` for the release gate.
 
 [Selection tests](../../e2e/harness/selection.test.ts) specify which cases a target supports;
 [launch coverage](../../e2e/harness/modules.test.ts) checks the release gate. The

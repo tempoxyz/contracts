@@ -192,6 +192,23 @@ test('local documentation links and anchors resolve', () => {
   expect(problems).toEqual([])
 })
 
+test('fee specification headings quoted in Solidity still resolve', () => {
+  const headings = new Set<string>()
+  marked.walkTokens(documentTokens('docs/earn/architecture/fees.md'), (token) => {
+    if (token.type === 'heading') headings.add(token.text)
+  })
+  const references = files
+    .filter((file) => file.startsWith('src/earn/') && file.endsWith('.sol'))
+    .flatMap((file) => {
+      const source = readFileSync(join(root, file), 'utf8').replace(/\s*\n\s*\/\/\/\s*/g, ' ')
+      return [...source.matchAll(/fees\.md, "([^"]+)"(?: and "([^"]+)")?/g)].flatMap(
+        ([, first, second]) => (second ? [first!, second] : [first!]),
+      )
+    })
+  expect(references.length).toBeGreaterThan(0)
+  expect(references.filter((name) => !headings.has(name))).toEqual([])
+})
+
 test('first-party guides link to address records instead of freezing a network address', () => {
   const copies = files
     .filter(

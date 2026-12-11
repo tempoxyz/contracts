@@ -1,57 +1,19 @@
 # Design
 
-How a card from any provider pays from funds a cardholder keeps on Tempo, publicly or in a Zone, in
-stablecoin or Tempo Earn shares. Every program is a `CardSpender` over one provider engine, its
-`ICardProvider`, deployed by a `CardFactory`. The shape follows Tempo Earn: a stable contract users
-point at (Earn's `EarnVault`, here the program), over a provider-specific engine (Earn's
-`IEarnEngine`, here the provider contract) whose optional behavior is an ERC-165 capability. This page owns the
-shared design; [bridge/](bridge/README.md) and [rain/](rain/README.md) own each provider.
+[Bridge](bridge/README.md) pays through a spender clone. [Rain](rain/README.md) pays collateral directly.
 
 ## Components
 
-| Contract                                                               | Admin                    | Function                                                                                                       |
-| ---------------------------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| [`CardSpender`](../../src/spend/CardSpender.sol)                       | None                     | Pays a `CardSpend` to a destination its provider authorizes; public entry point and the Zone router's spender. |
-| [`CardFactory`](../../src/spend/CardFactory.sol)                       | None                     | Deploys a program at a CREATE2 address fixed by its ID, provider and router factory.                           |
-| [`ICardProvider`](../../src/interfaces/spend/ICardProvider.sol) engine | The provider's contracts | Decides destinations, Earn vaults and the provider's pause; optionally names what the program pays through.    |
-| [`ZoneRouter`](../../src/zone/ZoneRouter.sol) (Spend op)               | None                     | Receives the Zone withdrawal, hands `maxInput` to the program (its listed spender), returns the change.        |
-
-| Provider | Provider contract                                                       | How the program pays                                                                       |
-| -------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Rain     | [`RainProvider`](../../src/spend/providers/rain/RainProvider.sol)       | Directly, into a Rain collateral contract.                                                 |
-| Bridge   | [`BridgeProvider`](../../src/spend/providers/bridge/BridgeProvider.sol) | Through the program's Bridge spender clone and the "TS" handler, into a settlement wallet. |
-
-A program has one address for its life, and cardholders' access keys and the Zone's router name it. It
-is never upgraded or migrated: its constructor takes only its provider and the `ZoneRouterFactory` whose
-routers may call `spendFrom` (its `CardFactory`'s), and a provider replaces a program by deploying a new one, which means cardholders authorize a new key and the Zone admits a new
-router. The program is ownerless, with no setter, no pause of its own and no operator key in the audit
-scope.
-
-A program needs no pause of its own. Bridge's spender factory pause stops its programs through
-`BridgeProvider.paused()`, which also reads as paused while the factory would not route the clone's "TS"
-calls. Rain's contracts have no pause, so Rain has no on-chain stop: it stops a program by revoking its
-access keys and Zone keys, the only senders of its spends, which can pay only destinations the provider
-authorizes (for Rain, collateral Rain controls). Cardholders can revoke their keys, and a
-fix to the core means a new program either way.
+Cardholders authorize a [program](../../src/spend/CardSpender.sol), not an interchangeable backend.
+A replacement requires new keys and a new router admission. The [factory](../../src/spend/CardFactory.sol)
+binds the program to its provider and router factory. Bridge can stop programs at its spender factory;
+Rain has no on-chain pause and must revoke the relevant keys.
 
 ## The provider
 
-`ICardProvider` answers three questions on every spend:
-
-- `isAuthorizedDestination(payer, destination, token, hint, isPrivate)`: may this payer's spend of this
-  token pay this destination? `hint` is the provider's evidence about the destination, carried in
-  `CardSpend.destinationHint`. `isPrivate` comes from the program, true only for `spendFrom`, so a provider
-  contract applies "a private spend must not name the cardholder" without inspecting the payer. A private
-  spend has no payer: the program passes zero.
-- `isAllowedVault(vault)`: may spends redeem this Earn vault's shares? A vault's `withdrawExact` decides
-  where redeemed value goes, so allowing one is as strong as adding a destination.
-- `paused()`: have the provider's own contracts stopped spends?
-
-The optional `ICardProviderPayout` capability names a `payoutTarget` and the `payoutData` for a spend. When
-the provider declares it (ERC-165, read once in the constructor), the program pays by approving the target
-for the spend's input and calling it as the payer. Bridge needs this because its factory must govern
-every spend through its own clone; a provider without such contracts, like Rain, lets the program pay
-directly. Either way the program checks the destination got exactly the amount.
+The [provider interfaces](../../src/interfaces/spend/ICardProvider.sol) separate destination and vault
+policy from the optional payout mechanism. Allowing a vault is as consequential as adding a destination:
+its withdrawal determines where the funds go. A payout target must enforce the policy itself.
 
 ## Flows
 
@@ -149,13 +111,5 @@ The [card spend threat model](../threat-models/card-spend.md#accepted-risks) own
 
 ## Adding a provider
 
-1. Vendor the provider's contracts unmodified under `vendor/<provider>/` and record their provenance
-   in [VENDORED.md](../../vendor/VENDORED.md).
-2. Write its `ICardProvider` in `src/spend/providers/<provider>/`, reading the provider's contracts as they
-   are. Authorize only pooled destinations when `isPrivate` is true. Implement `ICardProviderPayout` only if
-   the provider's own contracts must move the funds.
-3. Deploy a program with `CardFactory.deploy(programId, provider)`, on the `CardFactory` for the
-   `ZoneRouterFactory` whose routers may call it, and a Spend-mode router from that factory that lists it.
-4. Add a provider to [`e2e/spend/src/providers/`](../../e2e/spend/src/providers/) implementing
-   [`CardProvider`](../../e2e/spend/src/provider.ts): deploy, the three destinations, and its own
-   settlement.
+Keep private destinations pooled. Use a payout target only when the provider must move the funds.
+[Provider contracts](../../src/spend/providers/) · [Provenance](../../vendor/VENDORED.md) · [E2E adapter](../../e2e/spend/src/provider.ts).

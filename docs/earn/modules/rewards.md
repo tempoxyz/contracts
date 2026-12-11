@@ -1,47 +1,14 @@
 # Rewards
 
-This page owns the `rewards` module: `EarnContributionController`, `EarnMerkleRewardDistributor`,
-`EarnRewardsFactory`, their trust boundaries, deployment, and tests. Tempo API, Tempo's offchain
-service outside this repository, owns campaign configuration, eligibility, rate observations,
-calculations, Merkle statements, transaction coordination, proofs, monitoring, and operator
-signing. This repository holds the contracts, deployment steps and [deployment profile parser](../../../deployments/modules/earn/rewards/schema.ts).
-A valid profile is not evidence that the API accepted a campaign or started settlements.
-
-There are two reward mechanisms, each with an optional contract:
-
-- **Exchange-rate contributions.** `EarnVault.contribute` adds base assets to backing without
-  minting EarnShare to the funder, so every outstanding EarnShare becomes more valuable.
-  `EarnContributionController` optionally orchestrates owner-triggered, supply-bounded funding.
-- **EarnShare Merkle settlement.** `EarnMerkleRewardDistributor` holds EarnShare and pays cumulative,
-  recipient-specific entitlements through published roots, permissionless multiproof pushes, and
-  permissionless claims.
-
-Neither contract has EarnShare issuer, EarnVault or EarnFees configuration, engine, router, or
-policy-administrator authority. The core `contribute` sequence is in
-[flows](../architecture/flows.md#contribution) and fee treatment in [fees](../architecture/fees.md).
-Audit coverage is in [audits](../../audits.md#coverage).
+Use contributions for every active holder and Merkle settlement for recipient-specific amounts.
+Tempo API, not the contracts, controls campaign selection, calculation, proof distribution and signing.
+A valid [profile](../../../deployments/modules/earn/rewards/schema.ts) does not mean settlements have started.
 
 ## Exchange-rate contributions
 
-Contributed assets follow the engine deposit path of user capital. Existing active holders receive
-the increase net of positive-accrual fees, and because the venue mints new shares to the engine,
-unrelated direct venue holders do not benefit.
-
-`contribute` is permissionless and bounded by the caller's allowance. EarnVault stores no provider
-list, funding policy, or rewarder allowlist. A contribution requires nonzero active EarnShare supply
-and may proceed while async exits are open; queued claims have already left active NAV, so only the
-active pool benefits.
-
-**Why exchange-rate rewards:** every existing EarnShare becomes more valuable without a second
-balance, Merkle allocation, claim flow, Zone reward integration, or per-user data disclosure.
-Funding policy stays offchain and best-effort.
-
-**Reward-rate admission limit.** After fees, an explicit reward addition may not raise the normalized
-managed engine-share/EarnShare rate above a fixed 100× multiple of the current baseline (about 68
-years at 7% annual compounding). Over-limit contributions revert while deposits and exits continue,
-and organic venue yield is never blocked. Venue shares sent directly to the engine stay quarantined
-until `absorbEngineShareSurplus(engineShares)` passes the same check. The exact rule is under
-[accounting anchors](../architecture/system.md#accounting-anchors).
+A [contribution](../architecture/flows.md#contribution) raises the value of active shares without
+per-holder records or a separate Zone claim. Queued claims no longer participate.
+Budget for [fees](../architecture/fees.md) and [reward headroom](../architecture/system.md#reward-admission-limit).
 
 **Eligibility.** Reward eligibility is the live EarnShare supply. On a protected deployment the
 [access policy](../../../deployments/modules/earn/access-policy/) keeps ineligible accounts from acquiring EarnShare; TIP-403 membership is
@@ -49,25 +16,10 @@ not Merkle reward registration.
 
 ### Optional controller
 
-The funder keeps custody and approves the [controller](../../../src/earn/rewards/EarnContributionController.sol); there is no escrow or guaranteed-funding
-layer, because rewards are additive and contractually operated. Each funding call first checkpoints
-pending fees and requires the fee-inclusive EarnShare supply to be nonzero and at most
-`maxEarnShareSupply`, then pulls the requested amount and calls `contribute`. A supply above the
-bound means a just-in-time deposit or fee crystallization would dilute the contribution; a lower
-supply remains eligible. In `fund`, any failure of the checkpoint, supply check, transfer, or
-contribution rolls the leg back and records zero, so operators must confirm the mined `Funded`
-event and set a reviewed gas limit, or estimation may choose the cheaper caught-failure path.
-
-For two or more providers, Tempo API submits one ordered `fundBatchExact` call that checks the supply
-bound once and settles every amount atomically; one failed or underfunded leg reverts the batch and
-never charges another wallet for its shortfall. The batch pulls every leg first, emitting `Funded`
-per funder, and then makes a single `contribute` call for the sum, so the EarnVault emits one
-`Contributed` event per batch. The controller cannot mint, change EarnVault
-configuration, or withdraw backing, has no withdrawal or rescue path, and retains nothing it pulls
-after a call. It keeps a standing maximum asset approval to its immutable EarnVault (Tempo charges every
-zero-to-nonzero allowance as a new storage slot), so only that EarnVault could pull asset sent to the
-controller directly. It can be paused, replaced, or omitted without affecting ordinary Earn behavior.
-Providers can always call `EarnVault.contribute` directly.
+The funder approves the [controller](../../../src/earn/rewards/EarnContributionController.sol) without
+escrowing funds. Size the supply bound for fee crystallization as well as deposits. Check the mined
+`Funded` amount and set a reviewed gas limit: estimation can select the cheaper caught-failure path.
+Use [exact batches](../../../test/earn/rewards/EarnContributionController.t.sol) when several providers must settle together.
 
 ## Merkle distributor
 
@@ -147,37 +99,13 @@ target-yield contribution changes the exchange rate that denominates the boost s
 
 ## Installation
 
-Reward periphery is installed in one of two ways; in both, leaves stay domain-bound to the
-distributor address.
+For a [new profile](../../../profiles/README.md#rewards), verify the distributor’s deadline and
+[policy membership](../../../deployments/modules/earn/access-policy/membership.ts) for both distributor and treasury.
+[Deployment checks](../../../deployments/modules/earn/rewards/steps.test.ts) cover the onchain steps, not API configuration.
 
-**With a new profile stack.** A [profile](../../../profiles/README.md#rewards) may include
-`targetYield` (deploys the controller) and `boostRewards` (deploys the distributor). The lifecycle
-runs `deploy-merkle-distributor` after `deploy-router` and `deploy-contribution-controller` after
-`validate-access` ([step order](../../deployment/deployment.md#authority-boundaries)), both as the
-deployer through `script/earn/deploy/DeployEarnMerkleRewardDistributor.s.sol` and
-`script/earn/deploy/DeployEarnContributionController.s.sol`. Both contracts are owned directly by the
-profile `owner`. The distributor's treasury is `boostRewards.treasury`, its campaign ID derives from
-the chain ID, profile ID, and version, and its claim deadline is 30 days after
-`boostRewards.endTimestamp`. The profile parser requires that derived deadline to fit `uint40`.
-Before a new distributor deploys, the lifecycle also checks that the deadline is later than the
-selected chain's latest block timestamp. Already-deployed historical distributors remain verifiable
-after expiry. A protected EarnShare must whitelist the distributor and its treasury
-([required members](../../../deployments/modules/earn/access-policy/membership.ts)), and the treasury is a privileged role the public
-fixture-key guard checks. Each component is its own intent component, so a constructor change
-replaces only that contract. The lifecycle never deploys or configures the offchain service.
-
-**For an existing EarnVault.** [`EarnRewardsFactory`](../../../src/earn/rewards/EarnRewardsFactory.sol) is
-ownerless and permissionless. `install(earnVault, owner, treasury, claimDeadline, targetYield,
-boostRewards)` deploys either or both components with `CREATE2`, assigns `owner` directly, and keeps
-no authority. A boost installation requires a nonzero treasury and a future deadline; a
-target-yield-only installation requires both to be zero. The controller address depends on the vault
-and owner, and the distributor's on the vault, owner, treasury, and deadline, with the zero-padded
-EarnVault address as its campaign ID. `predictContributionController` and `predictMerkleDistributor`
-expose both, and repeating an exact installation returns the existing contracts after checking their
-bindings and owner. Different inputs can produce several distributors for the same EarnVault, and
-the factory grants none of them canonical status: Tempo API's verified vault configuration selects
-the instances it operates, and clients must not discover authority by enumerating factory
-deployments.
+For an [existing vault](../../../test/earn/rewards/EarnRewardsFactory.t.sol), use the verified API configuration:
+several distributors can exist for one vault. Factory enumeration cannot establish which one to use.
+Leaves remain bound to the distributor address.
 
 ### Rewards factory releases
 

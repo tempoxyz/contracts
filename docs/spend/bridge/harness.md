@@ -43,15 +43,9 @@ recipient.
 `test/spend/bridge/e2e/Matrix.t.sol` crosses scenarios with rails and funding. The rail hooks are in
 [`SpendRail.sol`](../../../test/spend/bridge/harness/SpendRail.sol).
 
-## Extending it
-
-- **A setup:** write `abstract contract MyRail is RailDefaults` in `test/spend/bridge/rails/`, add one contract
-  per funding source to `test/spend/bridge/e2e/Matrix.t.sol` and to `SETUPS` in `script/spend/bridge/matrix.py`, then run
-  `python3 script/spend/bridge/matrix.py` to exercise every setup with the Spend profile.
-- **A scenario:** add a `test_` function to `CardScenarios` that drives `CardProgramModel` and asserts
-  through `_railValue`, `_assertSpent`, `_assertSettled` and `_assertLedger`. If a setup lacks a
-  capability, branch on `_railCaps()`, pin what the setup does, and call `_gap("reason")` so the
-  matrix lists it. Use `vm.skip` only when the scenario cannot apply.
+[Matrix generation](../../../script/spend/bridge/matrix.py) checks all [setups](../../../test/spend/bridge/e2e/Matrix.t.sol)
+against the [scenarios](../../../test/spend/bridge/e2e/CardScenarios.sol).
+A missing capability is a measured gap, not a skip. Skip only scenarios that cannot apply.
 
 ## Pitfalls
 

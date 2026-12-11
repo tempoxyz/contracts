@@ -4,10 +4,7 @@
 deposits and redemptions, and spends through spenders fixed at deployment.
 [`ZoneRouterFactory`](../../src/zone/ZoneRouterFactory.sol) deploys it, and the
 [spenders](#spenders) pay a spend: `SendSpender`, in [`src/zone/spenders/`](../../src/zone/spenders/),
-to a public address, and a card program's `CardSpender`, in [`src/spend/`](../spend/README.md), through
-its card provider. The router, its factory and `SendSpender` live in the
-[`src/zone/`](README.md) domain of the repository's one Foundry project, compiled with solar, and import only
-Earn's interfaces. Card spend through it is in the [card spend design](../spend/design.md).
+to a public address, and [card programs](../spend/design.md) through their providers.
 
 `SingleZoneEarnRouter` ([Earn's zone router](../earn/modules/zone-router.md)) is the router Earn runs in
 production today. `ZoneRouter`'s Earn ops accept its callback data byte for byte and report the same
@@ -23,72 +20,21 @@ programs by listing each program's spender at creation.
 
 ## Factory
 
-- **Ownerless and permissionless.** `deploy(mode)` creates the router with CREATE2, salted by the
-  mode's hash: one mode has one address, and deploying it again returns the existing router.
-  `predict(mode)` gives the address in advance.
-- **Provenance.** `isRouter(address)` and `RouterDeployed(router, modeHash, mode)` let a Zone admin
-  check that a gateway came from the factory, with the expected mode, before admitting it.
-- **One factory per router version.** A new version ships as a new factory; deployed routers keep
-  working, and each customer moves by deploying its mode there and having its Zone admit it.
-
-Nobody can change a deployed router. Enabling a spender or op means deploying a new router through
-the factory and having the Zone's Portal admin admit it as a gateway; the old router stays deployed
-so callbacks already on their way finish or bounce. The only authority is the one Zones already
-have: which gateways they admit.
+Before admitting a gateway, check [factory provenance and mode](../../test/zone/ZoneRouter.t.sol).
+A new version needs a new factory and gateway admission. Keep the old router available for
+[in-flight callbacks](../../test/zone/ZoneRouterReplacement.t.sol).
 
 ## Deployment
 
-A deployment profile's [`zoneRouter`](../../profiles/README.md#zone-routers) deploys one router
-with `pnpm earn deploy` beside its Earn stack, through the release `ZoneRouterFactory`, which
-[`pnpm release`](../deployment/deployment.md#releases) deploys and the release registry names; a
-profile never deploys a factory, and a network without one in its registry fails. The lifecycle runs
-the `script/zone/deploy/` scripts from the repository root, compiled with solar and source-verified
-like Earn's contracts, and records the factory as `zoneRouterFactory`:
+A [profile](../../profiles/README.md#zone-routers) uses the [released factory](../deployment/deployment.md#releases).
+Its ordered list identifies deployed spenders, including a program the profile provisions separately.
+[Deployment and activation tests](../../deployments/modules/zone-router/steps.test.ts) cover adoption and handoffs.
 
-1. `deploy-zone-router`: `factory.deploy(mode)`, then a check of `isRouter`, `predict` and every
-   immutable against the mode. When anyone, such as Bridge with its [router script](../spend/bridge/deploy.md#4-deploy-the-router-for-each-zone), already deployed the mode
-   through the factory, the step adopts that router and records its `RouterDeployed` transaction,
-   which is also what it records after its own run, so a router someone created in between keeps
-   its real creation transaction;
-2. activation, each verified onchain and otherwise handed off to its owner: `authorize-zone-router`
-   (the PropAMM pool owner admits a converting Earn mode), `enable-zone-router-tokens` (the Zone
-   enables EarnShare and the private asset for Earn ops), `register-zone-router-gateway` (the
-   Portal administrator admits the router as a callback gateway when the Zone restricts gateways)
-   and `admit-zone-router-account` (when the Zone enforces account access with open gateways, the
-   router returns funds as an ordinary depositor, so the Portal administrator admits it with
-   `setAllowedAccount`; the Portal holds one role per account, so a router needs only one of the
-   two, and after the Zone changes gateway mode either step revokes the old role and grants the new
-   one in one batch), then `seed-zone-router` (the deployer sends the router and each listed
-   spender verified as the release `SendSpender` 1 base unit of each stack token they handle and
-   calls `warm` for each token the router returns to its Zone, so no callback creates those slots;
-   EarnShare units only when the vault restarts unbacked pools. Each call is simulated first; units a
-   token's transfer policy refuses, or an unverified spender's, are noted rather than sent, see
-   [balance residues](../deployment/deployment.md#gas-residue-after-deployment)).
-   The lifecycle cannot authenticate a spender's implementation, so a router that lists spenders is
-   always handed to the pool owner and the Portal administrator, who check every spender first.
-   Before any automatic pool admission or Portal role grant, read-only constructor simulations of the reviewed local
-   factory and router builds must match the deployed runtime exactly, including their immutable
-   values. A matching getter or address alone is insufficient; missing evidence stops the grant.
-
-The module also lists the router and its Zone's Portal, Messenger, Outbox and sequencers, and its
-spenders when the route is intended to move EarnShare, as
-[required members](../../deployments/modules/earn/access-policy/membership.ts) of EarnShare's access policy. This
-includes Earn operations, a same-Zone sibling private Earn router, or a Portal that already enables
-EarnShare; unrelated Spend-only modes do not require those memberships.
-`pnpm earn verify` rechecks the factory provenance and mode and reports gateway, account,
-token, seed and conversion readiness, and for each spender: that its `ROUTER_FACTORY()` is the router's
-factory, that it is a `CardSpender` the release `CardFactory` for that factory deployed or the
-release `SendSpender` for its settings (both predicted from this checkout's builds, the
-`SendSpender` with the deployed one's compiler metadata so a comment-only source edit keeps its
-address), and, on a
-protected EarnShare the route is intended to move, that the policy admits it. A profile deploys no spender: it lists deployed ones in
-`spenders`, such as a release's `SendSpender` or a card program's `CardSpender`.
-
-[`pnpm release`](../deployment/deployment.md#releases) deploys and source-verifies the
-`ZoneRouterFactory` and the `SendSpender` that never converts, through the CREATE2 deployer with
-Earn's release salt, so each lands at an address its build fixes and whoever deploys the same one,
-Tempo or an integrator, gets the same contract; a router lands at its factory's `predict(mode)`.
-Admission and pool authorization stay with their owners, as above.
+For a router with spenders, the pool owner and Portal administrator must review each spender before
+granting access. An address or getter alone does not attest to its runtime. Check the
+[inspection results](../../deployments/modules/zone-router/inspection.ts), [policy membership](../../deployments/modules/earn/access-policy/membership.ts)
+and [balance residues](../deployment/deployment.md#gas-residue-after-deployment) before enabling traffic.
+Changing the gateway mode can require replacing a Portal role, not adding another one.
 
 ## Ops
 

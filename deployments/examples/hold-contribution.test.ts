@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { holdContribution, readFundedObservation } from './hold-contribution.js'
+import { holdContribution, nextFundingStep, readFundedObservation } from './hold-contribution.js'
 
 const year = 365n * 24n * 60n * 60n
 const start = { assets: 1_000_000n, timestamp: 0n, remainder: 0n }
@@ -68,15 +68,67 @@ test('the next interval includes the confirmed contribution, not just the sizing
   )
 })
 
-test('receipt or historical read failures yield no new observation', async () => {
-  const client = { getTransactionReceipt: vi.fn(), readContract: vi.fn() }
-  const next = () => readFundedObservation(client, vault, hash, start)
-  client.getTransactionReceipt.mockRejectedValueOnce(new Error('pending'))
-  await expect(next()).rejects.toThrow('pending')
-  client.getTransactionReceipt.mockResolvedValueOnce({ status: 'reverted', blockNumber: 42n })
-  await expect(next()).rejects.toThrow('reverted')
+test('carries dust until the first whole unit, then recovers exactly that contribution', async () => {
+  const client = {
+    getTransactionReceipt: vi.fn().mockResolvedValue({ status: 'success', blockNumber: 42n }),
+    readContract: vi.fn().mockResolvedValue(2n),
+  }
+  const first = await nextFundingStep(
+    client,
+    vault,
+    { kind: 'ready', observation: { ...start, assets: 1n } },
+    { assets: 1n, timestamp: year / 2n },
+    10_000n,
+  )
+  expect(first).toEqual({
+    kind: 'save',
+    observation: { assets: 1n, timestamp: year / 2n, remainder: year * 5_000n },
+  })
+  if (first.kind !== 'save') throw new Error('Expected a checkpoint')
+  const next = await nextFundingStep(
+    client,
+    vault,
+    { kind: 'ready', observation: first.observation },
+    { assets: 1n, timestamp: year },
+    10_000n,
+  )
+  expect(next).toEqual({ kind: 'fund', amount: 1n, checkpoint: { timestamp: year, remainder: 0n } })
+  expect(client.getTransactionReceipt).not.toHaveBeenCalled()
   expect(client.readContract).not.toHaveBeenCalled()
-  client.getTransactionReceipt.mockResolvedValueOnce({ status: 'success', blockNumber: 42n })
-  client.readContract.mockRejectedValueOnce(new Error('unavailable'))
-  await expect(next()).rejects.toThrow('unavailable')
+  if (next.kind !== 'fund') throw new Error('Expected funding')
+  expect(
+    await nextFundingStep(
+      client,
+      vault,
+      { kind: 'pending', hash, ...next.checkpoint },
+      start,
+      500n,
+    ),
+  ).toEqual({ kind: 'save', observation: { assets: 2n, timestamp: year, remainder: 0n } })
+})
+
+test('recovery retries the same hash and never sizes another top-up on failed reads', async () => {
+  const client = { getTransactionReceipt: vi.fn(), readContract: vi.fn() }
+  const pending = Object.freeze({ kind: 'pending', hash, timestamp: year, remainder: 23n } as const)
+  const recover = () =>
+    nextFundingStep(client, vault, pending, { assets: 100n, timestamp: year * 2n }, 500n)
+  client.getTransactionReceipt
+    .mockRejectedValueOnce(new Error('pending'))
+    .mockResolvedValueOnce({ status: 'reverted' })
+    .mockResolvedValue({ status: 'success', blockNumber: 42n })
+  await expect(recover()).rejects.toThrow('pending')
+  await expect(recover()).rejects.toThrow('reverted')
+  expect(client.readContract).not.toHaveBeenCalled()
+  client.readContract.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce(310n)
+  await expect(recover()).rejects.toThrow('unavailable')
+  await expect(recover()).resolves.toEqual({
+    kind: 'save',
+    observation: { assets: 310n, timestamp: year, remainder: 23n },
+  })
+  expect(client.getTransactionReceipt.mock.calls).toEqual(Array(4).fill([{ hash }]))
+  expect(client.readContract.mock.calls).toEqual(
+    Array(2).fill([
+      expect.objectContaining({ address: vault, functionName: 'totalAssets', blockNumber: 42n }),
+    ]),
+  )
 })

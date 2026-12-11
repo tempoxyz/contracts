@@ -40,35 +40,11 @@ current operator.
 
 ## Adding an engine
 
-Before writing a new engine, establish:
+Establish who holds each asset, which exits remain possible under partial liquidity or a blocked
+receiver, and how the vault independently measures movements and values active and queued claims.
+Venue-specific behavior belongs behind the [engine interface](../../../src/interfaces/earn/engines/).
 
-1. the exact asset and share units;
-2. who holds venue shares at every point;
-3. whether exits execute immediately, asynchronously, or both;
-4. how the EarnVault can independently measure deposits and exits;
-5. how partial liquidity, blocked receivers, and cancellation behave;
-6. how EarnVault contributions are deposited and reflected in redeemable NAV;
-7. which roles can move backing or change venue configuration; and
-8. how active and queued positions are valued in the base asset, including freshness and
-   manipulation bounds.
-
-A new engine should not require changes to EarnVault, EarnShare, or the Earn router. If it does,
-the proposed interface is probably leaking venue behavior into the persistent layers.
-
-### Recipe
-
-Use the [typed engine definition](../../../deployments/modules/earn/engines/engine.ts) and register it
-in the [deployment registry](../../../deployments/modules/earn/engines/index.ts). If the kind needs
-a deployable factory, the [ERC-4626 definition](../../../deployments/modules/earn/engines/erc4626.ts)
-shows how to encode deployment and verify a release; keep an unreleased factory unset rather than
-inventing an address.
-
-### Localnet and E2E
-
-The [local registry](../../../localnet/src/engines/index.ts) requires a fixture adapter for each kind;
-the [E2E registry](../../../e2e/engines/index.ts) checks the discovered adapters against the same
-kinds. The [selection tests](../../../e2e/harness/modules.test.ts) check that each kind actually runs
-in CI. Keep fixture-only addresses in the fixture record, not the production profile.
+[Typed definitions](../../../deployments/modules/earn/engines/engine.ts) · [Local fixtures](../../../localnet/src/engines/index.ts) · [E2E coverage](../../../e2e/harness/modules.test.ts).
 
 ### Related pages
 

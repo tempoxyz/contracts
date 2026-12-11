@@ -1,48 +1,6 @@
 # Bridge
 
-Card spend on Tempo with Bridge as the card provider, from balances cardholders keep in their own
-accounts: public or private (in a Zone), in stablecoin or in Tempo Earn shares, built on Bridge's
-existing card contracts. It is one provider of [card spend](../README.md):
-
-- Bridge's own contracts are in [`vendor/bridge/`](../../../vendor/bridge/);
-- ours for Bridge are in [`src/spend/providers/bridge/`](../../../src/spend/providers/bridge/), with
-  their tests in `test/spend/bridge/` and scripts in `script/spend/bridge/`.
-
-## What is here
-
-- **The card spender contracts as they are today.** `SpenderFactory`, its per-program clones and the
-  EA (ERC-20), P2 (Permit2) and TF handlers, plus the EV handler from Bridge's unmerged PR #14,
-  vendored with only import paths changed ([`vendor/VENDORED.md`](../../../vendor/VENDORED.md)). They are
-  the baseline.
-- **Tempo's contracts for Bridge's system.** `SpenderTempoSpend` ("TS"), a spender handler
-  Bridge registers like any other, and [`BridgeProvider`](../../../src/spend/providers/bridge/BridgeProvider.sol),
-  the `ICardProvider` of the program's [`CardSpender`](../../../src/spend/CardSpender.sol): the
-  stable address cardholders' access keys and the Zone router point at, which pays through the
-  program's clone and "TS". The core is provider-agnostic ([card design](../design.md)). See
-  [`docs/spend/bridge/design.md`](design.md).
-- **A card E2E harness** that runs every card scenario against any contract setup,
-  so Bridge's handlers today and the Tempo handler are tested side by side. See
-  [`docs/spend/bridge/harness.md`](harness.md).
-- **Deploy scripts for Bridge**: the handler, a program (`CardFactory`, `BridgeProvider` and its
-  `CardSpender`) and its Spend-mode router, the role-gated factory calls, and a preflight.
-
-## How it works
-
-- Bridge spends from the cardholder's account with a Tempo access key the cardholder authorized,
-  publicly and in a Zone. Public and private spend are the same `CardSpend`, paid by the same
-  `CardSpender` through the same handler code in the program's clone.
-- Public: one transaction from the cardholder's account approves the amount plus 1 base unit to the
-  program, calls `program.spend` and sets the approval back to 1 base unit, leaving the allowance
-  nonzero.
-- Private: Bridge's Zone key withdraws to the Zone's `ZoneRouter`, which transfers the
-  cardholder's `maxInput` to the program, its spender. The program settles the spend through
-  the clone and hands back what it did not use, and the router returns the change to the Zone, so
-  the settlement names no cardholder. Bridge approves the card on the Zone receipt, and the platform
-  reserve covers a settlement that fails after approval.
-- A spend pays from stablecoin, Earn shares, or both, and settles in the stablecoin the funds
-  are held in. Bridge accepts any stablecoin, so nothing is converted.
-- The spender factory governs everything: settlement destinations, pause, handler routing and the
-  vault allowlist. The integration adds no key: the program has no owner and no pause of its own.
+[Bridge integration](bridge-integration.md) · [Program design](design.md) · [Shared card design](../design.md)
 
 ## Results
 
@@ -150,7 +108,7 @@ The [Hosted E2E workflow](../../deployment/e2e-environments.md#profile-acceptanc
 ## Documents
 
 - [`docs/spend/bridge/design.md`](design.md): the design, flows, security model, decisions and audit scope.
-- [`docs/zone/zone-router.md`](../../zone/zone-router.md): the [Zone router](../../zone/README.md)
+- [`docs/zone/zone-router.md`](../../zone/zone-router.md): the Zone router
   private spends go through.
 - [`docs/spend/bridge/deploy.md`](deploy.md): deploying into the spender factory, and the calls
   each role submits. Every contract lands at a deterministic address, so Bridge running the deploy

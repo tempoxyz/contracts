@@ -92,7 +92,7 @@ describe('spend workflow', () => {
     test('counts a file moved out of scope', async () => {
       expect(
         await scope('pull_request', [
-          { filename: 'README.md', previous_filename: 'docs/spend/README.md' },
+          { filename: 'README.md', previous_filename: 'docs/spend/design.md' },
         ]),
       ).toBe('true')
     })

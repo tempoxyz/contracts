@@ -1,19 +1,9 @@
 # Design
 
-How cards pay from funds a cardholder keeps on Tempo, and the contracts that do it: what each one
-does, who controls it, what it checks and what can go wrong. This page is the single design and audit
-reference for the Bridge card integration. Bridge runs card programs in its card spender
-contracts and holds the cardholders' access keys; the card processor asks it to authorize each
-payment. Bridge is one provider of the provider-agnostic [card design](../design.md): each Bridge
-program is a `CardSpender` whose provider, `BridgeProvider`, pays through the program's spender clone and
-the "TS" handler, so Bridge's factory still governs every spend. Bridge's side of the integration
-is in [bridge-integration.md](bridge-integration.md).
+Bridge holds the cardholders’ access keys and answers the processor's authorization requests.
+See the [integration guide](bridge-integration.md) for the backend workflow.
 
 ## Purpose
-
-A card can pay from funds that a cardholder keeps on Tempo. The funds can be in a Tempo
-account (public) or in a Zone account (private). The funds can be stablecoin or Tempo Earn vault
-shares.
 
 The design follows these requirements:
 
@@ -25,35 +15,13 @@ The design follows these requirements:
 - **One mechanism.** Public and private spends both use a Tempo access key that Bridge holds.
 - **Minimal.** The contracts add no signatures, nonces or on-chain records that Bridge does not need.
 
-### Principles
-
-The contracts keep the three principles of Bridge's existing card contract, for public and private
-spends:
-
-- **Customer funds are never mixed.** Public funds stay in the cardholder account until the spend,
-  and pass through the program in the spend's own transaction. Private funds pass through the router
-  and the program in one transaction, and the change goes back to the Zone.
-- **One program cannot use the approval of another program.** Each `CardSpender`, `BridgeProvider`, clone and
-  access key belongs to exactly one program.
-- **Funds go only to an authorized destination.** The destination must be on the program's allowlist
-  for each spend. The one exception is a leaked Zone key ([accepted risks](../../threat-models/card-spend.md#accepted-risks)).
-
 ## Components
 
-| Contract                                                                                | Where it runs                                   | Admin                                             | Function                                                                                                                                                           |
-| --------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [`SpenderTempoSpend`](../../../src/spend/providers/bridge/SpenderTempoSpend.sol) ("TS") | Tempo L1, by delegatecall in each program clone | spender factory governance (Earn vault list only) | Pays a spend to a program destination from stablecoin, Earn shares, or both.                                                                                       |
-| [`CardSpender`](../../../src/spend/CardSpender.sol)                                     | Tempo L1, one for each program                  | None                                              | The program's stable address: public `spend` and the router's spender. Pays through the clone as the payer, checks the destination and returns unused input.       |
-| [`BridgeProvider`](../../../src/spend/providers/bridge/BridgeProvider.sol)              | Tempo L1, one for each program                  | None                                              | The program's `ICardProvider`: reads destinations, pause and allowed vaults from the factory and clone, and names the clone and the "TS" call the program pays by. |
-| [`CardFactory`](../../../src/spend/CardFactory.sol)                                     | Tempo L1                                        | None                                              | Deploys each program at a CREATE2 address fixed by its program ID (the `spenderId`) and provider.                                                                  |
-| [`ZoneRouter`](../../../src/zone/ZoneRouter.sol) (Spend op)                             | Tempo L1, one for each Zone and mode            | None. The mode is fixed at deployment.            | Receives a Zone withdrawal callback, sends `maxInput` to a listed spender (the program), and returns the change to the Zone.                                       |
-| [`ZoneRouterFactory`](../../../src/zone/ZoneRouterFactory.sol)                          | Tempo L1                                        | None                                              | Deploys each router at a CREATE2 address from its mode.                                                                                                            |
-
-No contract runs inside a Zone. `ZoneRouter` also has Earn Deposit and Redeem ops
-([Zone router](../../zone/zone-router.md)); they use the same callback checks, and this page
-describes the Spend op only.
-
-The contracts convert nothing: a spend settles in the stablecoin that funds it.
+The [shared card program](../design.md#components) pays through its clone.
+[BridgeProvider](../../../src/spend/providers/bridge/BridgeProvider.sol) selects the clone and
+[TS handler](../../../src/spend/providers/bridge/SpenderTempoSpend.sol), which runs by delegatecall.
+Settlement stays in the funding stablecoin on L1. No contract runs inside the Zone.
+See [program isolation and destination checks](../../threat-models/card-spend.md#security-invariants).
 
 ## Actors
 
@@ -68,41 +36,7 @@ The contracts convert nothing: a spend settles in the stablecoin that funds it.
 
 ## Setup
 
-### Program setup
-
-1. **Bridge's admin (timelock).** Registers handler "TS" in the factory and adds the program to the TS
-   allowlist.
-2. **Governance.** Calls `governorCall("UV", vault, allowed)` for each Earn vault the program can
-   spend from. This also sets the clone's standing EarnShare approval to the vault. Disallowing
-   clears it.
-3. **Tempo.** Releases the `CardFactory` for the Zone's `ZoneRouterFactory`
-   ([`pnpm release`](../../deployment/deployment.md#releases)), then deploys the program's
-   `BridgeProvider` (`factory`, `spenderId`) at its release address and
-   `CardFactory.deploy(spenderId, provider)` from a deployment profile's
-   [`cards`](../../../profiles/README.md#card-programs)
-   ([card programs](../../deployment/deployment.md#card-programs)).
-4. **Tempo.** Deploys the Zone's `ZoneRouter` through `ZoneRouterFactory`, with the program as its
-   only spender.
-5. **Zone admin.** Gives the router its gateway role. Admits the program's `refundRecipient` and
-   program wallet.
-6. **Anyone (once for each token).** Calls `router.warm(token)` and `program.warm(token)`, sends 1
-   EarnShare unit to the clone, 1 unit of each token to the program and 1 unit of each token to the
-   settlement wallet
-   ([deploy](deploy.md#6-prepare-the-program-for-low-callback-gas)).
-
-### Card enrollment
-
-The cardholder authorizes a Tempo access key that Bridge holds. Tempo enforces the scope, spend limit
-and expiry of the key in the protocol. The cardholder can revoke the key at any time.
-
-- **Tempo account.** Scope: `token.approve(recipient = program)`, `earnShare.approve(recipient =
-  program)` for Earn, and `program.spend`.
-- **Zone account.** Scope: `zoneToken.approve(recipient = outbox)` and `outbox.requestWithdrawal`.
-  The scope does not tie the two together, so Bridge always sends them in one transaction, approving
-  exactly what that withdrawal takes. An approval left standing would let the key withdraw it later
-  without charging its limit again, and let any other key with `requestWithdrawal` on the account use it.
-- **Limits.** Each key has a periodic limit for each token and an expiry. Bridge uses one key for
-  each program. Limits count gross debits.
+See [deployment and activation](deploy.md) and [card enrollment](bridge-integration.md#enrollment).
 
 ## Public spend
 
