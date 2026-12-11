@@ -20,39 +20,10 @@ deposits, and the Outbox queues withdrawals back to L1.
 
 ## Consumer API
 
-A consumer calls `Environment.run(options)`, typed in `localnet/src/environment.ts`:
-
-| Option  | Meaning                                                                                                                                                     |
-| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ready` | Required `async (environment) => result`. The containers stop and the run directory is removed when it settles, so the environment is valid only inside it. |
-
-`ready(environment)` receives:
-
-- `accounts`: fresh keys for one run. `deployer` (default-profile EarnVault owner, guardian, and
-  janitor), `accessAdministrator` (policy membership; the deployer creates the policy and hands its
-  admin over), `user` (revenue-share recipient), and `outsider` are faucet-funded.
-  `zoneAdministrator` is the L1 genesis Zone Factory owner, which enables Portal tokens, admits
-  accounts, registers gateways, and holds the `setAccessMode`/`setGatewayMode` switches in
-  `zonePortalAbi`, for consumer-specific setup.
-- `l1 { image, rpcUrl }` and `zone { image, publicRpcUrl, rpcUrl }`, where `zone.rpcUrl` is the
-  authenticated private RPC.
-
-`localStack(environment, { name?, publicZoneRpc? })` turns that state into an executable `EarnStack`,
-handing the Zone and router it deployed to the Zone router's `zoneRouterStackFields`. Persisted
-stack manifests use `stackManifest` to retain only the L1 and Zone RPC origins: credentials, paths,
-queries, and fragments are removed. Those origins are provenance, not replayable connection
-configuration; in-memory clients keep their configured endpoints.
-
-Side contracts a kind provisions beyond its venue and engine (the ERC-4626 `morphoFeeWrapper`;
-Veda's Accountant, Teller, Queue, registry, solvers, and replacement periphery) are returned by name
-in `deployment.engineFixtures`, which only that kind's modules read.
-
-With `sameAssetRoute: true`, a second stack's vault asset is PATHUSD and its `SingleZoneEarnRouter`
-binds no pool, so a Zone holding PATHUSD deposits it directly. `deployment.sameAssetRoute` holds its
-asset, venue, engine, EarnVault, EarnShare, EarnFees, and router. Its profile (`sameAssetProfile`) is
-always ERC-4626 and keeps the primary profile's core and access without rewards. It shares the
-factory, access policy, and Zone; its EarnVault, EarnFees, and router join the primary stack's
-policy-membership transactions, and its EarnShare is enabled and mirrored before `ready` runs.
+Use [Environment.run](../../localnet/src/environment.ts) inside its `ready` callback only:
+containers and the run directory disappear when the callback settles. The private Zone RPC
+is authenticated. Persisted manifests record origins for provenance, not replayable connections.
+Keep the configured endpoints in memory.
 
 ## Localnet layer
 
@@ -207,7 +178,7 @@ between deployed runtime and independently rebuilt source.
 
 ## Card runtime compatibility
 
-[Card spend](../spend/README.md) implements card payments through provider contracts.
+[Card spend](../spend/design.md) implements card payments through provider contracts.
 Its [compatibility record](../../localnet/fixtures/card-runtime-provenance.json) maps a tested native subset; `runtimeEquivalenceEstablished` stays
 `false`. Foundry models the Zone side in one EVM, while the Docker tests run the pinned Rust Inbox
 and Outbox. A model test cannot substitute for native private-flow acceptance.

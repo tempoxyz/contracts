@@ -34,16 +34,7 @@ The [registry](../../../src/earn/engines/veda/VedaPeripheryRegistry.sol) publish
 
 ### VedaForwardingSolver
 
-[`VedaForwardingSolver`](../../../src/earn/engines/veda/VedaForwardingSolver.sol) combines the stock Veda
-solve with Earn finalization. It is immutable to one stock solver, tracking Queue, Teller, and
-engine. `solveAndForward(requestIds, coverDeficit)` is restricted to owner-authorized solvers
-(`setAuthorizedSolver`). It reads each request from its Queue by ID and requires the engine as its
-user (`InvalidTrackedRequest`): the Queue returns an empty record for an unknown ID, only the engine
-files requests as their user, and the engine refuses an ID already bound to any Queue, so such a
-request is bound to this Queue. The stock solve dequeues each request by the hash of its fields. It
-requires one output asset, measures the engine's balance across the stock solve,
-and passes the IDs and measured delta to `forwardSolved`, which reverts `SolveUnderfunded` unless
-the delta covers every request in the batch.
+[Solver](../../../src/earn/engines/veda/VedaForwardingSolver.sol) · [Funding and forwarding tests](../../../test/earn/engines/veda/VedaForwardingSolver.t.sol).
 
 With `coverDeficit` true, the caller's whole base-asset allowance to the forwarder is the funding
 bound for that solve: it is pulled, approved to the stock solver (which records the forwarder as
@@ -53,12 +44,6 @@ caller's funds are not touched. Favorable solve surplus and any pre-existing for
 in the forwarder, and the owner's `rescue` sends them only to the owner-set `treasury`. The
 forwarder must hold the stock solver's Veda permission itself; replacing the Queue, Teller, or stock
 solver needs a new forwarder.
-
-### Invariants
-
-1. Veda settled assets remain earmarked and cannot be swept as dust.
-2. Each registry is bound once to exactly one engine, and that engine cannot bind its EarnVault until
-   the reciprocal binding is in place.
 
 ## Valuation and freshness
 
@@ -326,15 +311,7 @@ ones, the report is fresh, and the queued E2E case passes. For a queued release 
 `openRedeemRequestCount()`, `unresolvedClaimCount()`, `openClaimsByQueue(queue)`, and
 `settled(baseAsset)` return to zero after final delivery.
 
-## Tests
-
-- Foundry, under [`test/earn/engines/veda/`](../../../test/earn/engines/veda/), including [`VedaEngineFork.t.sol`](../../../test/earn/engines/veda/VedaEngineFork.t.sol)
-  ([mainnet fork](../../../.github/workflows/mainnet-fork.yml)). Rate mutation, periphery rotation, and
-  deficit funding are covered only here.
-- E2E: [`e2e/modules/veda`](../../../e2e/modules/veda/module.ts), and the `veda` local variant.
-- Unit: [`veda-inspection.test.ts`](../../../deployments/modules/earn/engines/veda-inspection.test.ts).
-
-### Test stacks
+## Test stacks
 
 Tempo-owned test stacks run over Veda-compatible fixtures
 ([`LocalVeda.sol`](../../../script/earn/local/contracts/LocalVeda.sol)); they prove nothing about release

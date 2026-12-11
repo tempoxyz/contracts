@@ -6,9 +6,7 @@ round trips until the result is observable to the user, public and private. Zone
 Zone submission to the L1 `processWithdrawals` block, is measured in
 [tempoxyz/integrations](https://integrations.tempoxyz.net).
 
-It writes JSON under `e2e/.results/`. Its workflow runs only from `main` (a dispatch from another
-branch skips the job, so it never receives a credential), keeps the JSON artifact for 90 days, and
-shows a summary table on the run page.
+[Workflow and artifact retention](../../.github/workflows/e2e-benchmarks.yml).
 
 ## User-perceived latency
 
@@ -19,15 +17,7 @@ export TEMPO_API_KEY=...   # Zone access for the profile's Zone; private and all
 pnpm e2e:benchmark -- --earn-file profiles/<profile-id>/profile.json --group all --samples 10
 ```
 
-| `--group`       | Measurements                                                       |
-| --------------- | ------------------------------------------------------------------ |
-| `public`        | direct EarnVault deposit and redeem                                |
-| `private`       | private Zone deposit into Earn and private redemption back to Zone |
-| `all` (default) | both, in each sample                                               |
-
-`--samples` is 1 to 20 (default 10). Benchmark groups are separate from E2E case groups: the
-`public` and `zone` E2E modules each register one group's round trip as their `benchmark`, and the
-`access` module registers the eligibility check that runs before any sample.
+[Benchmark arguments and sampling](../../e2e/harness/benchmark.ts). Benchmark groups are distinct from E2E case groups.
 
 The runner resolves every contract from the profile's record and live reads; private and all use
 its Zone route over the same EarnVault. It always signs as the committed public test identity from

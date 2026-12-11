@@ -105,18 +105,8 @@ See [`test/earn/engines/propamm/`](../../../test/earn/engines/propamm/), includi
 [`PropAMMEngineFork.t.sol`](../../../test/earn/engines/propamm/PropAMMEngineFork.t.sol) against the
 live mainnet EarnVault ([mainnet fork](../../../.github/workflows/mainnet-fork.yml)).
 
-The `propamm` local variant runs every shared E2E case its capabilities allow over the pinned pool,
-a disposable 6-decimal base token, an always-fresh oracle, and a recipient registry
-([localnet PropAMM fixtures](../../development/localnet.md#propamm-fixtures)). Its engine
-(`maxOracleAge` one day, route identifier `1`) belongs to a separate setup owner, so every local
-PropAMM stack exercises the `bind-core` handoff and resumes unchanged. The always-fresh oracle does
-not exercise stale-rate economics, which stay in Foundry. Unit tests cover interrupted-broadcast
-recovery and the handoff record check
-([`reconcile.test.ts`](../../../deployments/core/reconcile.test.ts)) and paused-pool readiness
-([`propamm.test.ts`](../../../deployments/modules/earn/engines/propamm.test.ts)).
-
-`viem/tempo` has no PropAMM provisioning or route-aware quotes; E2E reads
-them through the engine definition and the generated ABIs in `@tempoxyz/contracts/abis`.
+The [local fixture](../../development/localnet.md#propamm-fixtures) uses an always-fresh oracle.
+Use Foundry for stale rates and [deployment tests](../../../deployments/modules/earn/engines/propamm.test.ts) for paused-pool readiness.
 
 ### Pinned DirectPropAMM fixture
 

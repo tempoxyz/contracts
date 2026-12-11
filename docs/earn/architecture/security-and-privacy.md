@@ -103,24 +103,9 @@ in [access policy](../../../deployments/modules/earn/access-policy/).
 
 ### Measured inputs and outputs
 
-The contracts do not rely on external return values where a balance delta is available:
-
-- every engine deposit and in-kind entry must report exactly the measured
-  raw-share increase, or the EarnVault reverts. The ERC-4626 engine does not measure how much base
-  asset the venue pulls, so a venue that pulls less than requested strands the rest in the engine;
-  venue soundness is a trust boundary;
-- immediate engine exits verify venue-share consumption and receiver delivery from measured
-  balance deltas rather than trusting venue return values, and Veda queued requests verify the
-  exact venue-share decrease;
-- async cancellation credits the measured raw-share increase;
-- swap output uses the router's measured output-token delta; and
-- Veda forwarding credits only measured solve deltas.
-
-This limits dishonest or nonstandard return values, but cannot make an insolvent token, venue, or
-oracle sound.
-
-Surplus quarantine, shortfall reconciliation, zero-backing entry rejection, and the fixed 100×
-reward-admission limit are specified under [accounting anchors](system.md#accounting-anchors).
+[Accounting tests](../../../test/earn/core/EarnVaultAccountingInvariant.t.sol) check measured custody.
+Balance deltas cannot prove solvency. For example, an ERC-4626 venue that pulls less than the
+requested deposit can strand the remainder in the engine. See [accounting anchors](system.md#accounting-anchors).
 
 ### Managed-assets capacity
 
@@ -132,19 +117,7 @@ capacity-policy trust boundary and monitor `MaxManagedAssetsChanged`.
 
 ### Slippage and exactness
 
-Every value-changing path has explicit units and independent bounds:
-
-- deposits and in-kind entry require nonzero `minEarnShares`;
-- redemption requires nonzero `minAssets`;
-- exact withdrawal checks `maxEarnShares` against both the preview and the measured charge;
-- private swap paths separately bound base assets and final output;
-- async cancellation requires a nonzero `minReceiverEarnShares`; and
-- async request conversion rejects more than one basis point of unrepresented EarnShare before burn;
-  Veda requests also require the tracking Queue's fixed payout to meet a nonzero absolute asset floor.
-
-Independently of caller bounds, the EarnVault rejects a base-asset or in-kind entry, or a
-nonempty-pool cancellation re-entry, that leaves more than one basis point of the engine shares
-unrepresented after floor rounding.
+[Client output bounds](../integrations/client.md#output-bounds) · [Rounding and guard tests](../../../test/earn/core/EarnRoundingAndGuards.t.sol) · [Queued claims](../../../test/earn/core/EarnVaultAsync.t.sol).
 
 ### Reentrancy and standing approvals
 

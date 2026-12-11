@@ -1,9 +1,6 @@
 # Tempo Zones and private routing
 
-This page owns the `zone-router` module: the `SingleZoneEarnRouter` contract, its callback flows,
-par conversion, Zone token enablement and admission, router deployment and activation, client
-integration, failure handling, tests, and the Zone go-live gate. Readers are integrators building
-private deposits and redemptions, operators activating a router, and reviewers.
+Use `SingleZoneEarnRouter` for private deposits and redemptions with one vault.
 
 A profile's separate `zoneRouter` field deploys a different contract beside this one, the
 factory-made [`ZoneRouter`](../../zone/zone-router.md).
@@ -13,54 +10,17 @@ Zones are external infrastructure. Audit coverage is in [audits](../../audits.md
 
 ## Router contract
 
-[`SingleZoneEarnRouter`](../../../src/earn/router/SingleZoneEarnRouter.sol) lets an account inside a Zone
-deposit into, or redeem from, one EarnVault on the parent chain and receive the result back in the
-same Zone. Each instance is ownerless and immutable to one Zone ID, EarnVault, and private asset;
-the vault asset and EarnShare are read from the EarnVault at construction. The private asset decides
-the mode:
+[SingleZoneEarnRouter](../../../src/earn/router/SingleZoneEarnRouter.sol) returns the output to the same Zone.
+Use [same-asset routing](../../../test/earn/router/SingleZoneEarnRouterSameAsset.t.sol) when the private and vault assets match;
+otherwise the pair needs an exact-par pool. Changing the route requires a replacement. Leave the previous router
+available for outstanding callbacks.
 
-- **Conversion router.** A private asset other than the vault asset also binds one DirectPropAMM pool
-  and a nonzero `customerId` (the pool's rounding route and trade-memo identifier). The pool's base
-  and quote tokens must be exactly the private and vault assets, in either order
-  (`privateAssetIsBase` records which), with equal decimals. Otherwise construction reverts
-  `InvalidPool`, `InvalidCustomerId`, or `InvalidRoutePair`.
-- **Same-asset router.** A private asset equal to the vault asset binds a zero pool and customer ID
-  and deposits and redeems that asset directly. A nonzero pool or customer ID reverts
-  `InvalidPrivateAsset`.
-
-The private asset may never be zero or the EarnShare. Zone ID zero makes every callback revert. The
-router has no owner, registry, setters, public routing method, or rescue; its only state is a
-transient reentrancy flag, and it holds no user position. Changing the Zone, EarnVault, private asset, or pool
-means deploying a new router; an old router stays deployed so callbacks already submitted to it can
-complete or bounce.
-
-Router invariants:
-
-1. The router cannot configure the EarnVault, mint or burn EarnShare directly, or pause, admit, fund,
-   or reprice its pool.
-2. Callbacks accept only the canonical Zone Messenger, the immutable source Zone, and that Zone's
-   Factory-registered Portal; every successful callback returns its complete output through that
-   Portal.
-3. Conversion happens only at the pool oracle's exact par price with measured output equal to input,
-   and the router retains no operation balance after success. Its only allowances at rest are standing
-   maximums to its immutable EarnVault, pool and source Portal, set once at construction, because Tempo charges every zero-to-nonzero allowance
-   as a new storage slot; neither can pull a balance the router does not hold.
+[Custody and allowances](../../../test/earn/router/SingleZoneEarnRouterCustody.t.sol) · [Conversion](../../../test/earn/router/SingleZoneEarnRouterConversion.t.sol) · [Callback guards](../../../test/earn/router/SingleZoneEarnRouterGuards.t.sol).
 
 ## Authentication and callback
 
-The router implements TIP-1091 `IWithdrawalReceiver.onWithdrawalReceived`. A callback succeeds only
-when:
-
-- `msg.sender` is the canonical Zone Messenger (`ZONE_MESSENGER_ADDRESS`);
-- `sourceZoneId` equals `allowedZoneId`;
-- `sourcePortal` is the Zone's Portal the constructor read from `ZoneFactory.zones(allowedZoneId)`
-  and checked with `ZoneFactory.isZonePortal` (`ZONE_FACTORY_ADDRESS`): a Zone's Portal never changes,
-  so a router for a nonzero Zone without one can't be deployed;
-- the amount is nonzero and the delivered token is the private asset (deposit) or the EarnShare
-  (redeem); and
-- the refund recipient is nonzero, and the source Portal takes the return token (EarnShare for a
-  deposit, the private asset for a redemption): its `depositEncrypted` reverts while it is paused or
-  for a token it has not enabled or whose deposits are inactive, which rolls back the whole callback.
+[Callback authentication](../../../test/earn/router/SingleZoneEarnRouterGuards.t.sol) binds the messenger, Zone and Portal.
+A return to a paused Portal or inactive deposit token rolls back the callback.
 
 Callback data (`Abis.earnRouterCallbackData` in `viem/tempo`) carries the flow (`0` deposit, `1`
 redeem), independent `minVaultAssets`, `minEarnShares`, and `minOutputAmount` bounds, an `actionId`,
@@ -307,16 +267,6 @@ Authorities and handoffs:
 Router authorization and Zone activation reconcile independently, so a missing pool owner does not
 block the Zone administrator. CI, stack projection, and hosted E2E never hold a hosted Zone
 administrator or pool owner key.
-
-## Tests
-
-- Foundry: [`test/earn/router/`](../../../test/earn/router/).
-- E2E: [`e2e/modules/zone`](../../../e2e/modules/zone/module.ts) (group `zone`, cases requiring the
-  `privateRouting` capability). Every local stack runs a conversion router over the DirectPropAMM fixture
-  ([localnet PropAMM fixtures](../../development/localnet.md#propamm-fixtures)); localnet's optional
-  same-asset route deploys a second, pool-less router for consumers.
-- Unit: [`outputs.test.ts`](../../../deployments/modules/earn/zone-router/outputs.test.ts) and
-  [`authority.test.ts`](../../../deployments/modules/authority.test.ts).
 
 ## Go-live checklist
 

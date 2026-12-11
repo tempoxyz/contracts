@@ -6,7 +6,7 @@ verification, authority handoffs, and the [releases](#releases) of every shared 
 [deployment profiles](../../profiles/README.md), each capability's own steps in its
 [module page](../earn/modules/), engine installation in
 [yield engines](../earn/integrations/engines.md#installation), and package exports in the
-[deployment package reference](../../deployments/README.md).
+[package manifest](../../deployments/package.json).
 
 An engine holds the vault’s position in the external yield venue. A Zone profile also connects a private execution environment to L1 through its Portal.
 
@@ -73,17 +73,7 @@ profile and vault permit operator migration.
 
 ## Lifecycle
 
-```text
-profile.json + .env.<profile-id>
-  -> refuse privileged roles held by a public fixture identity
-  -> with a committed record: recheck its provenance and source verification onchain
-     without one: match shared factories to the reviewed release and adopted engine runtime to this checkout
-  -> discover L1 genesis and each capability's external identity (such as the Zone Portal)
-  -> reconcile the deployment steps, stopping at an external authority it cannot act as
-  -> verify deployed state and publish deployment.json with source verification pending
-  -> attempt every activation step, reporting the first handoff afterward
-  -> verify contract sources, then remove the pending state
-```
+[Deployment plan](../../deployments/core/plan.ts) · [Reconciliation](../../deployments/core/reconcile.ts) · [Deployment tests](../../deployments/core/deploy.test.ts).
 
 Rerun the same command after an external authority acts; it resumes from chain state. Deployment
 steps must all complete before the record is published. Activation steps (pool admission, Zone
@@ -466,18 +456,9 @@ Source verification passes Forge the solar build (`--compiler-version`, from
 Each release runs one Foundry entry point with the `deploy` profile, declared in the scripts under [`script/`](../../script/). Every entry point takes the expected chain ID, refuses another chain
 or a Foundry profile other than `deploy`, and broadcasts with `DEPLOYER_PRIVATE_KEY`.
 
-Every release contract is created deterministically
-([`DeterministicRelease`](../../script/DeterministicRelease.sol)): through the CREATE2 deployer present on every Tempo network and in localnet's
-genesis, with one fixed salt, so the same creation code and constructor arguments land at the same
-address on Moderato and mainnet, and an entry point reuses a contract that already exists there
-instead of creating it again. Changing the compiler, its settings, or a contract's source changes
-its address. Release contracts are ownerless, so anyone creating one first only pays its fee. A
-release that binds the `ZoneRouterFactory` (`sendSpender`, `cardFactory`) deploys it first when it is
-missing, so each release also simulates alone. The card entry points create each contract at the
-addresses Bridge's own [deploy scripts](../spend/bridge/deploy.md) reach
-([`BridgeRelease`](../../script/spend/bridge/deploy/BridgeRelease.sol)), and never call Bridge's
-factory: registering and gating the handler stay with Bridge's admin and governance, and each
-profile's `enable-card-program` step hands those calls off.
+[Deterministic releases](../../script/DeterministicRelease.sol) use the same creation inputs on both networks.
+Compiler, settings or source changes can change the address. A [card release](../../script/spend/bridge/deploy/BridgeRelease.sol)
+does not register the handler or enable the program; those [handoffs](../spend/bridge/deploy.md) stay with the provider.
 
 `earnFactoryRelease` creates the EarnVault and EarnFees implementations and the immutable factory
 bound to them, and checks its code and bindings. Tempo's RPC must supply the creation estimate for

@@ -1,11 +1,6 @@
 # Upshift engine
 
-This page owns `UpshiftEngine` and `UpshiftRedeemReceiver`: their valuation, immediate and queued
-exits, authorities, failure modes, deployment, and tests. The shared engine contract is in
-[yield engines](../integrations/engines.md). Neither contract is covered by a completed audit
-([audits](../../audits.md#coverage)). Its registry kind is `upshift`
-([definition](../../../deployments/modules/earn/engines/upshift.ts)), so the lifecycle binds an
-existing engine and localnet and E2E deploy it over a local fixture vault.
+[Deployment definition](../../../deployments/modules/earn/engines/upshift.ts) · [Review coverage](../../audits.md#coverage).
 
 `UpshiftEngine` ([source](../../../src/earn/engines/upshift/UpshiftEngine.sol)) holds the receipt
 tokens of one Upshift (August) tokenized vault for one EarnVault. The vault is not ERC-4626: it
@@ -14,32 +9,12 @@ redemption from idle cash, and queues a lagged redemption by claim date and rece
 source is externally owned and is not vendored here; the engine calls it through
 [`IUpshiftVault`](../../../src/interfaces/external/upshift/IUpshiftVault.sol).
 
-## Contracts
-
-### UpshiftEngine
-
-The vault (`vault()`), its receipt token (`shareToken()`), the base asset (the vault's `asset()`), and
-the receiver implementation are immutable; the EarnVault binding is set once; `maxNavAge` is nonzero.
-One engine share is one raw receipt token.
-
-The engine does not advertise `IEarnEngineExactWithdraw` or
-`IEarnEngineInKindDeposit`, so the EarnVault's exact-asset withdrawal and in-kind entry revert on
-this engine.
-
-Its `Ownable2Step` owner can only change the nonzero `maxNavAge`, and once the engine is bound only
-while EarnVault deposits are paused (`setMaxNavAge`). No engine role can move receipt tokens or the
-base asset, and there is no sweep.
-
-### UpshiftRedeemReceiver
-
-[`UpshiftRedeemReceiver`](../../../src/earn/engines/upshift/UpshiftRedeemReceiver.sol) is the address
-one queued redemption is paid to. The engine deploys the implementation in its constructor and one
-minimal proxy of it per request. `sweep(token, to)` sends the receiver's whole balance of `token`
-to `to`, and only the engine that deployed the implementation can call it, for every proxy.
+Each queued request gets a dedicated [receiver](../../../src/earn/engines/upshift/UpshiftRedeemReceiver.sol).
+[Binding, capabilities and settlement tests](../../../test/earn/engines/upshift/).
 
 ## Valuation and freshness
 
-Active NAV is therefore the lagged redemption value, and an immediate redemption pays less than
+Active NAV is the lagged redemption value, and an immediate redemption pays less than
 `valueOf` whenever the instant fee is above the withdrawal fee.
 
 `deposit` and `depositHeld` require a NAV report that is set, not in the future
@@ -156,25 +131,9 @@ engine one base unit, which keeps its base-asset balance slot nonzero as deposit
 engine read counts it. Deposit quotes invert the vault's redemption value before fees, since the
 vault exposes no deposit preview.
 
-### Local fixture
+[Local fixture](../../../script/earn/local/contracts/LocalUpshift.sol) · [Queued exit scenario](../../../e2e/modules/upshift/module.ts).
 
-Localnet deploys
-[`LocalUpshiftVault`](../../../script/earn/local/contracts/LocalUpshift.sol): a fee-free vault
-over the base asset with a one-day redemption lag, operated by the deployer, that follows the same
-queue rules as the Solidity test fixture. The engine belongs to a separate setup owner, so every
-Upshift stack exercises the `bind-core` handoff. The
-[`upshift-queued-redeem`](../../../e2e/modules/upshift/module.ts) case requests a queued exit,
-checks that it cannot settle before the vault pays and stays open, has the E2E operator pay the
-date as the vault's operator, and settles it from an outside account to the stored receiver for
-exactly what the vault paid.
-
-## Tests
-
-See [`test/earn/engines/upshift/`](../../../test/earn/engines/upshift/), [`UpshiftEngineGas.t.sol`](../../../test/earn/gas/UpshiftEngineGas.t.sol),
-[`EarnVaultAccountingInvariant.t.sol`](../../../test/earn/core/EarnVaultAccountingInvariant.t.sol), and
-[`upshift.test.ts`](../../../deployments/modules/earn/engines/upshift.test.ts).
-
-The suite runs against
+The [unit tests](../../../test/earn/engines/upshift/) run against
 [`MockUpshiftVault`](../../../test/earn/helpers/UpshiftEngineMocks.sol), a fixture that follows the
 vault's queue, fee, pause, and whitelist rules. It is not the vault's bytecode and proves nothing
 about release compatibility.
