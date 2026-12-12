@@ -74,6 +74,15 @@ const routerContracts = ['ZoneRouter', 'ZoneRouterFactory', 'SendSpender'].map(
   (contract) => [`${camel(contract)}Abi`, `out/${contract}.sol/${contract}.json`] as const,
 )
 
+/** The opt-in Zone action profile, separate from legacy withdrawal routing. */
+const actionContracts = [
+  ...['ZoneAdmission', 'EarnAction', 'BridgeAction'].map(
+    (contract) => [`${camel(contract)}Abi`, `out/${contract}.sol/${contract}.json`] as const,
+  ),
+  ['zoneActionAbi', 'out/IZoneAction.sol/IZoneAction.json'] as const,
+  ['actionOutboxAbi', 'out/IZoneAction.sol/IActionOutbox.json'] as const,
+]
+
 /** The card program contracts the deployment lifecycle reads, and Bridge's `SpenderFactory`. */
 const cardContracts = [
   ...['CardFactory', 'CardSpender', 'BridgeProvider'].map(
@@ -164,6 +173,7 @@ const body = [
   ...contractAbis,
   ['earnEngineBindingAbi', engineBindingAbi] as const,
   ...routerContracts.map(([name, path]) => [name, readAbi(path)] as const),
+  ...actionContracts.map(([name, path]) => [name, readAbi(path)] as const),
   ...cardContracts.map(([name, path]) => [name, readAbi(path)] as const),
   ...scripts.map(([name, path]) => {
     const entryPoints = readAbi(path).filter(

@@ -20,6 +20,13 @@ import {
   zonePortalAbi,
 } from '../abis/external.js'
 
+export {
+  prepareBridgeAction,
+  prepareEarnAction,
+  prepareZoneAction,
+  readZoneActionLimits,
+} from './actions.js'
+
 /** Canonical Tempo ZoneFactory predeploy. */
 export const zoneFactoryAddress = '0x5aF2000000000000000000000000000000000000'
 
@@ -226,6 +233,43 @@ export async function waitForWithdrawalProcessed(
     await new Promise((resolve) => setTimeout(resolve, parameters.pollingInterval))
   }
   throw new Error('Timed out waiting for the Portal to process the Zone withdrawal on Tempo L1')
+}
+
+/**
+ * The logs for just one processed withdrawal, excluding the closing Portal event. Pass the complete
+ * ordered receipt and the result of waitForWithdrawalProcessed. A receiver and even its reference
+ * can repeat inside a batch. Still check each emitter and the expected effect within this window.
+ */
+export function withdrawalDeliveryLogs(
+  logs: readonly Log[],
+  processed: Pick<Log, 'address' | 'blockHash' | 'transactionHash' | 'logIndex'>,
+) {
+  const { address, blockHash, transactionHash, logIndex } = processed
+  if (blockHash === null || transactionHash === null || logIndex === null)
+    throw new Error('Expected a mined withdrawal')
+  const boundaries = parseEventLogs({
+    abi: zonePortalAbi,
+    eventName: 'WithdrawalProcessed',
+    logs: [...logs],
+    strict: true,
+  }).filter((log) => isAddressEqual(log.address, address))
+  const end = boundaries.findIndex((log) => log.logIndex === logIndex)
+  if (
+    end === -1 ||
+    logs.some(
+      (log, i) =>
+        log.removed ||
+        log.transactionHash !== transactionHash ||
+        log.blockHash !== blockHash ||
+        log.logIndex === null ||
+        (i > 0 && log.logIndex !== Number(logs[i - 1].logIndex) + 1),
+    )
+  )
+    throw new Error('Expected the full, ordered Portal processing receipt')
+  const start = boundaries[end - 1]?.logIndex ?? -1
+  return logs.filter(
+    (log) => log.logIndex !== null && log.logIndex > start && log.logIndex < logIndex,
+  )
 }
 
 /**

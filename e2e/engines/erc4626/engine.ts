@@ -7,6 +7,7 @@ import { previewEarnRedeem } from '../../harness/support/slippage.js'
 import type { E2eEngine } from '../index.js'
 
 export const engine: E2eEngine = {
+  redeemPayer: (context) => context.contracts.venue,
   pendingFeeGrowth(context) {
     const fixture = context.funding
     // Only the disposable loader's validated Simple4626 venue supports synthetic yield injection.

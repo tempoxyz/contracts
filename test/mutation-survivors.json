@@ -1,10 +1,12 @@
 {
   "contracts": [
+    "BridgeAction",
     "BridgeProvider",
     "CardFactory",
     "CardSpender",
     "ERC4626Engine",
     "ERC4626EngineFactory",
+    "EarnAction",
     "EarnContributionController",
     "EarnFactory",
     "EarnFeeMath",
@@ -24,6 +26,9 @@
     "VedaEngine",
     "VedaForwardingSolver",
     "VedaPeripheryRegistry",
+    "WithdrawalReceiver",
+    "ZoneAction",
+    "ZoneAdmission",
     "ZoneRouter",
     "ZoneRouterFactory"
   ],

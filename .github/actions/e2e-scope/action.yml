@@ -50,9 +50,13 @@ runs:
             'solar-solc',
             'solar.lock',
             'solar-releases.json',
+            'src/interfaces/spend/ITempoEarnVault.sol',
+            'src/spend/providers/bridge/BridgeAction.sol',
+            'src/spend/providers/bridge/SpenderTempoSpend.sol',
+            'test/spend/bridge/actions/LocalActions.sol',
+            'test/zone/actions/ExactSupply.sol',
           ])
-          // Localnet deploys the committed DirectPropAMM fixture; the rest of `test/` and the spend
-          // contracts and scripts (`src/spend/`, `script/spend/`) are outside Local E2E.
+          // The action fixtures also deploy the Bridge clone and TS handler, not the card deployment scripts.
           const pathPrefixes = [
             '.github/actions/',
             'e2e/',
@@ -65,7 +69,9 @@ runs:
             'src/interfaces/earn/',
             'src/interfaces/external/',
             'src/interfaces/zone/',
+            'src/spend/providers/bridge/interfaces/',
             'src/zone/',
+            'vendor/bridge/src/',
             'test/earn/fixtures/propamm/',
             'localnet/',
             'scripts/solidity-deps.sh',

@@ -544,7 +544,7 @@ async function tempoRefundRecipient(context: E2eZoneContext, actor: Address) {
   return recipient
 }
 
-async function withdrawalParameters(
+export async function withdrawalParameters(
   context: E2eZoneContext,
   actor: E2eActor,
   funded: boolean | undefined,
