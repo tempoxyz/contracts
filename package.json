@@ -32,7 +32,7 @@
     "deps": "scripts/solidity-deps.sh",
     "e2e:bridge": "pnpm --filter e2e run bridge",
     "e2e:cards": "pnpm --filter e2e run cards",
-    "lint:zone-spend": "FOUNDRY_PROFILE=lint-zone-spend forge lint --deny warnings --out out/lint --cache-path cache/lint src/zone src/interfaces/zone src/spend/CardFactory.sol src/spend/CardSpend.sol src/spend/CardSpender.sol src/interfaces/spend src/spend/providers/rain src/spend/providers/bridge/BridgeProvider.sol"
+    "lint:zone-spend": "FOUNDRY_PROFILE=lint-zone-spend forge lint --deny warnings --out out/lint --cache-path cache/lint src/zone src/interfaces/zone src/spend/CardFactory.sol src/spend/CardSpend.sol src/spend/CardSpender.sol src/interfaces/spend src/spend/providers/rain src/spend/providers/bridge/BridgeProvider.sol src/spend/providers/bridge/BridgeAction.sol"
   },
   "devDependencies": {
     "@types/node": "catalog:",

@@ -19,6 +19,8 @@ import { erc4626Abi, parseAbi } from 'viem'
 export const zonePortalAbi = parseAbi([
   'function admin() view returns (address)',
   'function areDepositsActive(address token) view returns (bool)',
+  'function calculateBouncebackFee() view returns (uint128)',
+  'function calculateDepositFee() view returns (uint128)',
   'function depositEncrypted(address token, uint128 amount, uint256 keyIndex, (bytes32 ephemeralPubkeyX, uint8 ephemeralPubkeyYParity, bytes ciphertext, bytes12 nonce, bytes16 tag) encrypted, address tempoRefundRecipient) returns (bytes32)',
   'function enableToken(address token)',
   'function encryptionKeyCount() view returns (uint256)',

@@ -16,6 +16,8 @@ export type E2eEngine = {
   ): { abi?: Abi; errors: readonly E2eBoundError[] } | undefined
   /** Fixture-only growth that does not checkpoint Earn fees; absent on unsupported stacks. */
   pendingFeeGrowth?(context: E2eContext): ((assets: bigint) => Promise<void>) | undefined
+  /** Actual asset sender on an immediate redemption, not necessarily the venue receipt token. */
+  redeemPayer(context: E2eContext): Address | undefined
   /** Exact assets an immediate redemption of `earnShares` pays at the current state. */
   quoteRedeem(context: E2eContext, earnShares: bigint): Promise<bigint>
   /**

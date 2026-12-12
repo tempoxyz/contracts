@@ -5,6 +5,7 @@ import fixture from '../../../test/earn/fixtures/propamm/DirectPropAMM.json' wit
 import type { E2eEngine } from '../index.js'
 
 export const engine: E2eEngine = {
+  redeemPayer: (context) => context.contracts.engine,
   // The pool enforces output bounds before the engine; use the pinned venue artifact's ABI.
   redeemBoundErrors: () => ({ abi: fixture.abi as Abi, errors: ['SlippageExceeded'] }),
   /**
