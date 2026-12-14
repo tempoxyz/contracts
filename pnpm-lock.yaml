@@ -31,7 +31,7 @@ overrides:
   ws@>=8.0.0 <8.23.1: 8.23.1
   prool>tar: 8.0.4
   archiver-utils>glob: 14.0.7
-  viem: ^2.58.8
+  viem: ^2.58.10
 
 importers:
 
@@ -47,8 +47,8 @@ importers:
   deployments:
     dependencies:
       viem:
-        specifier: ^2.58.8
-        version: 2.58.8(typescript@7.0.2)
+        specifier: ^2.58.10
+        version: 2.58.10(typescript@7.0.2)
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -75,8 +75,8 @@ importers:
         specifier: workspace:*
         version: link:../deployments
       viem:
-        specifier: ^2.58.8
-        version: 2.58.8(typescript@7.0.2)
+        specifier: ^2.58.10
+        version: 2.58.10(typescript@7.0.2)
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -109,8 +109,8 @@ importers:
         specifier: 12.2.2
         version: 12.2.2(bare-buffer@3.7.3)
       viem:
-        specifier: ^2.58.8
-        version: 2.58.8(typescript@7.0.2)
+        specifier: ^2.58.10
+        version: 2.58.10(typescript@7.0.2)
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -2052,8 +2052,8 @@ packages:
   util-deprecate@1.0.2:
     resolution: {integrity: sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw==}
 
-  viem@2.58.8:
-    resolution: {integrity: sha512-kQBP9j2gkL1j+eCIV3qs+cfS2NvltlNX2BcJ2C1qKlCIjP6ibqvIlZSJN8OJ+CR8j/pJpUUoG97179upObcw3g==}
+  viem@2.58.10:
+    resolution: {integrity: sha512-/jbUhu/aKTMT7E//ooGfW1UH2kcGgs42INvx1+HhsY4DHeGFiom/NU5rI/Fzl01GsMuLaMc/TflEX425AGxe4A==}
     peerDependencies:
       mppx: '>=0.17.0'
       typescript: '>=5.0.4'
@@ -3851,7 +3851,7 @@ snapshots:
 
   util-deprecate@1.0.2: {}
 
-  viem@2.58.8(typescript@7.0.2):
+  viem@2.58.10(typescript@7.0.2):
     dependencies:
       '@noble/curves': 1.9.1
       '@noble/hashes': 1.8.0

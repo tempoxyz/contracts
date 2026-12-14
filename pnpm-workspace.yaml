@@ -14,7 +14,7 @@ catalog:
   marked: ^18.4.0
   tsx: ^4.23.15
   typescript: 7.0.2
-  viem: ^2.58.8
+  viem: ^2.58.10
   vitest: ^5.1.2
   vp: npm:vite-plus@~1.5.1
 
