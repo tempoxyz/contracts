@@ -242,6 +242,15 @@ jobs:
           FOUNDRY_PROFILE: spend
         run: forge build
 
+      - name: Exercise private rails and endpoint contracts with T15 precompiles
+        if: matrix.runtime == 'T15'
+        env:
+          FOUNDRY_PROFILE: spend
+        run: >-
+          forge test --hardfork tempo:T15
+          --match-contract '^((Endpoint|Tempo)_Private(ClosedLoop)?_(Earn|Stablecoin)|(Endpoint|EndpointConfig|EndpointConversion|BridgeCardEndpoint)Test)$'
+          --fuzz-runs 2048
+
       # --earn also deploys Tempo Earn's e2e-moderato stack locally, so the Earn spend steps run.
       - name: Run
         env:

@@ -143,7 +143,7 @@ export async function zoneDeposit(context: E2eContext, input: ZoneDepositInput) 
     earnShares === delivery.netAmount,
     'EarnShare delivery changed beyond the certified credit',
   )
-  return { earnShares: delivery.netAmount }
+  return { earnShares: delivery.netAmount, hash: settled.args.zoneDepositHash }
 }
 
 export async function zoneDepositExpectBounce(context: E2eContext, input: ZoneDepositInput) {
@@ -202,15 +202,17 @@ export async function zoneDepositExpectBounce(context: E2eContext, input: ZoneDe
 export async function zoneDepositExpectRecipientBounce(
   context: E2eContext,
   input: ZoneDepositInput,
+  claimParked?: (amount: bigint) => Promise<void>,
 ) {
   requireE2eZone(context)
   const { earnShare, earnFees, engine, venue } = context.contracts
   await fundPrivateInput(context, input.amount)
   await fundPrivateFeeBuffer(context)
+  const recovery = await tempoRefundRecipient(context, context.user.address)
   const [recipientEarnBefore, publicRefundBefore, feeEarnBefore, supplyBefore, backingBefore] =
     await Promise.all([
       zoneBalance(context, earnShare, input.recipient),
-      tokenBalance(context, earnShare, context.user.address),
+      tokenBalance(context, earnShare, recovery),
       tokenBalance(context, earnShare, earnFees),
       tokenSupply(context, earnShare),
       tokenBalance(context, venue, engine),
@@ -229,12 +231,20 @@ export async function zoneDepositExpectRecipientBounce(
     depositHash: deposit.hash,
     token: earnShare,
     sender: earnGateway(context),
-    recipient: context.user.address,
+    recipient: recovery,
+    expectParked: !!claimParked,
     netAmount: deposit.netAmount,
     zoneFromBlock: leg.zoneFromBlock,
     l1FromBlock: leg.fromBlock,
   })
-  const publicRefundAfter = await tokenBalance(context, earnShare, context.user.address)
+  if (claimParked) {
+    assert(
+      (await tokenBalance(context, earnShare, recovery)) === publicRefundBefore,
+      'Parked refund was already delivered',
+    )
+    await claimParked(refundedEarnShares)
+  }
+  const publicRefundAfter = await tokenBalance(context, earnShare, recovery)
   assert(
     publicRefundAfter - publicRefundBefore === refundedEarnShares,
     'Public EarnShare balance does not match the attributable fee-net refund',
@@ -260,9 +270,9 @@ export async function zoneDepositExpectRecipientBounce(
   )
   assert(backingAfter > backingBefore, 'successful router deposit added no backing')
   context.progress.step('L1', 'router deposit executed', depositLog.transactionHash)
-  context.progress.step('RETURN', 'EarnShare bounced to the eligible public initiator')
+  context.progress.step('RETURN', 'EarnShare bounced to the public recovery account')
   context.progress.step('CHECK', 'ineligible private recipient received no EarnShare')
-  return { refundedEarnShares }
+  return { refundedEarnShares, hash: deposit.hash }
 }
 
 export async function zoneRedeem(context: E2eContext, input: ZoneRedeemInput) {
@@ -271,7 +281,8 @@ export async function zoneRedeem(context: E2eContext, input: ZoneRedeemInput) {
   if (!input.funded) {
     await fundPrivateFeeBuffer(context, input.owner)
   }
-  const assetAmountMin = minimumOutput(await previewEarnRedeem(context, input.earnShares))
+  const grossPreview = await previewEarnRedeem(context, input.earnShares)
+  const assetAmountMin = minimumOutput(grossPreview)
   const before = await zoneBalance(context, context.assets.alternate, input.recipient)
   const leg = await submitRouterLeg(
     context,
@@ -281,7 +292,7 @@ export async function zoneRedeem(context: E2eContext, input: ZoneRedeemInput) {
         ? prepareEarn(context, common, {
             deposit: false,
             amount: input.earnShares,
-            minOutput: assetAmountMin,
+            grossPreview,
             minAssets: assetAmountMin,
           })
         : TempoActions.earn.privateRedeem.prepare(context.l1Public, {
@@ -325,7 +336,10 @@ export async function zoneRedeem(context: E2eContext, input: ZoneRedeemInput) {
 async function submitDeposit(context: E2eZoneContext, input: ZoneDepositInput) {
   // The router's pool converts the private asset to vault assets one-to-one.
   const vaultAssetAmountMin = minimumOutput(input.amount)
-  const shareAmountMin = minimumOutput(await previewEarnDeposit(context, vaultAssetAmountMin))
+  const grossPreview = await previewEarnDeposit(
+    context,
+    context.deployment.endpoints ? input.amount : vaultAssetAmountMin,
+  )
   return await submitRouterLeg(
     context,
     { owner: 'user', recipient: input.recipient ?? 'user', funded: input.funded },
@@ -334,14 +348,14 @@ async function submitDeposit(context: E2eZoneContext, input: ZoneDepositInput) {
         ? prepareEarn(context, common, {
             deposit: true,
             amount: input.amount,
-            minOutput: shareAmountMin,
+            grossPreview,
             minAssets: input.minimumVaultAssetsOverride ?? vaultAssetAmountMin,
           })
         : TempoActions.earn.privateDeposit.prepare(context.l1Public, {
             ...common,
             assetAmount: input.amount,
             assetToken: context.assets.alternate,
-            shareAmountMin,
+            shareAmountMin: minimumOutput(grossPreview),
             vaultAssetAmountMin: input.minimumVaultAssetsOverride ?? vaultAssetAmountMin,
           }),
   )
@@ -559,7 +573,7 @@ export async function requireSelfRefunds(context: E2eContext, actors: readonly E
   }
 }
 
-/** The acting account's verified Tempo refund recipient; itself unless the Zone enforces admission. */
+/** The fixed route recovery or the acting account's verified Tempo refund recipient. */
 async function tempoRefundRecipient(context: E2eZoneContext, actor: Address) {
   const recipients = await zoneRefundRecipients(context)
   if (!recipients) return actor

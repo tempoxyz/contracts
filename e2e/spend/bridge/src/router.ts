@@ -1,7 +1,7 @@
 // The default stack uses one router for every operation. The T15 lane uses shared Earn and card
-// endpoints, keeping the existing router for SendSpender. Both exercise Earn deposit and
+// endpoints, keeping a send-only router for SendSpender. Both exercise Earn deposit and
 // redeem of a private stablecoin that converts to the vault asset at par through a DirectPropAMM pool,
-// card spends through the CardSpender as the router's spender, sends through a SendSpender, refunds
+// private payments through the program clone, sends through a SendSpender, refunds
 // into the Zone, and the guards that bounce a withdrawal back into the Zone. Each flow is a real Zone
 // withdrawal the sequencer batches to the L1, where the portal calls the router; the checks read the
 // L1 settlement and the cardholder's Zone balance once any return lands.
@@ -40,14 +40,11 @@ import {
   outbox,
   outboxAbi,
   pathUsd,
-  portalEventsAbi,
   revertData,
   spendDataType,
   step,
   waitFor,
-  withdrawalRequested,
-  withdrawalLogs,
-  tempoSpendAbi,
+  withdrawalSettlement,
   type CallFrame,
 } from './support.js'
 import {
@@ -339,34 +336,15 @@ export async function routerFlows(
       feeToken: pathUsd,
     })
     assert(request.status === 'success', `${flow}: the Zone accepted the withdrawal request`)
-    const withdrawal = withdrawalRequested(request)
-    const { senderTag } = withdrawal
     if (t.endpoints && gateway === t.endpoints.card) await t.endpoints.confirm(request)
-    const [processed] = await waitFor(
-      `${flow}: the portal processing the withdrawal`,
-      () =>
-        l1Public.getContractEvents({
-          address: t.zone.portal,
-          abi: portalEventsAbi,
-          eventName: 'WithdrawalProcessed',
-          args: { to: gateway, senderTag },
-          fromBlock,
-        }),
-      (found) => found.length > 0,
-      250,
+    const { receipt, ok, logs } = await withdrawalSettlement(
+      l1Public,
+      t.zone.portal,
+      request,
+      fromBlock,
+      'observe',
     )
-    const receipt = await l1Public.getTransactionReceipt({ hash: processed!.transactionHash })
-    const settlement: Settlement = {
-      gateway,
-      ok: processed!.args.callbackSuccess === true,
-      fee,
-      logs: withdrawalLogs(
-        receipt.logs,
-        t.zone.portal,
-        withdrawal,
-        processed!.args.callbackSuccess === true,
-      ),
-    }
+    const settlement: Settlement = { gateway, ok, fee, logs }
     if (t.l1.tracesCalls && settlement.ok) {
       const trace = (await l1Public.request({
         method: 'debug_traceTransaction',
@@ -493,7 +471,7 @@ export async function routerFlows(
   await zoneSettles(earn.earnShare, sharesStart + minted - depositFee, 'the EarnShare deposit')
   step(
     18,
-    `Cardholder moved ${usd(funded)} of the private stablecoin and ${usd(minted)} EarnShare into the Zone; every-op router ${r.router}`,
+    `Cardholder moved ${usd(funded)} of the private stablecoin and ${usd(minted)} EarnShare into the Zone; send router ${r.router}`,
   )
 
   // The pool is shared on testnet: the redeem returns about the deposit less a send, and the
@@ -732,6 +710,26 @@ export async function routerFlows(
     }
   }
 
+  // Exact stablecoin payments can omit change before account admission is enforced.
+  if (t.endpoints?.extra) {
+    const label = 'card.exact'
+    const amount = 1_000_000n
+    const before = await zoneBalance(r.privateAsset)
+    const s = await withdraw(
+      r.privateAsset,
+      amount,
+      await cardData(r.privateAsset, amount, zeroAddress, 0n, label, true),
+      'Card spend, exact',
+    )
+    assert(
+      s.ok &&
+        privatePayment(t, s.logs, ref(label)).amount === amount &&
+        moved(r.privateAsset, program.settlement, s) === amount,
+      'Missing exact stablecoin payment',
+    )
+    await zoneSettles(r.privateAsset, before - amount - s.fee, 'Exact payment has no change')
+  }
+
   // An explicitly converted payment is a stablecoin payment in the program, not a TS share burn.
   if (t.endpoints?.extra) {
     const amount = 3_000_000n
@@ -751,21 +749,12 @@ export async function routerFlows(
     const s = await withdraw(earn.earnShare, input, { to, data }, 'Card spend, converted Earn')
     assert(s.ok, 'Converted card payment failed')
     const payment = endpointPaid(s.logs, to)
-    const events = parseEventLogs({
-      abi: tempoSpendAbi,
-      eventName: 'TempoSpendExecuted',
-      args: { ref: id },
-      logs: s.logs.filter((log) => isAddressEqual(log.address, program.clone)),
-    })
+    const carded = privatePayment(t, s.logs, id)
     assert(
-      events.length === 1 &&
-        payment.id === t.endpoints.extra.converted &&
-        payment.ref === id &&
+      payment.id === t.endpoints.extra.converted &&
         payment.used <= input - change &&
-        isAddressEqual(events[0].args.from, to) &&
-        events[0].args.fromStable === amount &&
-        events[0].args.fromVault === 0n &&
-        events[0].args.sharesBurned === 0n &&
+        carded.amount === amount &&
+        carded.sharesUsed === 0n &&
         moved(earn.asset, r.pool, s) === amount &&
         moved(r.privateAsset, r.pool, s) === -amount &&
         moved(r.privateAsset, program.settlement, s) === amount,

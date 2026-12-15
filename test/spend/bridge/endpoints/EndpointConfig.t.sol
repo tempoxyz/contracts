@@ -3,6 +3,7 @@ pragma solidity ^0.8.36;
 
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
+import { ZONE_MESSENGER_ADDRESS } from "../../../../src/interfaces/external/tempo/IZone.sol";
 import { Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
 import { IBridgeSpenderFactory } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
@@ -40,7 +41,9 @@ contract EndpointConfigTest is EndpointFixture {
 
     function test_recoveryMustBeAPublicRecipient() public {
         Route memory r = _route(first, address(usd), address(unit));
-        address[4] memory invalid = [address(0), address(swaps), address(second), address(usd)];
+        address deposit = address(bytes20(hex"00000001fcfcfcfcfcfcfcfcfc00000000000001"));
+        address[6] memory invalid =
+            [address(0), address(swaps), address(second), address(usd), ZONE_MESSENGER_ADDRESS, deposit];
         for (uint256 i; i < invalid.length; ++i) {
             r.recovery = invalid[i];
             _invalidMarket(r, market);

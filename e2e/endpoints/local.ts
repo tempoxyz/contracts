@@ -29,6 +29,10 @@ export const identityAbi = parseAbi([
   'function createOrg(address admin) returns (uint64)',
   'function addMembers(uint64 org, address[] members)',
   'function removeMember(address member)',
+  'function orgOf(address account) view returns (uint64)',
+  'function l1Target(uint64 org, address target, address token) view returns (bool depositFrom, bool withdrawTo)',
+  'function l1Policy(uint64 org, address token) view returns ((bool openDeposit, bool openWithdrawal))',
+  'function edge(uint64 from, uint64 to, address token) view returns (bool)',
   'function setL1Target(uint64 org, address target, address[] tokens, bool depositFrom, bool withdrawTo)',
   'function setL1Policy(uint64 org, address[] tokens, (bool openDeposit, bool openWithdrawal) policy)',
   'function setEdge(uint64 from, uint64 to, address[] tokens, bool enabled)',
@@ -149,11 +153,11 @@ export function localEndpoints(
       throwOnReceiptRevert: true,
     })
   }
-  async function setupIdentity(gateways: Address[] = [], accounts: Address[] = []) {
+  async function setupIdentity(gateways: Address[] = [], accounts?: Address[]) {
     if (gateways.length > 0) {
       for (const [fn, addresses] of [
         ['setGateway', gateways],
-        ['setAllowedAccount', accounts],
+        ['setAllowedAccount', accounts ?? []],
       ] as const)
         for (const address of addresses)
           await portalAdmin.writeContractSync({
@@ -163,7 +167,8 @@ export function localEndpoints(
             args: [address, true],
             throwOnReceiptRevert: true,
           })
-      for (const fn of ['setGatewayMode', 'setAccessMode'] as const)
+      for (const fn of ['setGatewayMode', 'setAccessMode'] as const) {
+        if (!accounts && fn === 'setAccessMode') continue
         await portalAdmin.writeContractSync({
           address: portal,
           abi: configAbi,
@@ -171,6 +176,7 @@ export function localEndpoints(
           args: [true],
           throwOnReceiptRevert: true,
         })
+      }
     }
     const result = await portalAdmin.writeContractSync({
       address: portal,
@@ -259,5 +265,6 @@ export function localEndpoints(
     wallet,
     identityAbi,
     registrar,
+    portalAdmin,
   }
 }

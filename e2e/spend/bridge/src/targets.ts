@@ -416,7 +416,7 @@ export async function local(step: Step, options: { earn?: boolean } = {}): Promi
       zoneId: zone.zoneId,
       refundRecipient,
     })
-    step(4, `Preflight: ${checks.length} checks ok, none todo`)
+    step(4, `Program preflight: ${checks.length} checks ok, none todo`)
     const localStack = options.earn
       ? await localEarn(l1Public, l1Wallet, {
           l1,
@@ -445,7 +445,7 @@ export async function local(step: Step, options: { earn?: boolean } = {}): Promi
     if (routerFlows)
       step(
         4,
-        `Every-op ZoneRouter ${routerFlows.router} with SendSpender ${routerFlows.sendSpender}, admitted on pool ${routerFlows.pool}`,
+        `ZoneRouter ${routerFlows.router} with SendSpender ${routerFlows.sendSpender}, admitted on pool ${routerFlows.pool}`,
       )
 
     const localZoneChain = zoneChain(zone.chainId, zone.rpcUrl, 'Local Tempo Zone', l1.chainId)
@@ -464,6 +464,7 @@ export async function local(step: Step, options: { earn?: boolean } = {}): Promi
             routerFlows,
           )
         : undefined
+    if (endpoints) step(4, 'Checked endpoint payer, program, funding org and gateway admission')
     return {
       endpoints,
       name: 'local',
@@ -589,7 +590,7 @@ const poolAdminAbi = parseAbi([
 ])
 
 /**
- * Deploys a SendSpender and an every-op ZoneRouter over the local Earn stack through the program's
+ * Deploys a SendSpender and its ZoneRouter (send-only on T15) over the local Earn stack through the program's
  * router factory (script/spend/bridge/ZoneE2ERouter.s.sol), and admits both on the pool as its owner.
  */
 async function deployRouterFlows(
@@ -628,6 +629,7 @@ async function deployRouterFlows(
           DEPLOYER_PK: inputs.deployerPk,
           ROUTER_FACTORY: inputs.program.routerFactory,
           BRIDGE_PROGRAM: inputs.program.program,
+          SEND_ONLY: String(process.env.LOCALNET_T15 === '1'),
           ZONE_ID: String(inputs.zoneId),
           EARN_VAULT: inputs.earn.vault,
           PRIVATE_ASSET: conversion.privateAsset,
@@ -648,7 +650,8 @@ async function deployRouterFlows(
   if (getAddress(owner) !== inputs.poolOwner.address)
     throw new Error(`pool ${conversion.pool} is owned by ${owner}, not the Earn deployer`)
   const admin = l1Wallet(inputs.poolOwner)
-  for (const account of [router, sendSpender]) {
+  const participants = process.env.LOCALNET_T15 === '1' ? [sendSpender] : [router, sendSpender]
+  for (const account of participants) {
     for (const functionName of ['setTakerAllowed', 'setRecipientAllowed'] as const) {
       await admin.writeContractSync({
         address: conversion.pool,

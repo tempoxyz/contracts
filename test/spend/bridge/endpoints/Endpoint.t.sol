@@ -18,8 +18,7 @@ contract BadFill is IExactInputMarket {
         _paid = paid;
     }
 
-    function exactInput(address input, address output, uint128 amount, uint128, bytes32) external returns (uint128) {
-        require(ITIP20(input).transferFrom(msg.sender, address(this), amount));
+    function exactInputPrepaid(address, address output, uint128, uint128, bytes32) external returns (uint128) {
         require(ITIP20(output).transfer(msg.sender, _paid));
         return _reported;
     }
@@ -84,23 +83,64 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         _expectReceiverError(address(cards), address(usd), AMOUNT, abi.encode(o), ZoneEndpoint.InvalidOrder.selector);
     }
 
-    function test_marketCannotReenterOrReturnWithAnUnspentAllowance() public {
+    function test_marketIsPrepaidWithoutPullAuthorityOrReentry() public {
         bytes32 id = swaps.registerMarket(_route(first, address(usd), address(unit)), this, 0);
-        _expectReceiverError(
-            address(swaps), address(usd), AMOUNT, abi.encode(_order(id, 0)), ZoneEndpoint.UnexpectedAllowance.selector
-        );
+        unit.mint(address(this), AMOUNT);
+        uint256 before = usd.balanceOf(address(this));
+        _deliver(first, address(swaps), address(usd), AMOUNT, _order(id, 0));
+        assertEq(usd.balanceOf(address(this)), before + AMOUNT);
+        assertEq(first.net(), AMOUNT - FEE);
         assertFalse(swaps.disabled(buy));
         assertEq(usd.allowance(address(swaps), address(this)), 0);
     }
 
-    function exactInput(address, address, uint128, uint128, bytes32) external returns (uint128) {
+    function test_aVaultMustConsumeItsEntireAllowance() public {
+        // The vault delivers the right amount, but the token still reports spending authority.
+        vm.mockCall(
+            address(usd), abi.encodeCall(ITIP20.allowance, (address(earn), address(earnVault))), abi.encode(uint256(1))
+        );
+        _expectReceiverError(
+            address(earn),
+            address(usd),
+            AMOUNT,
+            abi.encode(_order(entry, AMOUNT)),
+            ZoneEndpoint.UnexpectedAllowance.selector
+        );
+        assertFalse(earn.settled(entry, REF));
+    }
+
+    function test_marketMustReceiveTheFullTransferBeforeItCanFill() public {
+        bytes memory payment = abi.encodeCall(ITIP20.transfer, (address(market), AMOUNT));
+        vm.mockCall(address(usd), payment, abi.encode(true));
+        _expectReceiverError(
+            address(swaps), address(usd), AMOUNT, abi.encode(_order(buy, 0)), ZoneEndpoint.IncorrectAmount.selector
+        );
+        vm.mockCall(address(usd), payment, abi.encode(false));
+        _expectReceiverError(
+            address(swaps), address(usd), AMOUNT, abi.encode(_order(buy, 0)), ZoneEndpoint.IncorrectAmount.selector
+        );
+    }
+
+    function test_inventoryOnlyFillsForThePayingEndpoint() public {
+        vm.expectRevert();
+        market.exactInputPrepaid(address(usd), address(unit), AMOUNT, 0, REF);
+    }
+
+    function exactInputPrepaid(address input, address output, uint128 amount, uint128, bytes32)
+        external
+        returns (uint128)
+    {
+        require(ITIP20(input).allowance(msg.sender, address(this)) == 0);
+        (bool pulled,) = input.call(abi.encodeCall(ITIP20.transferFrom, (msg.sender, address(second), amount)));
+        require(!pulled);
         // The configured operator is also the venue in this test.
         (bool ok, bytes memory reason) = address(swaps).call(abi.encodeCall(swaps.disable, (buy)));
         require(!ok && bytes4(reason) == ZoneEndpoint.Unauthorized.selector);
         (ok, reason) = address(swaps)
             .call(abi.encodeCall(swaps.onWithdrawalReceived, (1, address(first), TAG, address(usd), AMOUNT, "")));
         require(!ok && bytes4(reason) == ZoneEndpoint.Unauthorized.selector);
-        return 0;
+        require(ITIP20(output).transfer(msg.sender, amount));
+        return amount;
     }
 
     function test_fullWidthOutputFitsThePortal() public {
@@ -186,7 +226,8 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         vm.expectRevert(ZoneEndpoint.IncompatibleReturns.selector);
         swaps.registerMarket(r, market, "checked");
         r.portal = address(second);
-        swaps.registerMarket(r, market, "second");
+        bytes32 checked = swaps.registerMarket(r, market, "second");
+        swaps.disable(checked);
         r.portal = address(first);
         swaps.disable(buy);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
@@ -194,7 +235,11 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         vm.expectRevert(ZoneEndpoint.IncompatibleReturns.selector);
         swaps.registerMarket(r, market, "checked");
         swaps.disable(peer);
+        vm.expectRevert(ZoneEndpoint.IncompatibleReturns.selector);
         swaps.registerMarket(r, market, "checked");
+        r.checker = address(0);
+        swaps.registerMarket(r, market, "open");
+        r.portal = address(second);
         r.checker = address(this);
         vm.expectRevert(ZoneEndpoint.IncompatibleReturns.selector);
         swaps.registerMarket(r, market, "another");

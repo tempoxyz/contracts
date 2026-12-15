@@ -43,10 +43,10 @@ const disclosure = parseAbiItem(
 // Native Withdrawal::sender_tag preserves the 52-byte zero-sender bounce tag, without the user nonce suffix.
 const bounceSenderTag = keccak256(encodePacked(['address', 'bytes32'], [zeroAddress, zeroHash]))
 
-/** Waits for a deposit-specific, delivered public refund; pending refunds never count as delivery. */
+/** Matches the exact refund outcome. A parked amount still needs a separate claim. */
 export async function waitForRecipientRefund(
   context: E2eZoneContext,
-  options: Refund & { zoneFromBlock: bigint; l1FromBlock: bigint },
+  options: Refund & { zoneFromBlock: bigint; l1FromBlock: bigint; expectParked?: boolean },
 ): Promise<bigint> {
   assert(options.l1FromBlock > 0n, 'Refund correlation needs a preceding L1 block')
   const portal = context.deployment.network.zone.portal
@@ -109,6 +109,7 @@ export async function waitForRecipientRefund(
         }),
       )
       return recipientRefundAmount(batch, {
+        expectParked: options.expectParked ?? false,
         executions,
         initialQueueHead,
         logs,
@@ -222,7 +223,7 @@ type Execution = {
   }
 }
 
-/** Verifies ABI evidence and queue order, returning only a fully correlated delivered refund. */
+/** Requires a correlated delivery unless the caller explicitly tests the pending outcome. */
 export function recipientRefundAmount(
   batch: Batch,
   options: {
@@ -230,6 +231,7 @@ export function recipientRefundAmount(
     logs: readonly MinedLog[]
     executions: readonly Execution[]
     initialQueueHead: bigint
+    expectParked?: boolean
     queueHead: bigint
   },
 ): bigint | undefined {
@@ -371,10 +373,13 @@ export function recipientRefundAmount(
             'Portal bounce amount and actual fee do not match the authenticated withdrawal',
           )
           if (offset + i === batch.index) {
-            assert(
-              event.eventName === 'DepositBounceBack',
-              'Deposit refund is pending, not delivered',
-            )
+            if (options.expectParked)
+              assert(event.eventName === 'DepositBounceBackPending', 'Expected a parked refund')
+            else
+              assert(
+                event.eventName === 'DepositBounceBack',
+                'Deposit refund is pending, not delivered',
+              )
             refund = event.args.amount
           }
         } else {

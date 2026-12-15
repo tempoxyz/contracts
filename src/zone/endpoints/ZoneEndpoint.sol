@@ -35,7 +35,7 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     // return with a checked one, or two different return authorities, on that same deposit path.
     struct ReturnPolicy {
         address checker;
-        uint96 routes;
+        bool initialized;
     }
 
     mapping(address portal => mapping(address token => ReturnPolicy)) public returnPolicy;
@@ -86,18 +86,16 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         returns (bytes32 id)
     {
         if (
-            r.org == 0 || r.maxInput == 0 || !FACTORY.isZonePortal(r.portal) || r.recovery == address(0)
-                || r.recovery == address(this) || FACTORY.isZonePortal(r.recovery)
-                || StdPrecompiles.ADDRESS_REGISTRY.isVirtualAddress(r.recovery)
-                || StdPrecompiles.TIP20_FACTORY.isTIP20(r.recovery) || !StdPrecompiles.TIP20_FACTORY.isTIP20(r.input)
-                || !StdPrecompiles.TIP20_FACTORY.isTIP20(r.output)
+            r.org == 0 || r.maxInput == 0 || !FACTORY.isZonePortal(r.portal) || !_literalRecipient(r.recovery)
+                || !StdPrecompiles.TIP20_FACTORY.isTIP20(r.input) || !StdPrecompiles.TIP20_FACTORY.isTIP20(r.output)
         ) revert InvalidRoute();
         id = keccak256(abi.encode(block.chainid, address(this), r, binding, version));
         if (_routes[id].portal != address(0)) revert InvalidRoute();
         ReturnPolicy storage policy = returnPolicy[r.portal][r.output];
-        if (policy.routes != 0 && policy.checker != r.checker) revert IncompatibleReturns();
+        // Retiring the last route does not revoke an org's standing permission to receive from us.
+        if (policy.initialized && policy.checker != r.checker) revert IncompatibleReturns();
         policy.checker = r.checker;
-        ++policy.routes;
+        policy.initialized = true;
         _routes[id] = r;
 
         address[] memory tokens = new address[](intermediate == address(0) ? 1 : 2);
@@ -113,8 +111,6 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     /// @notice Stops queued and future callbacks without changing the terms of an outstanding order.
     function disable(bytes32 id) external onlyOperator {
         if (_routes[id].portal == address(0) || disabled[id]) revert InvalidRoute();
-        Route storage r = _routes[id];
-        --returnPolicy[r.portal][r.output].routes;
         disabled[id] = true;
         emit Disabled(id);
     }
@@ -203,6 +199,14 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
                 || ITIP20(r.output).balanceOf(r.portal) != beforePortal + gross - fee
         ) revert IncorrectAmount();
         _record(r, amount, o, gross, hash);
+    }
+
+    /// @dev TIP-1022 aliases and TIP-1094 deposit addresses are not literal L1 recipients.
+    function _literalRecipient(address account) internal view returns (bool) {
+        return account != address(0) && account != address(this) && account != ZONE_MESSENGER_ADDRESS
+            && !FACTORY.isZonePortal(account) && !StdPrecompiles.TIP20_FACTORY.isTIP20(account)
+            && !StdPrecompiles.ADDRESS_REGISTRY.isVirtualAddress(account)
+            && bytes9(bytes20(account) << 32) != bytes9(0xfcfcfcfcfcfcfcfcfc);
     }
 
     function _whitelist(address[] memory accounts) private returns (uint64) {

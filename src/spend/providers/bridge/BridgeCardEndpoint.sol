@@ -98,8 +98,7 @@ contract BridgeCardEndpoint is VaultEndpoint {
     ) private returns (bytes32 id) {
         if (
             r.input != r.output || r.checker == address(0) || !StdPrecompiles.TIP20_FACTORY.isTIP20(token)
-                || destination == address(0) || destination == address(this) || FACTORY.isZonePortal(destination)
-                || StdPrecompiles.ADDRESS_REGISTRY.isVirtualAddress(destination)
+                || !_literalRecipient(destination)
         ) revert InvalidRoute();
 
         p.id = programId;

@@ -21,7 +21,6 @@ import {
     ZONE_FACTORY_ADDRESS,
     ZONE_MESSENGER_ADDRESS,
     ZONE_PORTAL_IMPL_ADDRESS,
-    ZONE_VERIFIER_ADDRESS,
     ZoneInfo
 } from "tempo-zones/interfaces/IZone.sol";
 import { Verifier } from "tempo-zones/tempo/Verifier.sol";
@@ -85,8 +84,8 @@ contract ZoneOutboxSim {
 }
 
 /// @notice Runs a Tempo Zone against the real L1 contracts.
-/// @dev The Tempo side is production code: `ZonePortal`, `ZoneMessenger` and the shared verifier
-///      at their canonical addresses, the TIP-20 precompile, and the AccountKeychain. The Zone side
+/// @dev The Tempo side uses the vendored `ZonePortal` and `ZoneMessenger` at their canonical addresses,
+///      the vendored verifier, the TIP-20 precompile, and the AccountKeychain. The Zone side
 ///      is a model: each Zone balance is a shadow TIP-20 in the same EVM (so the real keychain
 ///      enforces Zone access-key limits and call scopes), and this contract plays sequencer,
 ///      decrypting deposits, batching withdrawals, and crediting bounce-backs and returns.
@@ -145,7 +144,8 @@ abstract contract ZoneEnv is TempoEnv {
     function _deployZone(bool closedLoop) internal {
         zoneClosedLoop = closedLoop;
         if (ZONE_FACTORY_ADDRESS.code.length == 0) vm.etch(ZONE_FACTORY_ADDRESS, hex"00");
-        vm.etch(ZONE_VERIFIER_ADDRESS, type(Verifier).runtimeCode);
+        // Run the vendored verifier itself. On T15 the reserved system address does not execute the etched stub.
+        address verifier = address(new Verifier());
         vm.etch(ZONE_MESSENGER_ADDRESS, type(ZoneMessenger).runtimeCode);
         vm.etch(ZONE_PORTAL_IMPL_ADDRESS, address(new ZonePortal()).code);
 
@@ -175,7 +175,7 @@ abstract contract ZoneEnv is TempoEnv {
             zoneAdmin,
             sequencers,
             1,
-            ZONE_VERIFIER_ADDRESS,
+            verifier,
             "http://zone.local"
         );
         _enabledTokenCount = 1;
@@ -192,7 +192,7 @@ abstract contract ZoneEnv is TempoEnv {
                     admin: zoneAdmin,
                     sequencers: sequencers,
                     threshold: 1,
-                    verifier: ZONE_VERIFIER_ADDRESS,
+                    verifier: verifier,
                     rpcUrl: "http://zone.local"
                 })
             )

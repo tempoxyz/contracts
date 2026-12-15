@@ -1,4 +1,12 @@
-import { erc20Abi, isAddressEqual, parseAbi, parseEventLogs, type Address, type Hex } from 'viem'
+import {
+  erc20Abi,
+  zeroAddress,
+  isAddressEqual,
+  parseAbi,
+  parseEventLogs,
+  type Address,
+  type Hex,
+} from 'viem'
 import { Abis, Addresses } from 'viem/tempo'
 import { waitForWithdrawalProcessed } from '@tempoxyz/contracts/tempo/zone'
 import { encodeOrder, randomId, withdrawalCalls } from '../../endpoints/interface.js'
@@ -17,6 +25,7 @@ import {
   waitForZoneCredit,
   zoneBalance,
   zoneDeposit,
+  zoneDepositExpectRecipientBounce,
   zoneRedeem,
 } from './actions.js'
 import {
@@ -169,11 +178,66 @@ async function swap(
   return deposit.netAmount
 }
 
+// The second holder uses the same route, input amount and recovery as the first. Only its
+// encrypted deposit fails. Require the specific pending outcome before claiming the shared balance.
+async function checkRecovery(peer: E2eZoneContext, first: Hex) {
+  const { wallet, account } = peer.actors.operator
+  const token = peer.contracts.earnShare
+  const portal = { address: peer.deployment.network.zone.portal, abi: Abis.zonePortal } as const
+  const pending = () =>
+    peer.l1Public.readContract({
+      ...portal,
+      functionName: 'refunds',
+      args: [token, account.address],
+    })
+  const policy = { address: Addresses.tip403Registry, abi: Abis.tip403Registry } as const
+  const [set, sender, , filter, , recovery] = await peer.l1Public.readContract({
+    ...policy,
+    functionName: 'receivePolicy',
+    args: [account.address],
+  })
+  let restored = false
+  const restore = async () => {
+    await write(wallet, {
+      ...policy,
+      functionName: 'setReceivePolicy',
+      args: set ? [sender, filter, recovery] : [1n, 1n, zeroAddress],
+    })
+    restored = true
+  }
+  assert((await pending()) === 0n, 'Unexpected opening refund balance')
+  await write(wallet, { ...policy, functionName: 'setReceivePolicy', args: [0n, 1n, zeroAddress] })
+  try {
+    const refund = await zoneDepositExpectRecipientBounce(
+      peer,
+      { amount: ZONE_CASE_AMOUNT, recipient: 'operator' },
+      async (amount) => {
+        assert(amount > 0n && (await pending()) === amount, 'Wrong parked balance')
+        await restore()
+        const claim = await write(wallet, { ...portal, functionName: 'claimRefund', args: [token] })
+        const logs = parseEventLogs({
+          abi: portal.abi,
+          logs: claim.logs.filter((l) => isAddressEqual(l.address, portal.address)),
+          eventName: 'RefundClaimed',
+          args: { recipient: account.address, token },
+        })
+        assert(
+          logs.length === 1 && logs[0].args.amount === amount && (await pending()) === 0n,
+          'Incomplete refund claim',
+        )
+      },
+    )
+    assert(refund.hash !== first, 'Credited and refunded the same deposit')
+  } finally {
+    if (!restored) await restore()
+  }
+}
+
 export const endpointCases: readonly E2eCase[] = [
   {
     id: 'zone-endpoint-shared',
     description:
-      'Configure a second Zone on the existing Earn gateway and redeem its private shares.',
+      'Reuse Earn with fees on a second Zone. Credit one holder and claim a parked refund for another.',
     environments: ['local'],
     requiredCapabilities: ['privateRouting'],
     default: false,
@@ -181,14 +245,24 @@ export const endpointCases: readonly E2eCase[] = [
     weight: 10,
     async run(context) {
       requireE2eZone(context)
-      await withSecondZone(context, async (second) => {
+      await withSecondZone(context, async (second, peer) => {
         const original = context.deployment.endpoints!
         const other = second.deployment.endpoints!
         assert(
           original.address === other.address && original.user.deposit !== other.user.deposit,
           'Expected one gateway and two routes',
         )
-        const { earnShares } = await zoneDeposit(second, { amount: ZONE_CASE_AMOUNT })
+        const fee = await second.l1Public.readContract({
+          abi: Abis.zonePortal,
+          address: second.deployment.network.zone.portal,
+          functionName: 'calculateDepositFee',
+        })
+        assert(
+          fee > 0n && !isAddressEqual(second.user.address, peer.user.address),
+          'Expected fees and two holders',
+        )
+        const { earnShares, hash } = await zoneDeposit(second, { amount: ZONE_CASE_AMOUNT })
+        await checkRecovery(peer, hash)
         const { outputAmount } = await zoneRedeem(second, { earnShares })
         assert(outputAmount > 0n, 'Second Zone received no redemption')
       })

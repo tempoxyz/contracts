@@ -130,9 +130,9 @@ abstract contract EndpointFixture is TempoEnv {
         _depositEarn(address(second), 1_000e6);
 
         unit = _createToken("Inventory", "INV");
-        market = new InventoryMarket(address(usd), address(unit));
-        unit.mint(address(market), 1_000e6);
         swaps = new SwapEndpoint(address(this));
+        market = new InventoryMarket(address(swaps), address(usd), address(unit));
+        unit.mint(address(market), 1_000e6);
         buy = swaps.registerMarket(_route(first, address(usd), address(unit)), market, 0);
         earn = new EarnEndpoint(address(this));
         entry = _position(first, true, 0);

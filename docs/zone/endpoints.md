@@ -14,13 +14,18 @@ do not pass through these contracts.
 | ----------------------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | [EarnEndpoint](../../src/zone/endpoints/EarnEndpoint.sol)                     | Vault, direction, optional DirectPropAMM pool and customer ID         | Deposit cash and return shares, or redeem shares and return cash. Conversion, if configured, must fill at par. |
 | [BridgeCardEndpoint](../../src/spend/providers/bridge/BridgeCardEndpoint.sol) | Program, literal settlement account, payment token and optional vault | Pay via the existing program clone's TS handler. Return change in the input token.                             |
-| [SwapEndpoint](../../src/zone/endpoints/SwapEndpoint.sol)                     | Token pair and exact-input market                                     | Pull the input and return the output now. Buy and sell are separate routes. No pending orders.                 |
+| [SwapEndpoint](../../src/zone/endpoints/SwapEndpoint.sol)                     | Token pair and exact-input market                                     | Prepay the configured market and receive output now. Buy and sell are separate routes. No pending orders.      |
 
 Why three addresses? An org enables an L1 address per token and direction, not per operation.
 An org can allow withdrawing shares to Earn for redemption without permitting the same withdrawal
 to a card program. Within that address the org cannot filter by route ID. Its members rely on the
 product operator to configure the right routes for their org, then choose the ID they sign. There
 is no generic target or arbitrary call data.
+
+A market implements `exactInputPrepaid(input, output, amount, minimum, ref)`. Authenticate the
+endpoint as caller. It transfers the input to the literal venue and checks the venue's exact balance
+increase before calling. The venue sends output to that caller and returns the amount sent, all in
+one transaction. It never gets an allowance. See the [inventory fixture](../../test/zone/endpoints/InventoryMarket.sol).
 
 ## Enabling a route
 
@@ -35,6 +40,8 @@ is no generic target or arbitrary call data.
    must authorize the literal destination, clone, TS handler and any vault used. An org permission
    cannot replace these checks, account eligibility, or a wallet's authorization. Admit the
    recovery account for the output token and ensure someone can reconcile refunds to holders.
+   Use a literal L1 recipient, not a TIP-1022 alias, TIP-1094 deposit address or system contract.
+   Verify current Portal admission, token eligibility and the ability to claim each output token.
 
 For example, for a vault with no conversion:
 
@@ -46,13 +53,11 @@ Route memory back = Route(portal, org, share, asset, recovery, checker, shareCap
 bytes32 exit = earn.registerVault(back, vault, IPropAMMVenue(address(0)), 0, false, version);
 ```
 
-**Share only compatible return policies.** The destination org sees an endpoint and token, not the
-originating route. All active routes returning that token to the same Portal through this endpoint
-must agree on one checker (including zero). This keeps an unrestricted route from writing to a
-checked deposit path. The checker must enforce the same recipient rule across those routes. To
-rotate it, drain and disable the group first. Revisit all receiving orgs' deposit permissions before
-opening that path to unrestricted returns. Products needing mutually independent authorities
-on that same path need separate addresses.
+**Return policy lasts beyond route retirement.** A receiving org sees the endpoint and token,
+not the route. The first route pins one checker (including zero) for this endpoint, Portal and
+output token. Disabling the last route does not erase a receiving org's deposit permissions or
+reset the checker. Rotate signers behind a stable checker under explicit governance. Incompatible
+return authorities need separate addresses.
 
 ## What the wallet signs
 
@@ -64,6 +69,9 @@ an existing grant for the older selector or a different token does not cover it.
 - The withdrawal fixes the input amount. The order fixes the route, unique reference, expiry,
   minimum **net** return, maximum deposit fee and encrypted recipient. Encrypt with the endpoint
   as the deposit sender. Use an opaque reference, not an account identifier.
+- For Earn, subtract the current deposit fee from the gross preview **before** applying slippage.
+  Require a positive net quote covering the bounce reserve. Reject an impossible order before
+  withdrawal; never lower a signed minimum. Keep the vault-asset bound separate.
 - `quote` is the minimum vault-asset amount for Earn, exact payment for a card, or zero for a swap.
   For cards the input budget is `amount - minNet - feeCap`. Leave enough change for the fee and
   bounce reserve. Only an exact stablecoin payment on an open Portal can omit change
@@ -86,6 +94,8 @@ rest; during the typed operation the receive policy accepts the route's payout t
 balance cannot stand in for the output. The operator controls new routes and availability, not a
 sweep or an update to an existing ID. Trust the approved dependencies and their administrators:
 checking the engine, pair, oracle, handler and beacon does not attest to arbitrary proxy internals.
+Vault, pool, clone and Portal calls still use exact pulls. Approve those implementations and their
+upgrade governance for the entire shared address, not just for the org requesting a route.
 
 **Org is not identity.** L1 sees the org, order, amounts and timing, not which wallet or key signed.
 It cannot tell who receives an encrypted deposit. A zero checker explicitly permits another
@@ -94,24 +104,36 @@ must construct the ciphertext, verify the signed Zone transaction, fallback and 
 `confirm(id, digestFor(keccak256(callback)))` on L1 before relay. Hash the complete ABI-encoded
 `onWithdrawalReceived` call including the selector, not just the order. The endpoint hashes its
 actual calldata and never extracts, emits or stores a sender identifier. The confirmation transaction
-can be matched to that L1 callback. This trusted write is mandatory for cards. A late check bounces
-the withdrawal, so card authorization timing must be validated separately. The [local checker](../../e2e/spend/bridge/src/endpoints.ts)
-models an authorizer, not a live service. A key allowed to call the Outbox may still choose another
-permitted destination.
+can be matched to that L1 callback. This trusted write is mandatory for cards. The
+[local checker](../../e2e/spend/bridge/src/endpoints.ts) uses an unredacted local RPC, not a live service.
 
-**Failure has two stages.** A missing check, failed call, stale route or insufficient return reverts
-the L1 operation; the Portal bounces the input to the Zone fallback. After the Portal accepts a
-return, a later failed private credit instead refunds the output to the route's fixed L1 recovery
-account. That account is public; use an org recovery wallet, not each holder's address. Track
-the actual deposit hash through private credit or refund. Do not repeat the payment.
-The same program reference cannot settle twice through this endpoint, even on another route.
-Deduplication across endpoint deployments and the original integration remains the program's job.
+## Settlement and cutover
 
-Keep existing authorizations on their original path until reconciled. Retire entry independently
-of redemption. A removed member cannot receive private deposits in org zero. They need an admitted,
-eligible public exit; the local test withdraws shares to the holder's own L1 account and redeems
-there. That path is public and depends on Portal and token permissions. Do not remove the old
-exit until this works for the actual holders.
+- **Funding permissions.** T15 key scopes do not bind Outbox arguments. For unattended card
+  funding use an isolated account and org: closed outbound policy, only the checked card target
+  for each funding token, no outbound edges (including to the same org) or alternate fallback.
+  Verify all reachable targets and grants, not just the card route. If ordinary sends or unrestricted
+  Earn must coexist on that account, use holder authorization instead. Revoke and read back keys
+  before expanding permissions or removing membership. Org zero is not a spending restriction.
+- **One path per authorization.** Persist the program, reference, route, amount and payer before
+  submission. Drain pending authorizations, callbacks and refunds on their original path. Verify
+  the new payer, program admission, checker and return path. Remove old card targets before
+  enabling the new one; a router retained for sends should list only the send integration.
+  A program reference is unique within this endpoint, not across deployments or legacy callers.
+  Roll back by stopping new submissions and reconciling first, never by resubmitting elsewhere.
+- **Execution.** Neither a Zone receipt nor `Confirmed` proves payment. Relay may win the race
+  and a late confirmation can still be mined. Reconcile the withdrawal by Portal and sender tag.
+  Within its log interval match `Paid`, clone execution, currency, amount, reference, destination
+  and actual payer. Track change separately. Do not promise rapid approval before settlement
+  without an accepted policy for late or failed settlement. An unknown result stays pending.
+- **Credit and recovery.** A failed callback bounces the input to its Zone fallback. Verify the
+  bounce before retrying. After a successful callback, follow the output deposit hash to private
+  credit or public recovery; never repeat the payment on a failed credit. Keep a per-holder ledger
+  keyed by the source request and deposit hash, not amount or recovery address. A parked refund
+  is not delivered: reconcile any partial claims against the wallet's token-wide balance.
+- **Exit.** Keep redemption and an admitted, eligible public exit until balances and pending
+  credits are reconciled. The local exit case withdraws shares to the holder and redeems there;
+  that path is public and depends on Portal and token permissions.
 
 ## Run locally
 
@@ -120,7 +142,7 @@ The additional lane pins [two stock images](../../localnet/fixtures/t15-runtime.
 both running fork schedules. No Zone code or system contract changes are needed.
 
 ```sh
-# For one walkthrough: same endpoint, second Portal, deposit and redeem.
+# Second Portal, nonzero fees, two holders, private credit, parked refund, claim and redemption.
 LOCALNET_T15=1 pnpm e2e:local -- --variant erc4626 --case zone-endpoint-shared
 # All existing cases plus the endpoint-specific ones:
 for engine in erc4626 propamm veda upshift; do
@@ -134,6 +156,7 @@ The [Bridge CI matrix](../../.github/workflows/spend.yml) pins the T15 preflight
 The [Zone cases](../../e2e/modules/zone/endpoints.ts) use a funded inventory market and test tokens,
 not a broker or proof of issuer approval. The [card matrix](../spend/bridge/matrix.md) uses the
 same scenarios for the original rails and the endpoints. Its vendored Portal predates T15, so the
-[rail](../../test/spend/bridge/rails/EndpointRail.sol) supplies the two missing org reads.
-The Docker tests submit actual signed Zone transactions and check settlement and receipt evidence.
+[rail](../../test/spend/bridge/rails/EndpointRail.sol) supplies the two missing org reads and uses the
+vendored verifier at a test address. Running it with T15 precompiles does not test native Zone policy.
+The Docker tests use signed Zone transactions and the actual Portal, Outbox and org settings.
 Public card spends, Rain, and sends through SendSpender stay on their existing integrations.

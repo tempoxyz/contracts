@@ -2,6 +2,9 @@ import { isAddressEqual, parseAbi, zeroAddress, type Address, type Hex } from 'v
 import { privateKeyToAccount } from 'viem/accounts'
 import { Abis, Actions } from 'viem/tempo'
 import { setAccessEligibility } from '@tempoxyz/contracts/deployments/operations'
+import { zonePortalAbi } from '@tempoxyz/contracts/abis'
+import { zonePortalRole } from '@tempoxyz/contracts/tempo/zone'
+import { minimumPrivateOutput } from '../harness/support/slippage.js'
 import { Network, type Environment } from 'localnet'
 import { environmentDefinitions } from '../harness/environments.js'
 import {
@@ -17,6 +20,7 @@ import { encodeOrder, randomId } from './interface.js'
 export type EarnTargets = {
   address: Address
   user: { deposit: Hex; redeem: Hex }
+  userRecovery: Address
   operator: { deposit: Hex; redeem: Hex }
   swap: { address: Address; market: Address; buy: Hex; sell: Hex; other: Hex }
 }
@@ -62,7 +66,7 @@ export async function setupEarn(context: E2eContext, environment: Environment.St
     )
   const unit = context.assets.base
   const swap = await local.deploy('SwapEndpoint', operator.address)
-  const market = await local.deploy('InventoryMarket', cash, unit)
+  const market = await local.deploy('InventoryMarket', swap, cash, unit)
   const set = (org: bigint, input: Address, output: Address, recovery: Address) =>
     local.configure('SwapEndpoint', swap, 'registerMarket', [
       local.route(org, input, output, recovery),
@@ -72,6 +76,7 @@ export async function setupEarn(context: E2eContext, environment: Environment.St
   const routes = {
     address,
     user: await bind(1n, user.address),
+    userRecovery: user.address,
     operator: await bind(2n, operator.address),
     swap: {
       address: swap,
@@ -129,7 +134,7 @@ export async function prepareEarn(
     fallbackRecipient: Address
     tempoRefundRecipient: Address
   },
-  input: { deposit: boolean; amount: bigint; minOutput: bigint; minAssets: bigint },
+  input: { deposit: boolean; amount: bigint; grossPreview: bigint; minAssets: bigint },
 ): Promise<Actions.earn.privateDeposit.prepare.ReturnValue> {
   const endpoints = context.deployment.endpoints!
   const { gateway: to, zoneId, portalAddress, recipient, fallbackRecipient } = common
@@ -140,28 +145,41 @@ export async function prepareEarn(
   const token = input.deposit ? context.assets.alternate : context.contracts.earnShare
   const actionId = randomId()
   const binding = { address: to, abi: bindingAbi, args: [id] } as const
-  const [terms, position, disabled, fromBlock, encrypted, feeCap] = await Promise.all([
-    context.l1Public.readContract({ ...binding, functionName: 'route' }),
-    context.l1Public.readContract({ ...binding, functionName: 'position' }),
-    context.l1Public.readContract({ ...binding, functionName: 'disabled' }),
-    context.l1Public.getBlockNumber({ cacheTime: 0 }),
-    Actions.zone.encryptedDeposit.prepareRecipient(context.l1Public, {
-      portalAddress,
-      zoneId,
-      recipient,
-      sender: to,
-    }),
-    context.l1Public.readContract({
-      address: portalAddress,
-      abi: Abis.zonePortal,
-      functionName: 'calculateDepositFee',
-    }),
-  ])
+  const portal = { address: portalAddress, abi: zonePortalAbi } as const
+  const [terms, position, disabled, fromBlock, encrypted, feeCap, reserve, admitted] =
+    await Promise.all([
+      context.l1Public.readContract({ ...binding, functionName: 'route' }),
+      context.l1Public.readContract({ ...binding, functionName: 'position' }),
+      context.l1Public.readContract({ ...binding, functionName: 'disabled' }),
+      context.l1Public.getBlockNumber({ cacheTime: 0 }),
+      Actions.zone.encryptedDeposit.prepareRecipient(context.l1Public, {
+        portalAddress,
+        zoneId,
+        recipient,
+        sender: to,
+      }),
+      context.l1Public.readContract({
+        address: portalAddress,
+        abi: Abis.zonePortal,
+        functionName: 'calculateDepositFee',
+      }),
+      context.l1Public.readContract({
+        address: portalAddress,
+        abi: Abis.zonePortal,
+        functionName: 'calculateBouncebackFee',
+      }),
+      context.l1Public.readContract({
+        ...portal,
+        functionName: 'hasRole',
+        args: [common.tempoRefundRecipient, zonePortalRole.account],
+      }),
+    ])
   // Retain the legacy prepare checks, with the route in place of immutable router getters.
   const output = input.deposit ? context.contracts.earnShare : context.assets.alternate
   const pool = context.funding?.conversionPool
   assert(
-    !disabled &&
+    admitted &&
+      !disabled &&
       isAddressEqual(terms.portal, portalAddress) &&
       terms.org === (actor === 'operator' ? 2n : 1n) &&
       isAddressEqual(terms.input, token) &&
@@ -178,10 +196,8 @@ export async function prepareEarn(
       position.conversion.customerId === pool.customerId,
     'Earn route does not match this withdrawal',
   )
-  const data = encodeOrder(
-    { id, ref: actionId, quote: input.minAssets, minNet: input.minOutput, feeCap },
-    encrypted,
-  )
+  const minNet = minimumPrivateOutput(input.grossPreview, feeCap, reserve)
+  const data = encodeOrder({ id, ref: actionId, quote: input.minAssets, minNet, feeCap }, encrypted)
   return {
     actionId,
     amount: input.amount,
@@ -200,7 +216,7 @@ export async function prepareEarn(
 /** Reuse the installed vault, gateway and pool on a second, independently sequenced Zone. */
 export async function withSecondZone(
   context: E2eZoneContext,
-  test: (second: E2eZoneContext) => Promise<void>,
+  test: (second: E2eZoneContext, peer: E2eZoneContext) => Promise<void>,
 ) {
   const env = localRuns.get(context)
   assert(!!env, 'Missing localnet state')
@@ -248,6 +264,7 @@ export async function withSecondZone(
       await local.enable(token)
       await Network.waitForToken(node.publicRpcUrl, token)
     }
+    const recovery = context.operator.address
     const user = await local.earn(
       endpoints.address,
       earnVault,
@@ -256,32 +273,46 @@ export async function withSecondZone(
       cash,
       earnShare,
       1n,
-      context.user.address,
+      recovery,
     )
-    await local.setupIdentity([endpoints.address], [context.user.address])
+    const holders = [context.user.address, context.outsider.address]
+    await local.setupIdentity([endpoints.address], [...holders, recovery])
     await local.apply([
-      ...local.org(1n, [context.user.address]),
-      local.policy(1n, context.user.address, [cash, network.pathUsd], true, false),
+      ...local.org(1n, holders),
+      // This org does not admit incoming Earn returns.
+      ...local.org(2n, [recovery]),
+      ...holders.map((holder) => local.policy(1n, holder, [cash, network.pathUsd], true, false)),
       local.policy(1n, endpoints.address, [cash, earnShare]),
     ])
-    const second = createE2eContext({
-      deployment: {
-        ...context.deployment,
-        network: { ...network, zone: chain },
-        endpoints: { ...endpoints, user },
-      },
-      environment: environmentDefinitions.local,
-      zoneSubmissionRpcUrl: node.publicRpcUrl,
-      localZoneProofRpcUrl: node.publicRpcUrl,
-      privateKeys: {
-        user: accounts.user.privateKey,
-        operator: accounts.deployer.privateKey,
-        outsider: accounts.outsider.privateKey,
-        accessAdministrator: accounts.accessAdministrator.privateKey,
-      },
+    await local.portalAdmin.writeContractSync({
+      address: node.portal,
+      abi: parseAbi(['function setZoneGasRate(uint128)']),
+      functionName: 'setZoneGasRate',
+      args: [1n],
+      throwOnReceiptRevert: true,
     })
+    const holder = (peer: boolean) =>
+      createE2eContext({
+        deployment: {
+          ...context.deployment,
+          network: { ...network, zone: chain },
+          endpoints: { ...endpoints, user, userRecovery: recovery },
+        },
+        environment: environmentDefinitions.local,
+        zoneSubmissionRpcUrl: node.publicRpcUrl,
+        localZoneProofRpcUrl: node.publicRpcUrl,
+        privateKeys: {
+          user: (peer ? accounts.outsider : accounts.user).privateKey,
+          operator: accounts.deployer.privateKey,
+          outsider: (peer ? accounts.user : accounts.outsider).privateKey,
+          accessAdministrator: accounts.accessAdministrator.privateKey,
+        },
+      })
+    const second = holder(false)
+    const peer = holder(true)
     requireE2eZone(second)
-    await test(second)
+    requireE2eZone(peer)
+    await test(second, peer)
   } finally {
     await node.container.stop()
   }

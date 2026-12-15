@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
+import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
+
 import { Order, Route } from "../../interfaces/zone/IZoneEndpoint.sol";
 import { ZoneEndpoint } from "./ZoneEndpoint.sol";
 
-/// @notice Pull exactly amount from the caller and deliver the output to the caller in this call.
-/// @dev A pending fill, a receipt token or a payment to another address is not a fill.
+/// @notice Fill the exact input just sent by the endpoint, returning output to that same endpoint.
+/// @dev The venue must authenticate the caller. Never infer prepayment from a standing inventory balance.
 interface IExactInputMarket {
-    function exactInput(address input, address output, uint128 amount, uint128 minimum, bytes32 ref)
+    function exactInputPrepaid(address input, address output, uint128 amount, uint128 minimum, bytes32 ref)
         external
         returns (uint128);
 }
@@ -25,10 +27,9 @@ contract SwapEndpoint is ZoneEndpoint {
         onlyOperator
         returns (bytes32 id)
     {
-        if (
-            r.input == r.output || address(venue).code.length == 0 || address(venue) == address(this)
-                || FACTORY.isZonePortal(address(venue))
-        ) revert InvalidRoute();
+        if (r.input == r.output || address(venue).code.length == 0 || !_literalRecipient(address(venue))) {
+            revert InvalidRoute();
+        }
         id = _install(r, address(0), keccak256(abi.encode(venue)), version);
         market[id] = venue;
     }
@@ -36,9 +37,13 @@ contract SwapEndpoint is ZoneEndpoint {
     function _execute(Route memory r, uint128 amount, Order memory o) internal override returns (uint256 out) {
         if (o.quote != 0) revert InvalidOrder();
         IExactInputMarket venue = market[o.id];
-        _approve(r.input, address(venue), amount);
-        out = venue.exactInput(r.input, r.output, amount, o.minNet, o.ref);
-        _spent(r.input, address(venue));
+        // Only the literal configured venue may receive the input, including on tokens with redirection.
+        ITIP20 token = ITIP20(r.input);
+        uint256 before = token.balanceOf(address(venue));
+        if (!token.transfer(address(venue), amount) || token.balanceOf(address(venue)) != before + amount) {
+            revert IncorrectAmount();
+        }
+        out = venue.exactInputPrepaid(r.input, r.output, amount, o.minNet, o.ref);
     }
 
     function _record(Route memory, uint128 amount, Order memory o, uint256 gross, bytes32 hash) internal override {

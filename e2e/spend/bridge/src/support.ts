@@ -236,7 +236,7 @@ export async function withdrawalSettlement(
   portal: Address,
   source: { logs: Log[]; transactionHash: Hex },
   fromBlock: bigint,
-  success = true,
+  success: boolean | 'observe' = true,
 ) {
   const request = withdrawalRequested(source)
   const events = await waitFor(
@@ -255,7 +255,13 @@ export async function withdrawalSettlement(
   assert(events.length === 1, 'one settlement for the source withdrawal')
   const receipt = await client.getTransactionReceipt({ hash: events[0]!.transactionHash })
   assert(receipt.status === 'success', 'the settlement transaction succeeded')
-  return { receipt, logs: withdrawalLogs(receipt.logs, portal, request, success) }
+  const ok = events[0]!.args.callbackSuccess === true
+  const logs = withdrawalLogs(receipt.logs, portal, request, ok)
+  assert(
+    success === 'observe' || ok === success,
+    `Unexpected Portal outcome for ${source.transactionHash}: ${ok ? 'executed' : 'bounced'}`,
+  )
+  return { receipt, logs, ok }
 }
 
 /** Independent pathUSD transaction charge from the mined receipt, never a balance residual. */
