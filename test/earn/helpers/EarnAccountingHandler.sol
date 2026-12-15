@@ -96,6 +96,7 @@ abstract contract EarnAccountingHandler is Test {
     }
 
     struct FeeState {
+        bool pending;
         uint256 supply;
         uint256 assets;
         uint256 mark;
@@ -449,7 +450,7 @@ abstract contract EarnAccountingHandler is Test {
     function _modeledCheckpointOnce() internal returns (bool charged) {
         FeeState memory s = _feeState();
         uint256 previewShares = fees.previewAccruedFees().totalFeeEarnShares;
-        bool modeled = s.supply != 0 && !fees.feeBaselinesPending() && fees.feesActive() && core.isFeeValuationFresh();
+        bool modeled = s.supply != 0 && !s.pending && fees.feesActive() && core.isFeeValuationFresh();
         try core.accrueFees() returns (uint256, uint256 feeEarnShares) {
             if (feeEarnShares != previewShares) _fail("checkpoint minted other fee EarnShare than previewed");
             if (modeled) return _compare(_model(s), s, feeEarnShares);
@@ -551,6 +552,17 @@ abstract contract EarnAccountingHandler is Test {
     ///      the fee EarnShare it minted.
     function _checkRewardCheckpoint(FeeState memory s) internal returns (uint256 feeEarnShares) {
         feeEarnShares = core.totalEarnShares() - s.supply;
+        // A contribution can establish the first nonzero baseline and clear the pending flag.
+        // That checkpoint must not treat initialization as fee-bearing growth.
+        if (s.pending) {
+            FeeState memory afterReward = _feeState();
+            if (
+                feeEarnShares != 0 || afterReward.totalClaimable != s.totalClaimable
+                    || keccak256(abi.encode(afterReward.remainders)) != keccak256(abi.encode(s.remainders))
+                    || keccak256(abi.encode(afterReward.claimable)) != keccak256(abi.encode(s.claimable))
+            ) _fail("reward charged fees during baseline initialization");
+            return feeEarnShares;
+        }
         if (s.supply == 0 || !fees.feesActive() || fees.feeBaselinesPending() || !core.isFeeValuationFresh()) {
             return feeEarnShares;
         }
@@ -785,6 +797,7 @@ abstract contract EarnAccountingHandler is Test {
     // Helpers.
 
     function _feeState() internal view returns (FeeState memory s) {
+        s.pending = fees.feeBaselinesPending();
         s.supply = core.totalEarnShares();
         s.assets = s.supply == 0 ? 0 : core.totalAssets();
         s.mark = fees.highWaterMark();
