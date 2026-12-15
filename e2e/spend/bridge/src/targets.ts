@@ -11,6 +11,7 @@
 //   changes the Zone's Portal only with `--admit`: otherwise, when the router, cardholder, program wallet or refund recipient
 //   lacks the role the Portal's current mode requires, or the router still holds the role of the previous
 //   mode, the private steps report BLOCKED with the call the Zone administrator must make.
+import { setupCards } from './endpoints.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -94,6 +95,7 @@ export type Program = {
 }
 
 export type Prepared = {
+  endpoints?: Awaited<ReturnType<typeof setupCards>>
   name: 'local' | 'moderato'
   l1: { chainId: number; rpcUrl: string; tracesCalls: boolean; blockTime?: string }
   zone: { id: number; chainId: number; portal: Address; batchIntervalBlocks?: number }
@@ -448,7 +450,22 @@ export async function local(step: Step, options: { earn?: boolean } = {}): Promi
 
     const localZoneChain = zoneChain(zone.chainId, zone.rpcUrl, 'Local Tempo Zone', l1.chainId)
     const localZone = zone
+    const endpoints =
+      process.env.LOCALNET_T15 === '1'
+        ? await setupCards(
+            l1,
+            { ...zone, rpcUrl: zone.publicRpcUrl },
+            privateKeyToAccount(options.earn ? earnDeployerPk : deployerPk),
+            zoneAdmin,
+            program,
+            cardholder.address,
+            refundRecipient,
+            earn,
+            routerFlows,
+          )
+        : undefined
     return {
+      endpoints,
       name: 'local',
       l1: { chainId: l1.chainId, rpcUrl: l1.rpcUrl, tracesCalls: true, blockTime: '500ms' },
       zone: {

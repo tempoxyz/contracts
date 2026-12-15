@@ -1,11 +1,13 @@
 {
   "contracts": [
+    "BridgeCardEndpoint",
     "BridgeProvider",
     "CardFactory",
     "CardSpender",
     "ERC4626Engine",
     "ERC4626EngineFactory",
     "EarnContributionController",
+    "EarnEndpoint",
     "EarnFactory",
     "EarnFeeMath",
     "EarnFees",
@@ -19,11 +21,14 @@
     "SingleZoneEarnRouter",
     "SpenderAuth",
     "SpenderTempoSpend",
+    "SwapEndpoint",
     "UpshiftEngine",
     "UpshiftRedeemReceiver",
+    "VaultEndpoint",
     "VedaEngine",
     "VedaForwardingSolver",
     "VedaPeripheryRegistry",
+    "ZoneEndpoint",
     "ZoneRouter",
     "ZoneRouterFactory"
   ],

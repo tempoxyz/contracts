@@ -73,6 +73,39 @@ export async function routerIntegrity(context: E2eContext) {
       privateAsset,
     }),
   ])
+  const extra = context.deployment.endpoints
+  if (extra) {
+    const { asset, earnShare } = context.contracts
+    const portal = context.deployment.network.zone!.portal
+    await Promise.all([
+      routerAllowances(context.l1Public, context.deployment, {
+        router: extra.address,
+        pool,
+        privateAsset,
+      }),
+      ...[asset, privateAsset, earnShare].map(async (token) => {
+        assert(
+          (await tokenBalance(context, token, extra.address)) === 0n,
+          'Earn endpoint retained funds',
+        )
+      }),
+      ...[asset, privateAsset].map(async (token) => {
+        assert(
+          (await tokenBalance(context, token, extra.swap.address)) === 0n,
+          'Swap endpoint retained funds',
+        )
+        for (const spender of [portal, extra.swap.market]) {
+          const remaining = await context.l1Public.readContract({
+            address: token,
+            abi: erc20Abi,
+            functionName: 'allowance',
+            args: [extra.swap.address, spender],
+          })
+          assert(remaining === 0n, 'Swap endpoint retained an allowance')
+        }
+      }),
+    ])
+  }
   // Exact equality detects residue and deficits. Snapshots cannot attribute concurrent donations:
   // they may fail equality or offset a deficit; accepting increases would weaken the check further.
   return {
@@ -166,7 +199,7 @@ async function routerAllowances(
           ? allowance > maxUint128
           : allowance === maxUint256
       assert(
-        allowance === 0n || (standing && isStanding),
+        allowance === 0n || (router !== deployment.endpoints?.address && standing && isStanding),
         `EarnRouter retains an allowance at rest: ${label}`,
       )
       // A standing allowance is set by the first operation, so its value is no baseline to compare.

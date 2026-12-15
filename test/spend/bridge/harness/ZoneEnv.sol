@@ -350,6 +350,10 @@ abstract contract ZoneEnv is TempoEnv {
         );
     }
 
+    function _lastRequestTag() internal view returns (bytes32) {
+        return _pendingWithdrawals[_pendingWithdrawals.length - 1].senderTag;
+    }
+
     function _zonePendingWithdrawals() internal view returns (uint256) {
         return _pendingWithdrawals.length;
     }
@@ -445,6 +449,9 @@ abstract contract ZoneEnv is TempoEnv {
         require(msg.sender == address(this), "only self");
         bytes32 depositsBefore = portal.currentDepositQueueHash();
         vm.prank(address(portal));
+        // Match both transfers in relayMessage: a restricted receiver may accept only the Messenger.
+        ITIP20(w.token).transfer(ZONE_MESSENGER_ADDRESS, w.amount);
+        vm.prank(ZONE_MESSENGER_ADDRESS);
         ITIP20(w.token).transfer(w.to, w.amount);
         vm.prank(ZONE_MESSENGER_ADDRESS);
         (bool ok, bytes memory err) = w.to.call{ gas: w.gasLimit }(

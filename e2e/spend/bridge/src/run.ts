@@ -48,6 +48,7 @@ import { resolve } from 'node:path'
 import {
   encodeAbiParameters,
   encodeFunctionData,
+  encodeErrorResult,
   erc20Abi,
   formatUnits,
   isAddressEqual,
@@ -57,7 +58,6 @@ import {
   toFunctionSelector,
   toHex,
   zeroAddress,
-  zeroHash,
   type Address,
   type Hex,
   type Log,
@@ -65,6 +65,8 @@ import {
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { Account, Actions } from 'viem/tempo'
 
+import { orgWithdrawal, withdrawalCalls } from '../../../endpoints/interface.js'
+import { cardGateway, endpointPaid, paidAbi, paymentTarget, privatePayment } from './endpoints.js'
 import { routerFlows } from './router.js'
 import {
   CALLBACK_GAS,
@@ -242,13 +244,21 @@ async function privateSpend(t: Prepared, run: string) {
       () => undefined,
       (error: unknown) => error,
     )
+  const denied = t.endpoints ? 'OrgPolicyForbids' : 'Unauthorized'
+  const expectedError = t.endpoints
+    ? encodeErrorResult({
+        abi: parseAbi(['error OrgPolicyForbids(address token,address from,address to)']),
+        errorName: 'OrgPolicyForbids',
+        args: [pathUsd, cardholder.address, program.settlement],
+      })
+    : toFunctionSelector('Unauthorized()')
   assert(
-    revertData(transferError) === toFunctionSelector('Unauthorized()'),
-    `a Zone pathUSD transfer reverts with Unauthorized() (got ${transferError === undefined ? 'success' : String(transferError)})`,
+    revertData(transferError) === expectedError,
+    `a Zone pathUSD transfer reverts with ${denied} (got ${transferError === undefined ? 'success' : String(transferError)})`,
   )
   step(
     5,
-    `Cardholder deposited ${formatUnits(DEPOSIT, 6)} pathUSD privately into the Zone (fee ${formatUnits(depositFee, 6)}), and a Zone pathUSD transfer reverts with Unauthorized() in simulation: Zone funds leave only by withdrawal`,
+    `Cardholder deposited ${formatUnits(DEPOSIT, 6)} pathUSD privately into the Zone (fee ${formatUnits(depositFee, 6)}), and a Zone pathUSD transfer reverts with ${denied} in simulation: Zone funds leave only by withdrawal`,
   )
 
   const userZoneReceipts = await t.zoneClient(cardholder, true)
@@ -260,7 +270,9 @@ async function privateSpend(t: Prepared, run: string) {
       { address: pathUsd, selector: 'approve(address,uint256)', recipients: [outbox] },
       {
         address: outbox,
-        selector: 'requestWithdrawal(address,address,uint128,bytes32,uint64,address,bytes,bytes)',
+        selector: t.endpoints
+          ? orgWithdrawal
+          : 'requestWithdrawal(address,address,uint128,bytes32,uint64,address,bytes,bytes)',
       },
     ],
     feeToken: pathUsd,
@@ -283,9 +295,19 @@ async function privateSpend(t: Prepared, run: string) {
   const change = depositFee + bouncebackFee + 1n
 
   async function callback(spendRef: Hex, destination: Address) {
+    if (t.endpoints)
+      return t.endpoints.order({
+        input: pathUsd,
+        amount: SPEND + change,
+        payment: SPEND,
+        ref: spendRef,
+        feeCap: depositFee,
+        change,
+        destination,
+      })
     const recipient = await Actions.zone.encryptedDeposit.prepareRecipient(l1Public, {
       recipient: cardholder.address,
-      sender: program.router,
+      sender: cardGateway(t),
       portalAddress: t.zone.portal,
       zoneId: t.zone.id,
     })
@@ -329,40 +351,42 @@ async function privateSpend(t: Prepared, run: string) {
             args: [gas],
           })
     return bridgeZone.sendTransactionSync({
-      calls: [
+      calls: withdrawalCalls(
         {
-          to: pathUsd,
-          data: encodeFunctionData({
-            abi: erc20Abi,
-            functionName: 'approve',
-            args: [outbox, amount + fee],
-          }),
+          token: pathUsd,
+          to,
+          amount,
+          callbackGas: gas,
+          fallbackRecipient: cardholder.address,
+          data: callbackData,
         },
-        {
-          to: outbox,
-          data: encodeFunctionData({
-            abi: outboxAbi,
-            functionName: 'requestWithdrawal',
-            args: [pathUsd, to, amount, zeroHash, gas, cardholder.address, callbackData, '0x'],
-          }),
-        },
-      ],
+        fee,
+        t.endpoints ? gas !== 0n : 'legacy',
+      ),
       feeToken: pathUsd,
     })
   }
   const requestSpend = (callbackData: Hex) =>
-    requestWithdrawal(program.router, SPEND + change, callbackData)
+    requestWithdrawal(cardGateway(t), SPEND + change, callbackData)
 
   // Settlement checks key on this run's `ref` and its own receipts, not the shared settlement
   // wallet's balance, so overlapping runs against one program do not trip each other.
   const settledEvents = (spendRef: Hex, fromBlock: bigint) =>
-    l1Public.getContractEvents({
-      address: program.program,
-      abi: programArtifact.abi,
-      eventName: 'InputSpent',
-      args: { ref: spendRef },
-      fromBlock,
-    })
+    t.endpoints
+      ? l1Public.getContractEvents({
+          address: t.endpoints.card,
+          abi: paidAbi,
+          eventName: 'Paid',
+          args: { ref: spendRef },
+          fromBlock,
+        })
+      : l1Public.getContractEvents({
+          address: program.program,
+          abi: programArtifact.abi,
+          eventName: 'InputSpent',
+          args: { ref: spendRef },
+          fromBlock,
+        })
   const zoneBefore = await balance()
   const fromBlock = await l1Public.getBlockNumber()
   const spendRef = ref('auth.1')
@@ -372,6 +396,7 @@ async function privateSpend(t: Prepared, run: string) {
   const zoneReceiptMs = since(requested)
   const zoneAccepted = performance.now()
   assert(spend.status === 'success', 'Bridge access key requested the spend')
+  if (t.endpoints) await t.endpoints.confirm(spend)
   step(
     7,
     `Bridge requested a ${formatUnits(SPEND, 6)} pathUSD private spend, ${(callbackData.length - 2) / 2}-byte callback (Zone tx ${spend.transactionHash})`,
@@ -396,14 +421,16 @@ async function privateSpend(t: Prepared, run: string) {
       ),
     'no L1 log or input of the settlement, callback data included, names the cardholder',
   )
-  const routed = routerSpent(settlementLogs, program.router)
-  const carded = cardSpent(settlementLogs, program.program, spendRef, program.clone)
+  const routed = t.endpoints
+    ? endpointPaid(settlementLogs, t.endpoints.card)
+    : routerSpent(settlementLogs, cardGateway(t))
+  const carded = privatePayment(t, settlementLogs, spendRef)
   assert(
-    carded.isPrivate && isAddressEqual(carded.payer, program.router) && carded.amount === SPEND,
-    'the CardSpender recorded a private spend paid by the router, not the cardholder',
+    carded.isPrivate && isAddressEqual(carded.payer, cardGateway(t)) && carded.amount === SPEND,
+    'the program recorded a private spend paid by the router, not the cardholder',
   )
   assert(
-    isAddressEqual(routed.spender, program.program) &&
+    isAddressEqual(routed.spender, paymentTarget(t)) &&
       routed.used === SPEND &&
       routed.change === change,
     `the router used exactly the spend and returned the change (used ${routed.used}, change ${routed.change})`,
@@ -437,7 +464,7 @@ async function privateSpend(t: Prepared, run: string) {
     const onWithdrawal = toFunctionSelector(
       'onWithdrawalReceived(uint32,address,bytes32,address,uint128,bytes)',
     )
-    const callbackFrame = findCall(trace, program.router, onWithdrawal)
+    const callbackFrame = findCall(trace, cardGateway(t), onWithdrawal)
     assert(callbackFrame?.gasUsed !== undefined, 'settlement trace contains the router callback')
     callbackGas = BigInt(callbackFrame.gasUsed)
     console.log(
@@ -652,7 +679,9 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
       { address: earn.earnShare, selector: 'approve(address,uint256)', recipients: [outbox] },
       {
         address: outbox,
-        selector: 'requestWithdrawal(address,address,uint128,bytes32,uint64,address,bytes,bytes)',
+        selector: t.endpoints
+          ? orgWithdrawal
+          : 'requestWithdrawal(address,address,uint128,bytes32,uint64,address,bytes,bytes)',
       },
     ],
     feeToken: pathUsd,
@@ -686,29 +715,39 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
     functionName: 'calculateWithdrawalFee',
     args: [CALLBACK_GAS],
   })
-  const recipient = await Actions.zone.encryptedDeposit.prepareRecipient(l1Public, {
-    recipient: cardholder.address,
-    sender: program.router,
-    portalAddress: t.zone.portal,
-    zoneId: t.zone.id,
-  })
+  const legacyReturn = () =>
+    Actions.zone.encryptedDeposit.prepareRecipient(l1Public, {
+      recipient: cardholder.address,
+      sender: cardGateway(t),
+      portalAddress: t.zone.portal,
+      zoneId: t.zone.id,
+    })
   const spendRef = keccak256(toHex(`zone-e2e.${run}.earn`))
-  const callbackData = spendCallback(
-    program,
-    {
-      program: program.program,
-      token: earn.asset,
-      amount: SPEND,
-      destination: program.settlement,
-      destinationHint: 0n,
-      vault: earn.vault,
-      fromVault: SPEND,
-      maxShares,
-      ref: spendRef,
-    },
-    maxShares,
-    { recipient, refundRecipient, maxDepositFee: depositFee },
-  )
+  const callbackData = t.endpoints
+    ? await t.endpoints.order({
+        input: earn.earnShare,
+        amount: input,
+        payment: SPEND,
+        ref: spendRef,
+        feeCap: depositFee,
+        change,
+      })
+    : spendCallback(
+        program,
+        {
+          program: program.program,
+          token: earn.asset,
+          amount: SPEND,
+          destination: program.settlement,
+          destinationHint: 0n,
+          vault: earn.vault,
+          fromVault: SPEND,
+          maxShares,
+          ref: spendRef,
+        },
+        maxShares,
+        { recipient: await legacyReturn(), refundRecipient, maxDepositFee: depositFee },
+      )
   const bridgeZone = await t.zoneClient(
     Account.fromSecp256k1(bridgeKeyPk, { access: cardholder.address }),
     true,
@@ -726,37 +765,23 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
   const fromBlock = await l1Public.getBlockNumber()
   const requested = performance.now()
   const request = await bridgeZone.sendTransactionSync({
-    calls: [
+    calls: withdrawalCalls(
       {
-        to: earn.earnShare,
-        data: encodeFunctionData({
-          abi: erc20Abi,
-          functionName: 'approve',
-          args: [outbox, input + withdrawalFee],
-        }),
+        token: earn.earnShare,
+        to: cardGateway(t),
+        amount: input,
+        callbackGas: CALLBACK_GAS,
+        fallbackRecipient: cardholder.address,
+        data: callbackData,
       },
-      {
-        to: outbox,
-        data: encodeFunctionData({
-          abi: outboxAbi,
-          functionName: 'requestWithdrawal',
-          args: [
-            earn.earnShare,
-            program.router,
-            input,
-            zeroHash,
-            CALLBACK_GAS,
-            cardholder.address,
-            callbackData,
-            '0x',
-          ],
-        }),
-      },
-    ],
+      withdrawalFee,
+      t.endpoints ? true : 'legacy',
+    ),
     feeToken: pathUsd,
   })
   const zoneReceiptMs = since(requested)
   assert(request.status === 'success', 'Bridge Zone key requested the Earn spend')
+  if (t.endpoints) await t.endpoints.confirm(request)
   const transactionFee = await zoneTransactionFeeFromChain(bridgeZone, request, cardholder.address)
   assert(
     withdrawalRequested(request).fee === withdrawalFee,
@@ -784,13 +809,20 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
     request,
     fromBlock,
   )
-  const events = parseEventLogs({
-    abi: programAbi,
-    eventName: 'InputSpent',
-    args: { ref: spendRef },
-    logs: settlementLogs.filter((log) => isAddressEqual(log.address, program.program)),
-  })
-  assert(events.length === 1, 'one CardSpender InputSpent event for the Earn withdrawal')
+  const events = t.endpoints
+    ? parseEventLogs({
+        abi: paidAbi,
+        eventName: 'Paid',
+        args: { ref: spendRef },
+        logs: settlementLogs.filter((log) => isAddressEqual(log.address, t.endpoints!.card)),
+      })
+    : parseEventLogs({
+        abi: programAbi,
+        eventName: 'InputSpent',
+        args: { ref: spendRef },
+        logs: settlementLogs.filter((log) => isAddressEqual(log.address, program.program)),
+      })
+  assert(events.length === 1, 'one input debit for the Earn withdrawal')
   assert(
     paid(settlementLogs, program.settlement, earn.asset),
     'the settlement wallet received the vault asset',
@@ -803,24 +835,27 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
       ),
     'no L1 log or input of the settlement, callback data included, names the cardholder',
   )
-  const settled = events[0]!.args as { inputConsumed: bigint; inputReturned: bigint }
+  const debit = events[0]!.args
+  const settled = { inputConsumed: 'used' in debit ? debit.used : debit.inputConsumed }
   assert(
     settled.inputConsumed <= maxShares,
     "the handler burned no more shares than Bridge's quote",
   )
-  const routed = routerSpent(settlementLogs, program.router)
+  const routed = t.endpoints
+    ? endpointPaid(settlementLogs, t.endpoints.card)
+    : routerSpent(settlementLogs, cardGateway(t))
   assert(
-    isAddressEqual(routed.spender, program.program) &&
+    isAddressEqual(routed.spender, paymentTarget(t)) &&
       routed.used === settled.inputConsumed &&
       routed.change === input - settled.inputConsumed,
-    'the router used what the CardSpender consumed and returned the rest of the withdrawal',
+    'the router used what the program consumed and returned the rest of the withdrawal',
   )
-  const carded = cardSpent(settlementLogs, program.program, spendRef, program.clone)
+  const carded = privatePayment(t, settlementLogs, spendRef)
   assert(
     carded.isPrivate &&
-      isAddressEqual(carded.payer, program.router) &&
+      isAddressEqual(carded.payer, cardGateway(t)) &&
       carded.sharesUsed === settled.inputConsumed,
-    'the CardSpender recorded a private Earn spend paid by the router, with the shares it consumed',
+    'the program recorded a private Earn spend paid by the router, with the shares it consumed',
   )
   let callbackGas: bigint | undefined
   if (t.l1.tracesCalls) {
@@ -830,7 +865,7 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
     } as never)) as CallFrame
     const callbackFrame = findCall(
       trace,
-      program.router,
+      cardGateway(t),
       toFunctionSelector('onWithdrawalReceived(uint32,address,bytes32,address,uint128,bytes)'),
     )
     assert(

@@ -1,6 +1,7 @@
 import type { E2eBenchmark, E2eCase, E2eModule, LaunchFeature } from '../../harness/case.js'
 import { isAddressEqual } from 'viem'
 import { E2ePrerequisiteError, assert, ZONE_CASE_AMOUNT } from '../../harness/support/utils.js'
+import { endpointCases } from './endpoints.js'
 import { protectedZoneCases } from './access.js'
 import {
   fundPrivateFeeBuffer,
@@ -154,6 +155,7 @@ export const cases: readonly E2eCase[] = [
     },
   },
   ...protectedZoneCases,
+  ...(process.env.LOCALNET_T15 === '1' ? endpointCases : []),
 ]
 
 export const benchmark: E2eBenchmark = {
