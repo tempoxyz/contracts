@@ -22,7 +22,6 @@ export type EarnTargets = {
   user: { deposit: Hex; redeem: Hex }
   userRecovery: Address
   operator: { deposit: Hex; redeem: Hex }
-  swap: { address: Address; market: Address; buy: Hex; sell: Hex; other: Hex }
 }
 
 // Keep ephemeral administrator keys out of the serialized fixture manifest.
@@ -64,29 +63,13 @@ export async function setupEarn(context: E2eContext, environment: Environment.St
       org,
       recovery,
     )
-  const unit = context.assets.base
-  const swap = await local.deploy('SwapEndpoint', operator.address)
-  const market = await local.deploy('InventoryMarket', swap, cash, unit)
-  const set = (org: bigint, input: Address, output: Address, recovery: Address) =>
-    local.configure('SwapEndpoint', swap, 'registerMarket', [
-      local.route(org, input, output, recovery),
-      market,
-      randomId(),
-    ])
   const routes = {
     address,
     user: await bind(1n, user.address),
     userRecovery: user.address,
     operator: await bind(2n, operator.address),
-    swap: {
-      address: swap,
-      market,
-      buy: await set(1n, cash, unit, user.address),
-      sell: await set(1n, unit, cash, user.address),
-      other: await set(2n, cash, unit, operator.address),
-    },
   }
-  await local.setupIdentity([address, swap], [user.address, operator.address])
+  await local.setupIdentity([address], [user.address, operator.address])
   const tokens = [network.pathUsd, cash, earnShare]
   // The third-party case crosses orgs. Each org chooses the same gateway but keeps its own recovery.
   await local.apply([
@@ -94,8 +77,6 @@ export async function setupEarn(context: E2eContext, environment: Environment.St
     ...local.org(2n, [operator.address]),
     local.policy(1n, user.address, tokens, true, false),
     local.policy(2n, operator.address, tokens, true, false),
-    local.policy(1n, swap, [cash, unit]),
-    local.policy(2n, swap, [cash, unit]),
     local.policy(1n, address, [cash, earnShare]),
     local.policy(2n, address, [cash, earnShare]),
     // Let TIP-403 (not a missing org edge) decide the existing ineligible-transfer case.

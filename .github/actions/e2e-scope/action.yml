@@ -51,7 +51,7 @@ runs:
             'solar.lock',
             'solar-releases.json',
           ])
-          // Localnet deploys the DirectPropAMM and inventory fixtures; other tests and the spend
+          // Localnet deploys the committed DirectPropAMM fixture; the rest of `test/` and the spend
           // contracts and scripts (`src/spend/`, `script/spend/`) are outside Local E2E.
           const pathPrefixes = [
             '.github/actions/',
@@ -67,7 +67,6 @@ runs:
             'src/interfaces/zone/',
             'src/zone/',
             'test/earn/fixtures/propamm/',
-            'test/zone/endpoints/',
             'localnet/',
             'scripts/solidity-deps.sh',
           ]

@@ -8,13 +8,13 @@ import { Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
 import { IBridgeSpenderFactory } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
 import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
-import { IExactInputMarket, SwapEndpoint } from "../../../../src/zone/endpoints/SwapEndpoint.sol";
+import { IExactInputMarket, TransportHarness } from "../../../zone/endpoints/TransportHarness.sol";
 import { EndpointFixture } from "./EndpointFixture.sol";
 
 contract EndpointConfigTest is EndpointFixture {
     function test_requiresAnOperator() public {
         vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
-        new SwapEndpoint(address(0));
+        new TransportHarness(address(0));
     }
 
     function test_requiresAFactory() public {
@@ -36,14 +36,14 @@ contract EndpointConfigTest is EndpointFixture {
         r.maxInput = 0;
         _invalidMarket(r, market);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        swaps.disable("unknown");
+        transport.disable("unknown");
     }
 
     function test_recoveryMustBeAPublicRecipient() public {
         Route memory r = _route(first, address(usd), address(unit));
         address deposit = address(bytes20(hex"00000001fcfcfcfcfcfcfcfcfc00000000000001"));
         address[6] memory invalid =
-            [address(0), address(swaps), address(second), address(usd), ZONE_MESSENGER_ADDRESS, deposit];
+            [address(0), address(transport), address(second), address(usd), ZONE_MESSENGER_ADDRESS, deposit];
         for (uint256 i; i < invalid.length; ++i) {
             r.recovery = invalid[i];
             _invalidMarket(r, market);
@@ -53,7 +53,7 @@ contract EndpointConfigTest is EndpointFixture {
     function test_rejectEmptySelfPortalOrSameTokenMarket() public {
         Route memory r = _route(first, address(usd), address(unit));
         _invalidMarket(r, IExactInputMarket(checker));
-        _invalidMarket(r, IExactInputMarket(address(swaps)));
+        _invalidMarket(r, IExactInputMarket(address(transport)));
         _invalidMarket(r, IExactInputMarket(address(first)));
         r.output = r.input;
         _invalidMarket(r, market);
@@ -61,7 +61,7 @@ contract EndpointConfigTest is EndpointFixture {
 
     function _invalidMarket(Route memory r, IExactInputMarket m) private {
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        swaps.registerMarket(r, m, "invalid");
+        transport.registerMarket(r, m, "invalid");
     }
 
     function test_vaultShareAndAssetMustMatchTheDirection() public {

@@ -14,18 +14,14 @@ do not pass through these contracts.
 | ----------------------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | [EarnEndpoint](../../src/zone/endpoints/EarnEndpoint.sol)                     | Vault, direction, optional DirectPropAMM pool and customer ID         | Deposit cash and return shares, or redeem shares and return cash. Conversion, if configured, must fill at par. |
 | [BridgeCardEndpoint](../../src/spend/providers/bridge/BridgeCardEndpoint.sol) | Program, literal settlement account, payment token and optional vault | Pay via the existing program clone's TS handler. Return change in the input token.                             |
-| [SwapEndpoint](../../src/zone/endpoints/SwapEndpoint.sol)                     | Token pair and exact-input market                                     | Prepay the configured market and receive output now. Buy and sell are separate routes. No pending orders.      |
 
-Why three addresses? An org enables an L1 address per token and direction, not per operation.
+Why separate addresses? An org enables an L1 address per token and direction, not per operation.
 An org can allow withdrawing shares to Earn for redemption without permitting the same withdrawal
 to a card program. Within that address the org cannot filter by route ID. Its members rely on the
 product operator to configure the right routes for their org, then choose the ID they sign. There
 is no generic target or arbitrary call data.
 
-A market implements `exactInputPrepaid(input, output, amount, minimum, ref)`. Authenticate the
-endpoint as caller. It transfers the input to the literal venue and checks the venue's exact balance
-increase before calling. The venue sends output to that caller and returns the amount sent, all in
-one transaction. It never gets an allowance. See the [inventory fixture](../../test/zone/endpoints/InventoryMarket.sol).
+Swaps are not part of this proposal. A venue that settles later needs its own design.
 
 ## Enabling a route
 
@@ -72,7 +68,7 @@ an existing grant for the older selector or a different token does not cover it.
 - For Earn, subtract the current deposit fee from the gross preview **before** applying slippage.
   Require a positive net quote covering the bounce reserve. Reject an impossible order before
   withdrawal; never lower a signed minimum. Keep the vault-asset bound separate.
-- `quote` is the minimum vault-asset amount for Earn, exact payment for a card, or zero for a swap.
+- `quote` is the minimum vault-asset amount for Earn or the exact payment for a card.
   For cards the input budget is `amount - minNet - feeCap`. Leave enough change for the fee and
   bounce reserve. Only an exact stablecoin payment on an open Portal can omit change
   (`minNet = feeCap = 0`).
@@ -153,9 +149,9 @@ LOCALNET_T15=1 pnpm e2e:bridge -- --earn
 ```
 
 The [Bridge CI matrix](../../.github/workflows/spend.yml) pins the T15 preflight toolchain separately.
-The [Zone cases](../../e2e/modules/zone/endpoints.ts) use a funded inventory market and test tokens,
-not a broker or proof of issuer approval. The [card matrix](../spend/bridge/matrix.md) uses the
-same scenarios for the original rails and the endpoints. Its vendored Portal predates T15, so the
+The [Zone cases](../../e2e/modules/zone/endpoints.ts) use test tokens, not proof of issuer approval.
+The [card matrix](../spend/bridge/matrix.md) uses the same scenarios for the original rails and the
+endpoints. Its vendored Portal predates T15, so the
 [rail](../../test/spend/bridge/rails/EndpointRail.sol) supplies the two missing org reads and uses the
 vendored verifier at a test address. Running it with T15 precompiles does not test native Zone policy.
 The Docker tests use signed Zone transactions and the actual Portal, Outbox and org settings.

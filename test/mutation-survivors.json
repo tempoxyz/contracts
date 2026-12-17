@@ -21,7 +21,6 @@
     "SingleZoneEarnRouter",
     "SpenderAuth",
     "SpenderTempoSpend",
-    "SwapEndpoint",
     "UpshiftEngine",
     "UpshiftRedeemReceiver",
     "VaultEndpoint",

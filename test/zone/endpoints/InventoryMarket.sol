@@ -2,7 +2,7 @@
 pragma solidity ^0.8.36;
 
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import { IExactInputMarket } from "../../../src/zone/endpoints/SwapEndpoint.sol";
+import { IExactInputMarket } from "./TransportHarness.sol";
 
 /// @dev Test inventory, not a broker. Ten units of cash buy one unit of the second token.
 contract InventoryMarket is IExactInputMarket {

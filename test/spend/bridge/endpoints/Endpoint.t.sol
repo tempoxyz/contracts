@@ -5,7 +5,7 @@ import { ITIP20, ITIP20Token } from "tempo-std/interfaces/ITIP20.sol";
 import { ZONE_MESSENGER_ADDRESS } from "../../../../src/interfaces/external/tempo/IZone.sol";
 import { Order, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
-import { IExactInputMarket } from "../../../../src/zone/endpoints/SwapEndpoint.sol";
+import { IExactInputMarket } from "../../../zone/endpoints/TransportHarness.sol";
 import { EndpointFixture } from "./EndpointFixture.sol";
 
 /// @dev The return value and the output actually transferred can disagree in either direction.
@@ -61,17 +61,17 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
     function test_paymentWithoutADepositHashIsNotASettlement() public {
         first.setMissingHash();
         _rejected();
-        _deliver(first, address(swaps), address(usd), AMOUNT, _order(buy, 0));
-        assertFalse(swaps.settled(buy, REF));
+        _deliver(first, address(transport), address(usd), AMOUNT, _order(buy, 0));
+        assertFalse(transport.settled(buy, REF));
         assertEq(usd.balanceOf(address(market)), 0);
     }
 
     function test_sourceAuthenticationPrecedesDecodingAndOrgLookup() public {
         vm.expectRevert(ZoneEndpoint.InvalidSource.selector);
-        swaps.onWithdrawalReceived(1, address(first), TAG, address(usd), AMOUNT, "");
+        transport.onWithdrawalReceived(1, address(first), TAG, address(usd), AMOUNT, "");
         vm.prank(ZONE_MESSENGER_ADDRESS);
         vm.expectRevert(ZoneEndpoint.InvalidSource.selector);
-        swaps.onWithdrawalReceived(2, address(first), TAG, address(usd), AMOUNT, "");
+        transport.onWithdrawalReceived(2, address(first), TAG, address(usd), AMOUNT, "");
     }
 
     function test_callbackSizeLimitIsInclusiveAndIndependentOfPortalDecoding() public {
@@ -84,14 +84,14 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
     }
 
     function test_marketIsPrepaidWithoutPullAuthorityOrReentry() public {
-        bytes32 id = swaps.registerMarket(_route(first, address(usd), address(unit)), this, 0);
+        bytes32 id = transport.registerMarket(_route(first, address(usd), address(unit)), this, 0);
         unit.mint(address(this), AMOUNT);
         uint256 before = usd.balanceOf(address(this));
-        _deliver(first, address(swaps), address(usd), AMOUNT, _order(id, 0));
+        _deliver(first, address(transport), address(usd), AMOUNT, _order(id, 0));
         assertEq(usd.balanceOf(address(this)), before + AMOUNT);
         assertEq(first.net(), AMOUNT - FEE);
-        assertFalse(swaps.disabled(buy));
-        assertEq(usd.allowance(address(swaps), address(this)), 0);
+        assertFalse(transport.disabled(buy));
+        assertEq(usd.allowance(address(transport), address(this)), 0);
     }
 
     function test_aVaultMustConsumeItsEntireAllowance() public {
@@ -113,11 +113,11 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         bytes memory payment = abi.encodeCall(ITIP20.transfer, (address(market), AMOUNT));
         vm.mockCall(address(usd), payment, abi.encode(true));
         _expectReceiverError(
-            address(swaps), address(usd), AMOUNT, abi.encode(_order(buy, 0)), ZoneEndpoint.IncorrectAmount.selector
+            address(transport), address(usd), AMOUNT, abi.encode(_order(buy, 0)), ZoneEndpoint.IncorrectAmount.selector
         );
         vm.mockCall(address(usd), payment, abi.encode(false));
         _expectReceiverError(
-            address(swaps), address(usd), AMOUNT, abi.encode(_order(buy, 0)), ZoneEndpoint.IncorrectAmount.selector
+            address(transport), address(usd), AMOUNT, abi.encode(_order(buy, 0)), ZoneEndpoint.IncorrectAmount.selector
         );
     }
 
@@ -134,10 +134,10 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         (bool pulled,) = input.call(abi.encodeCall(ITIP20.transferFrom, (msg.sender, address(second), amount)));
         require(!pulled);
         // The configured operator is also the venue in this test.
-        (bool ok, bytes memory reason) = address(swaps).call(abi.encodeCall(swaps.disable, (buy)));
+        (bool ok, bytes memory reason) = address(transport).call(abi.encodeCall(transport.disable, (buy)));
         require(!ok && bytes4(reason) == ZoneEndpoint.Unauthorized.selector);
-        (ok, reason) = address(swaps)
-            .call(abi.encodeCall(swaps.onWithdrawalReceived, (1, address(first), TAG, address(usd), AMOUNT, "")));
+        (ok, reason) = address(transport)
+            .call(abi.encodeCall(transport.onWithdrawalReceived, (1, address(first), TAG, address(usd), AMOUNT, "")));
         require(!ok && bytes4(reason) == ZoneEndpoint.Unauthorized.selector);
         require(ITIP20(output).transfer(msg.sender, amount));
         return amount;
@@ -148,8 +148,8 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         uint128 maximum = type(uint128).max;
         BadFill fill = new BadFill(maximum, maximum);
         other.mint(address(fill), maximum);
-        bytes32 id = swaps.registerMarket(_route(first, address(usd), address(other)), fill, 0);
-        _deliver(first, address(swaps), address(usd), AMOUNT, _order(id, 0));
+        bytes32 id = transport.registerMarket(_route(first, address(usd), address(other)), fill, 0);
+        _deliver(first, address(transport), address(usd), AMOUNT, _order(id, 0));
         assertEq(first.net(), maximum - FEE);
     }
 
@@ -182,82 +182,82 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
     function test_authenticateMessengerPortalOrgAndToken() public {
         bytes memory data = abi.encode(_order(buy, 0));
         vm.expectRevert(ZoneEndpoint.InvalidSource.selector);
-        swaps.onWithdrawalReceived(1, address(first), TAG, address(usd), AMOUNT, data);
+        transport.onWithdrawalReceived(1, address(first), TAG, address(usd), AMOUNT, data);
         vm.prank(ZONE_MESSENGER_ADDRESS);
         vm.expectRevert(ZoneEndpoint.InvalidSource.selector);
-        swaps.onWithdrawalReceived(2, address(first), TAG, address(usd), AMOUNT, data);
+        transport.onWithdrawalReceived(2, address(first), TAG, address(usd), AMOUNT, data);
         _rejected();
-        second.relay(address(swaps), address(usd), AMOUNT, ORG, TAG, data);
+        second.relay(address(transport), address(usd), AMOUNT, ORG, TAG, data);
         _rejected();
-        first.relay(address(swaps), address(usd), AMOUNT, 0, TAG, data);
+        first.relay(address(transport), address(usd), AMOUNT, 0, TAG, data);
         _rejected();
-        first.relay(address(swaps), address(usd), AMOUNT, ORG + 1, TAG, data);
+        first.relay(address(transport), address(usd), AMOUNT, ORG + 1, TAG, data);
         _rejected();
-        first.relay(address(swaps), address(earnShare), AMOUNT, ORG, TAG, data);
+        first.relay(address(transport), address(earnShare), AMOUNT, ORG, TAG, data);
         first.setIdentity(false);
         _rejected();
-        first.relay(address(swaps), address(usd), AMOUNT, ORG, TAG, data);
+        first.relay(address(transport), address(usd), AMOUNT, ORG, TAG, data);
         assertEq(usd.balanceOf(address(market)), 0);
-        assertFalse(swaps.settled(buy, REF));
+        assertFalse(transport.settled(buy, REF));
     }
 
     function test_registrationOnlyAppendsAndRetirementIsPermanent() public {
-        Route memory active = swaps.route(buy);
-        Route memory next = swaps.route(buy);
+        Route memory active = transport.route(buy);
+        Route memory next = transport.route(buy);
         next.maxInput = AMOUNT;
         next.recovery = checker;
-        bytes32 replacement = swaps.registerMarket(next, market, 0);
+        bytes32 replacement = transport.registerMarket(next, market, 0);
         assertNotEq(replacement, buy);
-        assertEq(abi.encode(swaps.route(buy)), abi.encode(active));
-        assertEq(abi.encode(swaps.route(replacement)), abi.encode(next));
-        swaps.disable(buy);
-        assertTrue(swaps.disabled(buy));
-        assertFalse(swaps.disabled(replacement));
-        assertEq(abi.encode(swaps.route(buy)), abi.encode(active));
+        assertEq(abi.encode(transport.route(buy)), abi.encode(active));
+        assertEq(abi.encode(transport.route(replacement)), abi.encode(next));
+        transport.disable(buy);
+        assertTrue(transport.disabled(buy));
+        assertFalse(transport.disabled(replacement));
+        assertEq(abi.encode(transport.route(buy)), abi.encode(active));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        swaps.registerMarket(active, market, 0);
+        transport.registerMarket(active, market, 0);
     }
 
     function test_returnTrustIsSharedOnlyWithinTheSamePortalAndToken() public {
         Route memory r = _route(first, address(usd), address(unit));
         r.org = ORG + 1;
-        bytes32 peer = swaps.registerMarket(r, market, "peer");
+        bytes32 peer = transport.registerMarket(r, market, "peer");
         r.checker = checker;
         vm.expectRevert(ZoneEndpoint.IncompatibleReturns.selector);
-        swaps.registerMarket(r, market, "checked");
+        transport.registerMarket(r, market, "checked");
         r.portal = address(second);
-        bytes32 checked = swaps.registerMarket(r, market, "second");
-        swaps.disable(checked);
+        bytes32 checked = transport.registerMarket(r, market, "second");
+        transport.disable(checked);
         r.portal = address(first);
-        swaps.disable(buy);
+        transport.disable(buy);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        swaps.disable(buy);
+        transport.disable(buy);
         vm.expectRevert(ZoneEndpoint.IncompatibleReturns.selector);
-        swaps.registerMarket(r, market, "checked");
-        swaps.disable(peer);
+        transport.registerMarket(r, market, "checked");
+        transport.disable(peer);
         vm.expectRevert(ZoneEndpoint.IncompatibleReturns.selector);
-        swaps.registerMarket(r, market, "checked");
+        transport.registerMarket(r, market, "checked");
         r.checker = address(0);
-        swaps.registerMarket(r, market, "open");
+        transport.registerMarket(r, market, "open");
         r.portal = address(second);
         r.checker = address(this);
         vm.expectRevert(ZoneEndpoint.IncompatibleReturns.selector);
-        swaps.registerMarket(r, market, "another");
+        transport.registerMarket(r, market, "another");
         r.checker = address(0);
         vm.expectRevert(ZoneEndpoint.IncompatibleReturns.selector);
-        swaps.registerMarket(r, market, "open");
+        transport.registerMarket(r, market, "open");
     }
 
     function test_noZeroOrgOrUserControlledConfig() public {
         Route memory r = _route(first, address(usd), address(unit));
         r.org = 0;
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        swaps.registerMarket(r, market, "not a wildcard");
+        transport.registerMarket(r, market, "not a wildcard");
         vm.startPrank(checker);
         vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
-        swaps.disable(buy);
+        transport.disable(buy);
         vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
-        swaps.registerMarket(r, market, "x");
+        transport.registerMarket(r, market, "x");
         vm.stopPrank();
     }
 
@@ -266,38 +266,38 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         bytes memory data = abi.encode(o);
         assertEq(data.length, 544);
         _rejected();
-        first.relay(address(swaps), address(usd), AMOUNT, ORG, TAG, bytes.concat(data, hex"01"));
+        first.relay(address(transport), address(usd), AMOUNT, ORG, TAG, bytes.concat(data, hex"01"));
         _rejected();
-        first.relay(address(swaps), address(usd), AMOUNT, ORG, TAG, bytes.concat(data, new bytes(481)));
+        first.relay(address(transport), address(usd), AMOUNT, ORG, TAG, bytes.concat(data, new bytes(481)));
         _rejected();
-        _deliver(first, address(swaps), address(usd), 101e6, o);
+        _deliver(first, address(transport), address(usd), 101e6, o);
         vm.warp(o.expiry + 1);
         _rejected();
-        _deliver(first, address(swaps), address(usd), AMOUNT, o);
+        _deliver(first, address(transport), address(usd), AMOUNT, o);
     }
 
     function test_maxInputAndExpiryAreInclusiveButTheReferenceAndInputCannotBeEmpty() public {
         Order memory o = _order(buy, 0);
-        _expectReceiverError(address(swaps), address(usd), 0, abi.encode(o), ZoneEndpoint.InvalidOrder.selector);
+        _expectReceiverError(address(transport), address(usd), 0, abi.encode(o), ZoneEndpoint.InvalidOrder.selector);
         o.ref = 0;
         _rejected();
-        _deliver(first, address(swaps), address(usd), AMOUNT, o);
+        _deliver(first, address(transport), address(usd), AMOUNT, o);
         o.ref = REF;
         o.quote = PAYMENT;
         _rejected();
-        _deliver(first, address(swaps), address(usd), AMOUNT, o);
+        _deliver(first, address(transport), address(usd), AMOUNT, o);
         o.quote = 0;
         vm.warp(o.expiry);
-        _deliver(first, address(swaps), address(usd), 100e6, o);
+        _deliver(first, address(transport), address(usd), 100e6, o);
         assertEq(first.net(), 10e6 - FEE);
     }
 
     function test_wrongPortalOrTokenRejectedBeforeUsingAnyBalance() public {
         bytes memory data = abi.encode(_order(buy, 0));
-        _expectReceiverError(address(swaps), address(earnShare), AMOUNT, data, ZoneEndpoint.InvalidRoute.selector);
+        _expectReceiverError(address(transport), address(earnShare), AMOUNT, data, ZoneEndpoint.InvalidRoute.selector);
         vm.prank(ZONE_MESSENGER_ADDRESS);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        swaps.onWithdrawalReceived(2, address(second), TAG, address(usd), AMOUNT, data);
+        transport.onWithdrawalReceived(2, address(second), TAG, address(usd), AMOUNT, data);
     }
 
     function test_replacementEngineAssetAndShareStopPendingOrders() public {
@@ -314,50 +314,50 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
     }
 
     function test_rawTransferCannotFundASettlement() public {
-        _mintUsd(address(swaps), AMOUNT);
+        _mintUsd(address(transport), AMOUNT);
         vm.prank(address(first));
-        assertTrue(usd.transfer(address(swaps), AMOUNT));
-        assertEq(usd.balanceOf(address(swaps)), 0);
+        assertTrue(usd.transfer(address(transport), AMOUNT));
+        assertEq(usd.balanceOf(address(transport)), 0);
         assertEq(usd.balanceOf(address(market)), 0);
-        assertFalse(swaps.settled(buy, REF));
+        assertFalse(transport.settled(buy, REF));
     }
 
     function test_usesActualNetNotGrossAndRestoresCustody() public {
         Order memory o = _order(buy, 0);
         o.minNet = AMOUNT / 10 - FEE + 1;
         _rejected();
-        _deliver(first, address(swaps), address(usd), AMOUNT, o);
+        _deliver(first, address(transport), address(usd), AMOUNT, o);
         o.minNet--;
         o.feeCap = FEE - 1;
         _rejected();
-        _deliver(first, address(swaps), address(usd), AMOUNT, o);
+        _deliver(first, address(transport), address(usd), AMOUNT, o);
         o.feeCap = FEE;
-        _deliver(first, address(swaps), address(usd), AMOUNT, o);
+        _deliver(first, address(transport), address(usd), AMOUNT, o);
         assertEq(first.net(), o.minNet);
         assertEq(usd.balanceOf(address(market)), AMOUNT);
         assertEq(unit.balanceOf(address(first)), o.minNet);
-        assertEq(usd.allowance(address(swaps), address(market)), 0);
-        assertEq(unit.allowance(address(swaps), address(first)), 0);
-        assertEq(usd.balanceOf(address(swaps)), 0);
-        assertEq(unit.balanceOf(address(swaps)), 0);
+        assertEq(usd.allowance(address(transport), address(market)), 0);
+        assertEq(unit.allowance(address(transport), address(first)), 0);
+        assertEq(usd.balanceOf(address(transport)), 0);
+        assertEq(unit.balanceOf(address(transport)), 0);
         _rejected();
-        _deliver(first, address(swaps), address(usd), AMOUNT, o);
+        _deliver(first, address(transport), address(usd), AMOUNT, o);
     }
 
     function testFuzz_wrongOutputCannotUseDonations(uint64 reported, uint64 paid) public {
         vm.assume(reported != paid);
         BadFill venue_ = new BadFill(reported, paid);
         unit.mint(address(venue_), uint256(paid) + 1);
-        bytes32 id = swaps.registerMarket(_route(first, address(usd), address(unit)), venue_, 0);
+        bytes32 id = transport.registerMarket(_route(first, address(usd), address(unit)), venue_, 0);
         vm.prank(address(market));
         unit.transfer(ZONE_MESSENGER_ADDRESS, 1e6);
         vm.prank(ZONE_MESSENGER_ADDRESS);
-        unit.transfer(address(swaps), 1e6);
+        unit.transfer(address(transport), 1e6);
         uint256 beforeAmount = usd.balanceOf(address(first));
         _rejected();
-        _deliver(first, address(swaps), address(usd), AMOUNT, _order(id, 0));
-        assertEq(unit.balanceOf(address(swaps)), 1e6);
+        _deliver(first, address(transport), address(usd), AMOUNT, _order(id, 0));
+        assertEq(unit.balanceOf(address(transport)), 1e6);
         assertEq(usd.balanceOf(address(first)), beforeAmount);
-        assertEq(usd.allowance(address(swaps), address(venue_)), 0);
+        assertEq(usd.allowance(address(transport), address(venue_)), 0);
     }
 }

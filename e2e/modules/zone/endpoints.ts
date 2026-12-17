@@ -1,12 +1,5 @@
-import {
-  erc20Abi,
-  zeroAddress,
-  isAddressEqual,
-  parseAbi,
-  parseEventLogs,
-  type Address,
-  type Hex,
-} from 'viem'
+import { zoneRouterAbi } from '@tempoxyz/contracts/abis'
+import { zeroAddress, isAddressEqual, parseEventLogs, type Hex } from 'viem'
 import { Abis, Addresses } from 'viem/tempo'
 import { waitForWithdrawalProcessed } from '@tempoxyz/contracts/tempo/zone'
 import { encodeOrder, randomId, withdrawalCalls } from '../../endpoints/interface.js'
@@ -14,7 +7,7 @@ import { withSecondZone } from '../../endpoints/earn.js'
 import { identity, identityAbi } from '../../endpoints/local.js'
 import type { E2eCase } from '../../harness/case.js'
 import { requireE2eZone, type E2eZoneContext } from '../../harness/context.js'
-import { fundAsset, tokenBalance } from '../../harness/support/funding.js'
+import { tokenBalance } from '../../harness/support/funding.js'
 import { withdrawalLogs } from '../../harness/support/withdrawal.js'
 import { write } from '../../harness/support/transactions.js'
 import { redeem } from '../../harness/support/public.js'
@@ -22,7 +15,6 @@ import { assert, TIMEOUT_MS, ZONE_CASE_AMOUNT } from '../../harness/support/util
 import {
   fundPrivateInput,
   fundPrivateFeeBuffer,
-  waitForZoneCredit,
   zoneBalance,
   zoneDeposit,
   zoneDepositExpectRecipientBounce,
@@ -30,28 +22,17 @@ import {
 } from './actions.js'
 import {
   sourceWithdrawal,
-  portalDeposit,
-  waitForDepositDelivery,
   receiptBalanceChange,
   assertRouterReceipt,
   callbackBounce,
   waitForCallbackBounce,
 } from './delivery.js'
 
-const marketAbi = parseAbi([
-  'event Swapped(bytes32 indexed id,bytes32 indexed ref,uint128 amount,uint256 output,bytes32 zoneDepositHash)',
-])
-
-async function swap(
-  context: E2eZoneContext,
-  id: Hex,
-  input: Address,
-  amount: bigint,
-  output: Address,
-  expected: bigint,
-  reveal = true,
-) {
-  const { address: to } = context.deployment.endpoints!.swap
+// Submit a well-formed Earn deposit the endpoint must refuse, then require the input to bounce privately.
+async function refused(context: E2eZoneContext, id: Hex, amount: bigint, reveal = true) {
+  const { address: to } = context.deployment.endpoints!
+  const { alternate: input } = context.assets
+  const { earnShare } = context.contracts
   const { portal, id: zoneId } = context.deployment.network.zone
   const owner = context.user.address
   const zone = context.actors.user.zone.submission
@@ -79,12 +60,9 @@ async function swap(
       zoneId,
       sender: to,
     }),
-    zoneBalance(context, expected === 0n ? input : output),
+    zoneBalance(context, input),
   ])
-  const data = encodeOrder(
-    { id, ref, quote: 0n, feeCap, minNet: expected ? expected - feeCap : 1n },
-    recipient,
-  )
+  const data = encodeOrder({ id, ref, quote: 0n, feeCap, minNet: 1n }, recipient)
   assert((data.length - 2) / 2 === 544, 'Unexpected withdrawal payload size')
   const receipt = await zone.sendTransactionSync({
     calls: withdrawalCalls(
@@ -113,69 +91,36 @@ async function swap(
   })
   const callback = await client.getTransactionReceipt({ hash: processed.transactionHash })
   const logs = withdrawalLogs(callback.logs, portal, request, processed.args.callbackSuccess)
-  assertRouterReceipt(logs, [input, output], to)
-  const fills = parseEventLogs({
-    abi: marketAbi,
+  assertRouterReceipt(logs, [input, earnShare], to)
+  const deposits = parseEventLogs({
+    abi: zoneRouterAbi,
     logs: logs.filter((l) => isAddressEqual(l.address, to)),
-    eventName: 'Swapped',
-    args: { ref, id },
+    eventName: 'EarnDeposit',
+    args: { actionId: ref },
   })
-  if (expected === 0n) {
-    assert(
-      !processed.args.callbackSuccess && fills.length === 0,
-      'Org mismatch unexpectedly filled',
-    )
-    const hash = callbackBounce(logs, {
-      portal,
-      fallbackNonce: request.fallbackNonce,
-      token: input,
-      amount,
-    })
-    await waitForCallbackBounce(context, {
-      hash,
-      fallbackNonce: request.fallbackNonce,
-      token: input,
-      amount,
-      recipient: owner,
-      fromBlock: zoneFromBlock,
-    })
-    assert(
-      (await zoneBalance(context, input)) ===
-        before + receiptBalanceChange(receipt.logs, input, owner) + amount,
-      'Wrong private bounce balance',
-    )
-    return 0n
-  }
   assert(
-    processed.args.callbackSuccess &&
-      fills.length === 1 &&
-      fills[0].args.output === expected &&
-      fills[0].args.amount === amount,
-    'Wrong swap fill',
+    !processed.args.callbackSuccess && deposits.length === 0,
+    'Refused order unexpectedly settled',
   )
-  const deposit = portalDeposit(logs, {
+  const hash = callbackBounce(logs, {
     portal,
-    sender: to,
-    token: output,
-    gross: expected,
-    hash: fills[0].args.zoneDepositHash,
+    fallbackNonce: request.fallbackNonce,
+    token: input,
+    amount,
   })
-  await waitForDepositDelivery(context, {
-    hash: deposit.hash,
-    token: output,
-    sender: to,
+  await waitForCallbackBounce(context, {
+    hash,
+    fallbackNonce: request.fallbackNonce,
+    token: input,
+    amount,
     recipient: owner,
-    amount: deposit.netAmount,
     fromBlock: zoneFromBlock,
   })
-  await waitForZoneCredit(context, {
-    token: output,
-    before,
-    expected: deposit.netAmount,
-    exact: true,
-    message: 'Missing swap output',
-  })
-  return deposit.netAmount
+  assert(
+    (await zoneBalance(context, input)) ===
+      before + receiptBalanceChange(receipt.logs, input, owner) + amount,
+    'Wrong private bounce balance',
+  )
 }
 
 // The second holder uses the same route, input amount and recovery as the first. Only its
@@ -269,9 +214,8 @@ export const endpointCases: readonly E2eCase[] = [
     },
   },
   {
-    id: 'zone-endpoint-market',
-    description:
-      'A synchronous inventory buy and sale, and the same endpoint refusing hidden and mismatched orgs.',
+    id: 'zone-endpoint-org',
+    description: "The shared Earn endpoint refusing another org's route and an undisclosed org.",
     environments: ['local'],
     requiredCapabilities: ['privateRouting'],
     default: false,
@@ -279,30 +223,11 @@ export const endpointCases: readonly E2eCase[] = [
     weight: 10,
     async run(context) {
       requireE2eZone(context)
-      const { market, buy, sell, other } = context.deployment.endpoints!.swap
-      const { alternate: cash, base: unit } = context.assets
+      const { operator, user } = context.deployment.endpoints!
       const amount = 10_000_000n
-      await fundAsset(context, unit, amount)
-      await write(context.actors.user.wallet, {
-        address: unit,
-        abi: erc20Abi,
-        functionName: 'transfer',
-        args: [market, amount],
-      })
       await fundPrivateInput(context, amount)
-      const inventory = await tokenBalance(context, unit, market)
-      await swap(context, other, cash, amount, unit, 0n)
-      await swap(context, buy, cash, amount, unit, 0n, false)
-      assert(
-        (await tokenBalance(context, unit, market)) === inventory,
-        'Bounced trade moved inventory',
-      )
-      const units = await swap(context, buy, cash, amount, unit, amount / 10n)
-      await swap(context, sell, unit, units, cash, units * 10n)
-      assert(
-        (await tokenBalance(context, unit, market)) === inventory - amount / 10n + units,
-        'Wrong closing inventory',
-      )
+      await refused(context, operator.deposit, amount)
+      await refused(context, user.deposit, amount, false)
     },
   },
   {

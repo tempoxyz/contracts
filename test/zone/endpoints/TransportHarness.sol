@@ -3,8 +3,8 @@ pragma solidity ^0.8.36;
 
 import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 
-import { Order, Route } from "../../interfaces/zone/IZoneEndpoint.sol";
-import { ZoneEndpoint } from "./ZoneEndpoint.sol";
+import { Order, Route } from "../../../src/interfaces/zone/IZoneEndpoint.sol";
+import { ZoneEndpoint } from "../../../src/zone/endpoints/ZoneEndpoint.sol";
 
 /// @notice Fill the exact input just sent by the endpoint, returning output to that same endpoint.
 /// @dev The venue must authenticate the caller. Never infer prepayment from a standing inventory balance.
@@ -14,8 +14,9 @@ interface IExactInputMarket {
         returns (uint128);
 }
 
-/// @notice One synchronous, exact-input venue interface. Buy and sell are separately enabled routes.
-contract SwapEndpoint is ZoneEndpoint {
+/// @notice Test-only concrete endpoint for the shared ZoneEndpoint transport. Not a product.
+/// @dev Fills from a prepaid test market so transport tests need no vault or card program.
+contract TransportHarness is ZoneEndpoint {
     mapping(bytes32 id => IExactInputMarket) public market;
 
     event Swapped(bytes32 indexed id, bytes32 indexed ref, uint128 amount, uint256 output, bytes32 zoneDepositHash);

@@ -20,7 +20,7 @@ import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/Bridg
 import { IBridgeSpenderFactory } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
 import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
 import { EarnEndpoint } from "../../../../src/zone/endpoints/EarnEndpoint.sol";
-import { SwapEndpoint } from "../../../../src/zone/endpoints/SwapEndpoint.sol";
+import { TransportHarness } from "../../../zone/endpoints/TransportHarness.sol";
 import { InventoryMarket } from "../../../zone/endpoints/InventoryMarket.sol";
 import { TempoEnv } from "../harness/TempoEnv.sol";
 
@@ -108,7 +108,7 @@ abstract contract EndpointFixture is TempoEnv {
     Delivery internal second;
     EarnEndpoint internal earn;
     BridgeCardEndpoint internal cards;
-    SwapEndpoint internal swaps;
+    TransportHarness internal transport;
     InventoryMarket internal market;
     ITIP20Token internal unit;
     bytes32 internal entry;
@@ -130,10 +130,10 @@ abstract contract EndpointFixture is TempoEnv {
         _depositEarn(address(second), 1_000e6);
 
         unit = _createToken("Inventory", "INV");
-        swaps = new SwapEndpoint(address(this));
-        market = new InventoryMarket(address(swaps), address(usd), address(unit));
+        transport = new TransportHarness(address(this));
+        market = new InventoryMarket(address(transport), address(usd), address(unit));
         unit.mint(address(market), 1_000e6);
-        buy = swaps.registerMarket(_route(first, address(usd), address(unit)), market, 0);
+        buy = transport.registerMarket(_route(first, address(usd), address(unit)), market, 0);
         earn = new EarnEndpoint(address(this));
         entry = _position(first, true, 0);
         exit = _position(first, false, 0);

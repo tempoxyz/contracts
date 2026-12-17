@@ -50,7 +50,7 @@ const configAbi = parseAbi([
 export type LocalChain = { chainId: number; rpcUrl: string }
 export type LocalZone = LocalChain & { portal: Address }
 type Artifact = { abi: Abi; bytecode: { object: Hex } }
-type Name = 'EarnEndpoint' | 'BridgeCardEndpoint' | 'SwapEndpoint' | 'InventoryMarket'
+type Name = 'EarnEndpoint' | 'BridgeCardEndpoint'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 
 /** Compile all local receivers from this checkout. Never use stale shared Forge artifacts. */
@@ -66,11 +66,10 @@ function build() {
         dir,
         'src/zone/endpoints',
         'src/spend/providers/bridge/BridgeCardEndpoint.sol',
-        'test/zone/endpoints/InventoryMarket.sol',
       ],
       { cwd: root, stdio: 'pipe' },
     )
-    const names: Name[] = ['EarnEndpoint', 'BridgeCardEndpoint', 'SwapEndpoint', 'InventoryMarket']
+    const names: Name[] = ['EarnEndpoint', 'BridgeCardEndpoint']
     return Object.fromEntries(
       names.map((name) => [
         name,
