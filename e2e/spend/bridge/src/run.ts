@@ -14,7 +14,7 @@
 // transactions can use Earn or sends after the fixture revokes both Outbox keys.
 //
 // A Zone receipt proves a request, not payment. Measure submission and L1 execution separately,
-// then account for private change. The local T15 tests cover duplicate and late delivery and
+// then account for private change. The local T15 tests cover duplicate and forged orders and
 // check each refused withdrawal against its actual policy error. Keep the open T14 control.
 //
 // --earn also exercises deposit, redemption, sends, program refunds, pool pause and a closed
@@ -43,7 +43,7 @@ import {
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { Account, Actions } from 'viem/tempo'
 
-import { encodeOrder, orgWithdrawal, withdrawalCalls } from '../../../endpoints/interface.js'
+import { orgWithdrawal, withdrawalCalls } from '../../../endpoints/interface.js'
 import {
   cardGateway,
   endpointPaid,
@@ -417,7 +417,6 @@ async function privateSpend(t: Prepared, run: string) {
   const zoneReceiptMs = since(requested)
   const zoneAccepted = performance.now()
   assert(spend.status === 'success', 'Bridge access key requested the spend')
-  if (t.endpoints) await t.endpoints.confirm(spend)
   step(
     7,
     `Bridge requested a ${formatUnits(SPEND, 6)} pathUSD private spend, ${(callbackData.length - 2) / 2}-byte callback (Zone tx ${spend.transactionHash})`,
@@ -571,7 +570,7 @@ async function privateSpend(t: Prepared, run: string) {
   )
 
   if (t.endpoints) {
-    const { card, confirm, order } = t.endpoints
+    const { card, order } = t.endpoints
     const rawFee = await userZone.readContract({
       address: outbox,
       abi: outboxAbi,
@@ -629,25 +628,12 @@ async function privateSpend(t: Prepared, run: string) {
         withdrawalFee,
       )
 
-    // A second signed request is not a transaction replay. Confirm it again with the same payment ref.
+    // A second signed request is not a transaction replay. The checker signs it again with the same
+    // payment ref; the endpoint must still refuse it.
     const before = await balance()
     const duplicate = await requestSpend(await callback(spendRef, program.settlement))
     assert(duplicate.status === 'success', 'Duplicate did not reach the endpoint')
-    const checked = await confirm(duplicate)
-    const { receipt: refused } = await withdrawalSettlement(
-      l1Public,
-      t.zone.portal,
-      duplicate,
-      fromBlock,
-      false,
-    )
-    assert(
-      checked &&
-        (checked.blockNumber < refused.blockNumber ||
-          (checked.blockNumber === refused.blockNumber &&
-            checked.transactionIndex < refused.transactionIndex)),
-      'Duplicate test needs a confirmed order before delivery',
-    )
+    await withdrawalSettlement(l1Public, t.zone.portal, duplicate, fromBlock, false)
     const duplicateFee = await zoneTransactionFeeFromChain(
       bridgeZone,
       duplicate,
@@ -663,11 +649,11 @@ async function privateSpend(t: Prepared, run: string) {
       'Repeated authorization paid twice',
     )
 
-    // Relay wins the race. Even a successful late confirmation is not a payment. Reconcile
-    // both the failed delivery and the private bounce before retrying on the same endpoint.
+    // An order not signed by the checker is not a payment. Reconcile both the failed delivery and
+    // the private bounce before retrying the same payment ref with a genuine signature.
     const delayed = ref('late')
     const payment = 4_000_000n
-    const submit = async () =>
+    const submit = async (forged: boolean) =>
       requestWithdrawal(
         card,
         payment + change,
@@ -678,23 +664,19 @@ async function privateSpend(t: Prepared, run: string) {
           ref: delayed,
           feeCap: depositFee,
           change,
+          forged,
         }),
       )
     const opening = await balance()
-    const late = await submit()
-    assert(late.status === 'success', 'Expected a valid unconfirmed request')
+    const late = await submit(true)
+    assert(late.status === 'success', 'Expected a well-formed forged request')
     await withdrawalSettlement(l1Public, t.zone.portal, late, fromBlock, false)
-    assert(await confirm(late), 'Expected a successful but late confirmation')
     const fees =
       withdrawalFee + (await zoneTransactionFeeFromChain(bridgeZone, late, cardholder.address))
-    await waitFor('unconfirmed input returned', balance, (v) => v === opening - fees)
-    assert(
-      !(await settledEvents(delayed, fromBlock)).length,
-      'Late confirmation recorded a payment',
-    )
-    const retry = await submit()
+    await waitFor('forged input returned', balance, (v) => v === opening - fees)
+    assert(!(await settledEvents(delayed, fromBlock)).length, 'A forged order recorded a payment')
+    const retry = await submit(false)
     assert(retry.status === 'success', 'Expected retry after the bounce')
-    await confirm(retry)
     const paidRetry = await withdrawalSettlement(l1Public, t.zone.portal, retry, fromBlock)
     const debit = privatePayment(t, paidRetry.logs, delayed)
     assert(
@@ -733,7 +715,7 @@ async function privateSpend(t: Prepared, run: string) {
     await retireKey(userZoneReceipts, cardholder.address, bridgeKey.address)
     step(
       12,
-      'Direct exit, alternate fallback and legacy payment denied; duplicate and late delivery bounced, retry paid once, key revoked',
+      'Direct exit, alternate fallback and legacy payment denied; duplicate and forged orders bounced, signed retry paid once, key revoked',
     )
   } else if (t.disposable) {
     const outsider = privateKeyToAccount(generatePrivateKey()).address
@@ -966,7 +948,6 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
   })
   const zoneReceiptMs = since(requested)
   assert(request.status === 'success', 'Bridge Zone key requested the Earn spend')
-  if (t.endpoints) await t.endpoints.confirm(request)
   const transactionFee = await zoneTransactionFeeFromChain(bridgeZone, request, cardholder.address)
   assert(
     withdrawalRequested(request).fee === withdrawalFee,
@@ -1092,7 +1073,10 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
       portalAddress: t.zone.portal,
       zoneId: t.zone.id,
     })
-    const data = encodeOrder(
+    // Correctly signed: the Zone, not the endpoint, must refuse this redirect to another org.
+    const data = await t.endpoints.encode(
+      extra.gateway,
+      base.amount,
       {
         id: extra.redeem,
         ref: keccak256(toHex(run)),

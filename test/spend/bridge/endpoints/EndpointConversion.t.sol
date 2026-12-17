@@ -122,10 +122,15 @@ contract EndpointConversionTest is EndpointFixture {
     }
 
     function _card(IPropAMMVenue pool) private returns (bytes32) {
-        Route memory r = _route(first, address(earnShare), address(earnShare));
-        r.checker = checker;
         return cards.registerConvertedProgram(
-            r, SPENDER_ID, settlement, address(unit), IEarnVault(address(earnVault)), pool, "account", 0
+            _route(first, address(earnShare), address(earnShare)),
+            SPENDER_ID,
+            settlement,
+            address(unit),
+            IEarnVault(address(earnVault)),
+            pool,
+            "account",
+            0
         );
     }
 
@@ -133,9 +138,7 @@ contract EndpointConversionTest is EndpointFixture {
         IPropAMMVenue pool = _pool();
         bytes32 deposit = _install(pool, true);
         bytes32 redeem = _install(pool, false);
-        _rejected();
-        _deliver(first, address(earn), address(unit), AMOUNT, _order(deposit, AMOUNT + 1));
-        _deliver(first, address(earn), address(unit), AMOUNT, _order(deposit, AMOUNT));
+        _deliver(first, address(earn), address(unit), AMOUNT, _order(deposit, 0));
         uint128 minted = first.net();
         uint128 assets = uint128(earnVault.previewRedeem(minted));
         _deliver(first, address(earn), address(earnShare), minted, _order(redeem, assets));
@@ -151,7 +154,6 @@ contract EndpointConversionTest is EndpointFixture {
         Order memory o = _order(_card(pool), PAYMENT);
         uint256 cost = earnVault.previewWithdraw(PAYMENT);
         vm.expectCall(address(earnShare), abi.encodeCall(ITIP20.approve, (address(earnVault), 0)), 0);
-        _confirm(o, AMOUNT);
         _deliver(first, address(cards), address(earnShare), AMOUNT, o);
         assertEq(unit.balanceOf(settlement), PAYMENT);
         assertEq(usd.balanceOf(settlement), 0);
@@ -168,7 +170,6 @@ contract EndpointConversionTest is EndpointFixture {
         Order memory o = _order(_card(_pool()), PAYMENT);
         uint256 cost = earnVault.previewWithdraw(PAYMENT);
         vm.mockCall(address(earnVault), abi.encodeCall(earnVault.previewWithdraw, (PAYMENT)), abi.encode(cost + 1));
-        _confirm(o, AMOUNT);
         _deliver(first, address(cards), address(earnShare), AMOUNT, o);
         assertEq(first.net(), AMOUNT - cost - FEE);
         assertEq(earnShare.allowance(address(cards), address(earnVault)), 0);
@@ -176,7 +177,6 @@ contract EndpointConversionTest is EndpointFixture {
 
     function test_convertedPaymentCannotLeaveASurplusInTheOtherCurrency() public {
         Order memory o = _order(_card(_pool()), PAYMENT);
-        _confirm(o, AMOUNT);
         unit.grantRole(ISSUER_ROLE, spender);
         vm.etch(spender, type(PayWithRebate).runtimeCode);
         _rejected();
@@ -193,7 +193,6 @@ contract EndpointConversionTest is EndpointFixture {
     function test_vaultMustDeliverExactAssetsAndReportActualCostBeforeConversion() public {
         IPropAMMVenue pool = _pool();
         Order memory o = _order(_card(pool), PAYMENT);
-        _confirm(o, AMOUNT);
         vm.expectCall(address(pool), abi.encodeWithSelector(pool.swapExactInput.selector), 0);
         _replaceVault(PAYMENT, 0);
         _rejected();
@@ -230,7 +229,6 @@ contract EndpointConversionTest is EndpointFixture {
 
     function test_convertedCardStillRequiresCurrentVaultAdmission() public {
         Order memory o = _order(_card(_pool()), PAYMENT);
-        _confirm(o, AMOUNT);
         _bridgeGovernorCall(abi.encodePacked("TSUV", uint8(0), address(earnVault)));
         _rejected();
         _deliver(first, address(cards), address(earnShare), AMOUNT, o);
@@ -240,7 +238,6 @@ contract EndpointConversionTest is EndpointFixture {
     function test_badFillsCannotPayOrConsumeShares() public {
         IPropAMMVenue pool = _pool();
         Order memory o = _order(_card(pool), PAYMENT);
-        bytes32 digest = _confirm(o, AMOUNT);
         uint256 balance = earnShare.balanceOf(address(first));
         vm.expectCall(spender, abi.encodeWithSelector(IBridgeSpenderClone.publicCall.selector), 0);
         for (uint8 fault = 1; fault <= uint8(type(ParityPool.Fault).max); ++fault) {
@@ -249,8 +246,26 @@ contract EndpointConversionTest is EndpointFixture {
             _deliver(first, address(cards), address(earnShare), AMOUNT, o);
             assertEq(earnShare.balanceOf(address(first)), balance);
             assertEq(unit.balanceOf(settlement), 0);
-            assertTrue(cards.confirmed(o.id, digest));
         }
+    }
+
+    function test_aPoolCustomerBelongsToOneOrg() public {
+        IPropAMMVenue pool = _pool();
+        _install(pool, true);
+        assertEq(earn.customerOrg(address(pool), "account"), ORG);
+        // The same org may share it across directions and products.
+        _install(pool, false);
+        _card(pool);
+        Route memory r = _route(first, address(unit), address(earnShare));
+        r.org = ORG + 1;
+        IEarnVault vault = IEarnVault(address(earnVault));
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        earn.registerVault(r, vault, pool, "account", true, 0);
+        earn.registerVault(r, vault, pool, "another account", true, 0);
+        Route memory c = _route(first, address(earnShare), address(earnShare));
+        c.org = ORG + 1;
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        cards.registerConvertedProgram(c, SPENDER_ID, settlement, address(unit), vault, pool, "account", 0);
     }
 
     function test_noImplicitPairOrCustomerAndNoOracleReplacement() public {

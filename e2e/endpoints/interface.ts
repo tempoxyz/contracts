@@ -3,6 +3,7 @@ import {
   encodeAbiParameters,
   encodeFunctionData,
   erc20Abi,
+  keccak256,
   parseAbi,
   parseAbiParameters,
   zeroHash,
@@ -15,8 +16,11 @@ import { Abis, Addresses, type Actions } from 'viem/tempo'
 export const orgWithdrawal =
   'requestWithdrawal(address,address,uint128,bytes32,uint64,address,bytes,bytes,bool)'
 const outbox = parseAbi([`function ${orgWithdrawal}`])
-const order = parseAbiParameters(
-  '(bytes32 id, bytes32 ref, uint64 expiry, uint128 minNet, uint128 feeCap, uint128 quote, uint256 keyIndex, (bytes32 ephemeralPubkeyX, uint8 ephemeralPubkeyYParity, bytes ciphertext, bytes12 nonce, bytes16 tag) encrypted)',
+const callback = parseAbiParameters(
+  '(bytes32 id, bytes32 ref, uint64 expiry, uint128 minNet, uint128 feeCap, uint128 quote, uint256 keyIndex, (bytes32 ephemeralPubkeyX, uint8 ephemeralPubkeyYParity, bytes ciphertext, bytes12 nonce, bytes16 tag) encrypted), bytes signature',
+)
+const digest = parseAbiParameters(
+  'uint256 chainId, address endpoint, uint128 amount, (bytes32 id, bytes32 ref, uint64 expiry, uint128 minNet, uint128 feeCap, uint128 quote, uint256 keyIndex, (bytes32 ephemeralPubkeyX, uint8 ephemeralPubkeyYParity, bytes ciphertext, bytes12 nonce, bytes16 tag) encrypted)',
 )
 
 export const randomId = () => bytesToHex(crypto.getRandomValues(new Uint8Array(32)))
@@ -26,18 +30,28 @@ export type Recipient = Pick<
   'keyIndex' | 'encrypted'
 >
 
-export function encodeOrder(
+/** The return path's signer: a local key here, a service that verified the holder and org in production. */
+export type Checker = { sign: (parameters: { hash: Hex }) => Promise<Hex> }
+
+/**
+ * Callback data for an endpoint: the order and the checker's signature over it and the exact
+ * withdrawal amount, as ZoneEndpoint.orderDigest computes. Signed before the withdrawal.
+ */
+export async function encodeOrder(
   terms: { id: Hex; ref: Hex; quote: bigint; minNet: bigint; feeCap: bigint },
   recipient: Recipient,
+  signed: { checker: Checker; chainId: number; endpoint: Address; amount: bigint },
 ) {
-  return encodeAbiParameters(order, [
-    {
-      ...terms,
-      expiry: BigInt(Math.floor(Date.now() / 1000) + 300),
-      keyIndex: recipient.keyIndex,
-      encrypted: recipient.encrypted,
-    },
-  ])
+  const order = {
+    ...terms,
+    expiry: BigInt(Math.floor(Date.now() / 1000) + 300),
+    keyIndex: recipient.keyIndex,
+    encrypted: recipient.encrypted,
+  }
+  const hash = keccak256(
+    encodeAbiParameters(digest, [BigInt(signed.chainId), signed.endpoint, signed.amount, order]),
+  )
+  return encodeAbiParameters(callback, [order, await signed.checker.sign({ hash })])
 }
 
 export function withdrawalCalls(

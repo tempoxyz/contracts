@@ -5,6 +5,8 @@ import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { Order, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { Spend } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpender.sol";
+import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
+import { IBridgeSpenderFactory } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
 import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
 import { EndpointFixture, PayWithRebate } from "./EndpointFixture.sol";
 
@@ -19,9 +21,9 @@ contract BridgeCardEndpointTest is EndpointFixture {
     function test_noUnknownProgramsOrUncheckedCardRoutes() public {
         Route memory r = _route(first, address(usd), address(usd));
         IEarnVault none = IEarnVault(address(0));
+        BridgeCardEndpoint fresh = new BridgeCardEndpoint(address(this), IBridgeSpenderFactory(address(bridgeFactory)));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, SPENDER_ID, settlement, address(usd), none, 0);
-        r.checker = checker;
+        fresh.registerProgram(r, SPENDER_ID, settlement, address(usd), none, 0);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         cards.registerProgram(r, SPENDER_ID, recovery, address(usd), none, 0);
         bytes32 aliasId = keccak256("alias");
@@ -35,28 +37,24 @@ contract BridgeCardEndpointTest is EndpointFixture {
         cards.registerProgram(r, SPENDER_ID, settlement, address(usd), IEarnVault(address(earnVault)), 0);
     }
 
-    function test_confirmationBoundToActualTagAmountRouteAndCiphertext() public {
+    function test_signatureBoundToAmountRouteAndCiphertextAndUsedOnce() public {
         Order memory o = _order(stable, PAYMENT);
-        vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
-        cards.confirm(stable, REF);
+        bytes memory signed = _signed(address(cards), o, AMOUNT);
         _rejected();
-        _deliver(first, address(cards), address(usd), AMOUNT, o);
-        bytes32 digest = _confirm(o, AMOUNT);
-        _rejected();
-        first.relay(address(cards), address(usd), AMOUNT, ORG, "another withdrawal", abi.encode(o));
-        _rejected();
-        _deliver(first, address(cards), address(usd), AMOUNT + 1, o);
+        first.relay(address(cards), address(usd), AMOUNT + 1, ORG, TAG, signed);
+        (, bytes memory signature) = abi.decode(signed, (Order, bytes));
         o.encrypted.tag = bytes16("other recipient");
         _rejected();
-        _deliver(first, address(cards), address(usd), AMOUNT, o);
+        first.relay(address(cards), address(usd), AMOUNT, ORG, TAG, abi.encode(o, signature));
         o.encrypted.tag = 0;
         o.id = _program(first, false, "v2");
         _rejected();
-        _deliver(first, address(cards), address(usd), AMOUNT, o);
+        first.relay(address(cards), address(usd), AMOUNT, ORG, TAG, abi.encode(o, signature));
         o.id = stable;
-        assertTrue(cards.confirmed(stable, digest));
-        _deliver(first, address(cards), address(usd), AMOUNT, o);
-        assertFalse(cards.confirmed(stable, digest));
+        // The order, not the withdrawal tag, is authorized. Its reference makes it single use.
+        first.relay(address(cards), address(usd), AMOUNT, ORG, "any withdrawal", signed);
+        _rejected();
+        first.relay(address(cards), address(usd), AMOUNT, ORG, TAG, signed);
         assertEq(usd.balanceOf(settlement), PAYMENT);
         assertEq(first.net(), AMOUNT - PAYMENT - FEE);
         assertEq(usd.allowance(address(cards), spender), 0);
@@ -65,17 +63,14 @@ contract BridgeCardEndpointTest is EndpointFixture {
 
     function test_referenceStaysSpentAcrossPortalsVersionsAndFundingModes() public {
         Order memory o = _order(stable, PAYMENT);
-        _confirm(o, AMOUNT);
         _deliver(first, address(cards), address(usd), AMOUNT, o);
         assertTrue(cards.settled(SPENDER_ID, REF));
 
         o.id = _program(second, true, "new version");
-        _confirm(o, AMOUNT);
         _rejected();
         _deliver(second, address(cards), address(earnShare), AMOUNT, o);
         assertEq(usd.balanceOf(settlement), PAYMENT);
         o.ref = "another authorization";
-        _confirm(o, AMOUNT);
         _deliver(second, address(cards), address(earnShare), AMOUNT, o);
         assertEq(usd.balanceOf(settlement), 2 * PAYMENT);
         assertEq(earnShare.allowance(address(cards), spender), 0);
@@ -85,7 +80,6 @@ contract BridgeCardEndpointTest is EndpointFixture {
 
     function test_revocationAppliesToQueuedPayments() public {
         Order memory o = _order(shares, PAYMENT);
-        _confirm(o, AMOUNT);
         vm.prank(bridgeGovernor);
         bridgeFactory.updateSpenderDestination(SPENDER_ID, settlement, false);
         _rejected();
@@ -99,9 +93,6 @@ contract BridgeCardEndpointTest is EndpointFixture {
         cards.disable(shares);
         _rejected();
         _deliver(first, address(cards), address(earnShare), AMOUNT, o);
-        vm.prank(checker);
-        vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
-        cards.confirm(shares, TAG);
         assertEq(usd.balanceOf(settlement), 0);
     }
 
@@ -125,7 +116,6 @@ contract BridgeCardEndpointTest is EndpointFixture {
 
     function test_correctPaymentCannotMaskAnIncorrectDebit() public {
         Order memory o = _order(stable, PAYMENT);
-        _confirm(o, AMOUNT);
         usd.grantRole(ISSUER_ROLE, spender);
         vm.etch(spender, type(PayWithRebate).runtimeCode);
         _rejected();
@@ -135,7 +125,6 @@ contract BridgeCardEndpointTest is EndpointFixture {
 
     function test_cloneMustPayTheLiteralDestination() public {
         Order memory o = _order(stable, PAYMENT);
-        _confirm(o, AMOUNT);
         vm.etch(spender, type(WrongDestination).runtimeCode);
         _rejected();
         _deliver(first, address(cards), address(usd), AMOUNT, o);
@@ -175,9 +164,8 @@ contract BridgeCardEndpointTest is EndpointFixture {
     }
 
     function _cardError(Order memory o, uint128 amount, bytes4 reason) private {
-        _confirm(o, amount);
         address token = o.id == stable ? address(usd) : address(earnShare);
-        _expectReceiverError(address(cards), token, amount, abi.encode(o), reason);
+        _expectReceiverError(address(cards), token, amount, _signed(address(cards), o, amount), reason);
     }
 
     function test_signedCapCannotGrowWhenLiveReturnFeeDrops() public {
@@ -185,12 +173,10 @@ contract BridgeCardEndpointTest is EndpointFixture {
         Order memory o = _order(shares, PAYMENT);
         o.minNet = AMOUNT - cost - FEE;
         o.feeCap = FEE + 1;
-        _confirm(o, AMOUNT);
         _rejected();
         _deliver(first, address(cards), address(earnShare), AMOUNT, o);
         assertEq(usd.balanceOf(settlement), 0);
         o.feeCap = FEE;
-        _confirm(o, AMOUNT);
         _deliver(first, address(cards), address(earnShare), AMOUNT, o);
         assertEq(first.net(), o.minNet);
     }
@@ -198,17 +184,14 @@ contract BridgeCardEndpointTest is EndpointFixture {
     function test_badChangeOrShortPortalCreditRollsBackProgramAndReceipt() public {
         Order memory o = _order(stable, PAYMENT);
         uint128 tiny = PAYMENT + FEE + 1;
-        _confirm(o, tiny);
         _rejected();
         _deliver(first, address(cards), address(usd), tiny, o);
         assertEq(usd.balanceOf(settlement), 0);
         uint256 beforeFunds = usd.balanceOf(address(first));
         first.setShortCredit();
-        bytes32 digest = _confirm(o, AMOUNT);
         _rejected();
         _deliver(first, address(cards), address(usd), AMOUNT, o);
         assertFalse(cards.settled(SPENDER_ID, REF));
-        assertTrue(cards.confirmed(stable, digest));
         assertEq(usd.balanceOf(address(first)), beforeFunds);
         assertEq(usd.balanceOf(settlement), 0);
         assertEq(usd.allowance(address(cards), spender), 0);

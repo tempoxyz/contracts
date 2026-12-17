@@ -28,7 +28,8 @@ import {
   waitForCallbackBounce,
 } from './delivery.js'
 
-// Submit a well-formed Earn deposit the endpoint must refuse, then require the input to bounce privately.
+// Submit a well-formed, signed Earn deposit the endpoint must refuse for its org, then require the
+// input to bounce privately. The checker's signature alone does not admit another org's route.
 async function refused(context: E2eZoneContext, id: Hex, amount: bigint, reveal = true) {
   const { address: to } = context.deployment.endpoints!
   const { alternate: input } = context.assets
@@ -62,8 +63,13 @@ async function refused(context: E2eZoneContext, id: Hex, amount: bigint, reveal 
     }),
     zoneBalance(context, input),
   ])
-  const data = encodeOrder({ id, ref, quote: 0n, feeCap, minNet: 1n }, recipient)
-  assert((data.length - 2) / 2 === 544, 'Unexpected withdrawal payload size')
+  const data = await encodeOrder({ id, ref, quote: 0n, feeCap, minNet: 1n }, recipient, {
+    checker: context.operator,
+    chainId: context.deployment.network.chainId,
+    endpoint: to,
+    amount,
+  })
+  assert((data.length - 2) / 2 === 704, 'Unexpected withdrawal payload size')
   const receipt = await zone.sendTransactionSync({
     calls: withdrawalCalls(
       { token: input, to, amount, callbackGas, fallbackRecipient: owner, data },

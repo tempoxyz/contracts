@@ -15,7 +15,7 @@ import { Spend } from "./interfaces/IBridgeSpender.sol";
 import { IBridgeSpenderClone, IBridgeSpenderFactory } from "./interfaces/IBridgeSpenderFactory.sol";
 
 /// @notice Pays an exact amount through an existing program's TS handler and returns change to the source Zone.
-/// @dev The endpoint, not an account or a CardSpender, is the clone's payer. The checker is mandatory.
+/// @dev The endpoint, not an account or a CardSpender, is the clone's payer. The checker signs each payment.
 contract BridgeCardEndpoint is VaultEndpoint {
     struct Program {
         bytes32 id;
@@ -84,6 +84,7 @@ contract BridgeCardEndpoint is VaultEndpoint {
         p.vault = _vault(vault, r.input);
         if (p.vault.asset == token || r.input == token) revert InvalidRoute();
         p.conversion = _conversion(p.vault.asset, token, pool, customerId);
+        _bindCustomer(p.conversion, r.org);
         id = _installProgram(r, p, programId, destination, token, version);
         _allowPayout(id, token);
     }
@@ -96,10 +97,7 @@ contract BridgeCardEndpoint is VaultEndpoint {
         address token,
         bytes32 version
     ) private returns (bytes32 id) {
-        if (
-            r.input != r.output || r.checker == address(0) || !StdPrecompiles.TIP20_FACTORY.isTIP20(token)
-                || !_literalRecipient(destination)
-        ) revert InvalidRoute();
+        if (r.input != r.output || !StdPrecompiles.TIP20_FACTORY.isTIP20(token) || !_literalRecipient(destination)) revert InvalidRoute();
 
         p.id = programId;
         p.token = token;

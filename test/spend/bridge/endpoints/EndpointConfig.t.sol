@@ -92,7 +92,6 @@ contract EndpointConfigTest is EndpointFixture {
     function test_aVaultCannotBeItsOwnUnderlyingShare() public {
         address token = address(earnShare);
         Route memory r = _route(first, token, token);
-        r.checker = checker;
         vm.mockCall(address(earnVault), abi.encodeCall(earnVault.asset, ()), abi.encode(token));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         cards.registerProgram(r, SPENDER_ID, settlement, token, IEarnVault(address(earnVault)), "share as cash");
@@ -100,7 +99,6 @@ contract EndpointConfigTest is EndpointFixture {
 
     function test_programCurrencyCannotChangeOrImplicitlyConvert() public {
         Route memory r = _route(first, address(usd), address(usd));
-        r.checker = checker;
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         cards.registerProgram(r, SPENDER_ID, settlement, address(unit), IEarnVault(address(0)), 0);
         r.input = r.output = address(earnShare);
@@ -119,7 +117,6 @@ contract EndpointConfigTest is EndpointFixture {
 
     function test_rejectInvalidDestinationsEvenWhenTheProgramWouldAcceptThem() public {
         Route memory r = _route(first, address(usd), address(usd));
-        r.checker = checker;
         address[4] memory invalid = [address(0), address(cards), address(first), spender];
         for (uint256 i; i < invalid.length; ++i) {
             vm.mockCall(

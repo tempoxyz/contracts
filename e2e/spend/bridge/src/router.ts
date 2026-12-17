@@ -25,7 +25,7 @@ import {
 } from 'viem'
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts'
 import { Actions } from 'viem/tempo'
-import { encodeOrder, withdrawalCalls } from '../../../endpoints/interface.js'
+import { withdrawalCalls } from '../../../endpoints/interface.js'
 import { endpointPaid, paymentTarget, privatePayment } from './endpoints.js'
 
 import {
@@ -201,8 +201,10 @@ export async function routerFlows(
       refundRecipient,
     }
   }
+  // amount is the withdrawal amount the endpoint's checker signs, in the input token.
   const earnData = async (
     op: number,
+    amount: bigint,
     minVaultAssets: bigint,
     minOutputAmount: bigint,
     label: string,
@@ -210,11 +212,13 @@ export async function routerFlows(
     t.endpoints?.extra
       ? {
           to: t.endpoints.extra.gateway,
-          data: encodeOrder(
+          data: await t.endpoints.encode(
+            t.endpoints.extra.gateway,
+            amount,
             {
               id: op === OP_DEPOSIT ? t.endpoints.extra.deposit : t.endpoints.extra.redeem,
               ref: ref(label),
-              quote: minVaultAssets,
+              quote: op === OP_DEPOSIT ? 0n : minVaultAssets,
               minNet: minOutputAmount || 1n,
               feeCap: depositFee,
             },
@@ -336,7 +340,6 @@ export async function routerFlows(
       feeToken: pathUsd,
     })
     assert(request.status === 'success', `${flow}: the Zone accepted the withdrawal request`)
-    if (t.endpoints && gateway === t.endpoints.card) await t.endpoints.confirm(request)
     const { receipt, ok, logs } = await withdrawalSettlement(
       l1Public,
       t.zone.portal,
@@ -489,7 +492,7 @@ export async function routerFlows(
     const s = await withdraw(
       r.privateAsset,
       amount,
-      await earnData(OP_DEPOSIT, amount, 0n, 'deposit'),
+      await earnData(OP_DEPOSIT, amount, amount, 0n, 'deposit'),
       'Earn deposit',
     )
     assert(s.ok, 'Earn deposit: the router callback succeeded')
@@ -537,7 +540,7 @@ export async function routerFlows(
     const s = await withdraw(
       earn.earnShare,
       shares,
-      await earnData(OP_REDEEM, expected, expected, 'redeem'),
+      await earnData(OP_REDEEM, shares, expected, expected, 'redeem'),
       'Earn redeem',
     )
     assert(s.ok, 'Earn redeem: the router callback succeeded')
@@ -803,7 +806,7 @@ export async function routerFlows(
       const bounced = await withdraw(
         r.privateAsset,
         amount,
-        await earnData(OP_DEPOSIT, amount, 0n, 'paused'),
+        await earnData(OP_DEPOSIT, amount, amount, 0n, 'paused'),
         'Earn deposit, pool paused',
       )
       assert(!bounced.ok, 'paused pool: the Earn deposit callback failed')
@@ -867,7 +870,7 @@ export async function routerFlows(
       const s = await withdraw(
         r.privateAsset,
         amount,
-        await earnData(OP_DEPOSIT, amount, 0n, 'closed.deposit'),
+        await earnData(OP_DEPOSIT, amount, amount, 0n, 'closed.deposit'),
         'Earn deposit, closed loop',
       )
       assert(s.ok, 'closed loop: an Earn deposit through the registered router settles')

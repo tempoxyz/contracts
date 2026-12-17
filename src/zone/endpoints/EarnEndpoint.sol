@@ -58,6 +58,7 @@ contract EarnEndpoint is VaultEndpoint {
         Vault memory v = _vault(target, deposit ? r.output : r.input);
         address cash = deposit ? r.input : r.output;
         Conversion memory c = _conversion(v.asset, cash, pool, customerId);
+        _bindCustomer(c, r.org);
         Position memory p = Position(v, c, deposit);
         id = _install(r, cash == v.asset ? address(0) : v.asset, keccak256(abi.encode(p)), version);
         _positions[id] = p;
@@ -71,7 +72,6 @@ contract EarnEndpoint is VaultEndpoint {
         bool convert = address(p.conversion.pool) != address(0);
         uint256 base = convert ? _balance(v.asset) : 0;
         if (p.deposit) {
-            if (amount < o.quote) revert IncorrectAmount();
             if (convert) _convert(p.conversion, r.input, v.asset, amount, o.ref);
             _approve(v.asset, address(v.target), amount);
             out = v.target.deposit(amount, address(this), o.minNet);

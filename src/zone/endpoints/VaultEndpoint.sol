@@ -23,6 +23,9 @@ abstract contract VaultEndpoint is ZoneEndpoint {
         uint256 par;
     }
 
+    /// @notice A pool customer's credit and limits belong to one org. Its routes may share them; others may not.
+    mapping(address pool => mapping(bytes32 customerId => uint64 org)) public customerOrg;
+
     function _vault(IEarnVault target, address share) internal view returns (Vault memory v) {
         v = Vault(target, target.asset(), target.engine());
         if (
@@ -52,6 +55,13 @@ abstract contract VaultEndpoint is ZoneEndpoint {
             address oracle = pool.oracle();
             c = Conversion(pool, customerId, oracle, 10 ** uint256(IPropAMMPriceOracle(oracle).decimals()));
         }
+    }
+
+    function _bindCustomer(Conversion memory c, uint64 org) internal {
+        if (address(c.pool) == address(0)) return;
+        uint64 bound = customerOrg[address(c.pool)][c.customerId];
+        if (bound != 0 && bound != org) revert InvalidRoute();
+        customerOrg[address(c.pool)][c.customerId] = org;
     }
 
     function _direction(IPropAMMVenue pool, address from, address to) private view returns (bool) {

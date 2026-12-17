@@ -257,7 +257,10 @@ test('routers, spenders and card programs are immutable: no owner, setter, pause
         .map(([, list]) => file + ' is ' + list!.trim())
       return [...functions, ...bases]
     })
-  expect(declared).toEqual([])
+  // Reviewed: rotates a shared endpoint's return-path signer. It cannot change routes, terms or funds.
+  const reviewed = ['src/zone/endpoints/ZoneEndpoint.sol setChecker']
+  expect(declared.filter((entry) => !reviewed.includes(entry))).toEqual([])
+  expect(reviewed.filter((entry) => !declared.includes(entry))).toEqual([])
 })
 
 test('the EarnVault proxy implementation has no upgrade entrypoint', () => {

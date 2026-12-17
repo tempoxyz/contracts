@@ -2,23 +2,20 @@
 pragma solidity ^0.8.36;
 
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
-import {
-    IWithdrawalReceiver,
-    IZoneFactory,
-    ZONE_FACTORY_ADDRESS
-} from "../../../../src/interfaces/external/tempo/IZone.sol";
+import { IZoneFactory, ZONE_FACTORY_ADDRESS } from "../../../../src/interfaces/external/tempo/IZone.sol";
 import { Order, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
 import { IOrgPortal, ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
 import { ZoneRouter } from "../../../../src/zone/ZoneRouter.sol";
 
-import { Decline, RailCaps } from "../harness/SpendRail.sol";
+import { Decline, Funding, RailCaps } from "../harness/SpendRail.sol";
 import { TempoPrivateRail } from "./TempoRails.sol";
 
 /// @dev The vendored Portal predates disclosure: substitute just its two context reads here.
 ///      The local T15 suite exercises the org-revealing selector and the actual Portal instead.
 abstract contract EndpointRail is TempoPrivateRail {
     bytes32 private _routeId;
+    uint256 private constant _CHECKER_KEY = uint256(keccak256("endpoint rail checker"));
 
     function _railName() internal pure override returns (string memory) {
         return "endpoint.ts-private";
@@ -35,15 +32,16 @@ abstract contract EndpointRail is TempoPrivateRail {
         vm.mockCall(ZONE_FACTORY_ADDRESS, abi.encodeWithSelector(IZoneFactory.isZonePortal.selector), abi.encode(false));
         address endpoint =
             deployCode("BridgeCardEndpoint.sol:BridgeCardEndpoint", abi.encode(address(this), address(bridgeFactory)));
-        Route memory r = Route(
-            address(portal), 1, _inputToken(), _inputToken(), programRefundRecipient, address(this), type(uint128).max
-        );
+        Route memory r =
+            Route(address(portal), 1, _inputToken(), _inputToken(), programRefundRecipient, type(uint128).max);
+        BridgeCardEndpoint(endpoint).setChecker(address(portal), _inputToken(), vm.addr(_CHECKER_KEY));
         _routeId = BridgeCardEndpoint(endpoint)
             .registerProgram(r, SPENDER_ID, settlement, address(usd), IEarnVault(_vaultFor()), 0);
         return endpoint;
     }
 
-    function _callback(address user, uint256 amount, bytes32 actionId, uint256)
+    /// @dev The checker signs the order and the exact withdrawal amount before the request.
+    function _callback(address user, uint256 amount, bytes32 actionId, uint256 maxShares)
         internal
         override
         returns (bytes memory)
@@ -51,27 +49,19 @@ abstract contract EndpointRail is TempoPrivateRail {
         ZoneRouter.SpendReturn memory back = _zoneReturnTo(user);
         uint256 change = _returnChange();
         uint128 fee = change == 0 ? 0 : back.maxDepositFee;
-        return abi.encode(
-            Order(
-                _routeId,
-                actionId,
-                uint64(block.timestamp + 60),
-                uint128(change - fee),
-                fee,
-                uint128(amount),
-                back.keyIndex,
-                back.encrypted
-            )
+        Order memory o = Order(
+            _routeId,
+            actionId,
+            uint64(block.timestamp + 60),
+            uint128(change - fee),
+            fee,
+            uint128(amount),
+            back.keyIndex,
+            back.encrypted
         );
-    }
-
-    function _afterRequest(uint256 amount, bytes memory data) internal override {
-        BridgeCardEndpoint endpoint = BridgeCardEndpoint(gateway);
-        bytes memory callData = abi.encodeCall(
-            IWithdrawalReceiver.onWithdrawalReceived,
-            (ZONE_ID, address(portal), _lastRequestTag(), _inputToken(), uint128(amount), data)
-        );
-        endpoint.confirm(_routeId, endpoint.digestFor(keccak256(callData)));
+        uint128 input = uint128((_funding() == Funding.Earn ? maxShares : amount) + change);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_CHECKER_KEY, BridgeCardEndpoint(gateway).orderDigest(o, input));
+        return abi.encode(o, abi.encodePacked(r, s, v));
     }
 
     function _railDeclineError(Decline reason) internal pure override returns (bytes4) {

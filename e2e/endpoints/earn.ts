@@ -1,4 +1,4 @@
-import { isAddressEqual, parseAbi, zeroAddress, type Address, type Hex } from 'viem'
+import { isAddressEqual, maxUint128, parseAbi, type Address, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { Abis, Actions } from 'viem/tempo'
 import { setAccessEligibility } from '@tempoxyz/contracts/deployments/operations'
@@ -52,22 +52,14 @@ export async function setupEarn(context: E2eContext, environment: Environment.St
     })
   }
   await local.admit(conversion.pool, address)
-  const bind = (org: bigint, recovery: Address) =>
-    local.earn(
-      address,
-      earnVault,
-      conversion.pool,
-      conversion.customerId,
-      cash,
-      earnShare,
-      org,
-      recovery,
-    )
+  // A pool customer's credit belongs to one org, so the second org gets its own customer ID.
+  const bind = (org: bigint, recovery: Address, customerId: Hex) =>
+    local.earn(address, earnVault, conversion.pool, customerId, cash, earnShare, org, recovery)
   const routes = {
     address,
-    user: await bind(1n, user.address),
+    user: await bind(1n, user.address, conversion.customerId),
     userRecovery: user.address,
-    operator: await bind(2n, operator.address),
+    operator: await bind(2n, operator.address, randomId()),
   }
   await local.setupIdentity([address], [user.address, operator.address])
   const tokens = [network.pathUsd, cash, earnShare]
@@ -95,13 +87,14 @@ export function earnGateway(context: E2eZoneContext) {
 }
 
 const bindingAbi = parseAbi([
-  'struct Route {address portal; uint64 org; address input; address output; address recovery; address checker; uint128 maxInput;}',
+  'struct Route {address portal; uint64 org; address input; address output; address recovery; uint128 maxInput;}',
   'struct Vault {address target; address asset; address engine;}',
   'struct Conversion {address pool; bytes32 customerId; address oracle; uint256 par;}',
   'struct Position {Vault vault; Conversion conversion; bool deposit;}',
   'function route(bytes32) view returns (Route)',
   'function position(bytes32) view returns (Position)',
   'function disabled(bytes32) view returns (bool)',
+  'function checker(address portal, address token) view returns (address)',
 ])
 
 export async function prepareEarn(
@@ -127,11 +120,18 @@ export async function prepareEarn(
   const actionId = randomId()
   const binding = { address: to, abi: bindingAbi, args: [id] } as const
   const portal = { address: portalAddress, abi: zonePortalAbi } as const
-  const [terms, position, disabled, fromBlock, encrypted, feeCap, reserve, admitted] =
+  const output = input.deposit ? context.contracts.earnShare : context.assets.alternate
+  const [terms, position, disabled, checker, fromBlock, encrypted, feeCap, reserve, admitted] =
     await Promise.all([
       context.l1Public.readContract({ ...binding, functionName: 'route' }),
       context.l1Public.readContract({ ...binding, functionName: 'position' }),
       context.l1Public.readContract({ ...binding, functionName: 'disabled' }),
+      context.l1Public.readContract({
+        address: to,
+        abi: bindingAbi,
+        functionName: 'checker',
+        args: [portalAddress, output],
+      }),
       context.l1Public.getBlockNumber({ cacheTime: 0 }),
       Actions.zone.encryptedDeposit.prepareRecipient(context.l1Public, {
         portalAddress,
@@ -156,7 +156,6 @@ export async function prepareEarn(
       }),
     ])
   // Retain the legacy prepare checks, with the route in place of immutable router getters.
-  const output = input.deposit ? context.contracts.earnShare : context.assets.alternate
   const pool = context.funding?.conversionPool
   assert(
     admitted &&
@@ -166,7 +165,7 @@ export async function prepareEarn(
       isAddressEqual(terms.input, token) &&
       isAddressEqual(terms.output, output) &&
       terms.maxInput >= input.amount &&
-      terms.checker === zeroAddress &&
+      isAddressEqual(checker, context.operator.address) &&
       isAddressEqual(terms.recovery, common.tempoRefundRecipient) &&
       position.deposit === input.deposit &&
       isAddressEqual(position.vault.target, common.vault) &&
@@ -174,11 +173,26 @@ export async function prepareEarn(
       isAddressEqual(position.vault.engine, context.contracts.engine) &&
       !!pool &&
       isAddressEqual(position.conversion.pool, pool.pool) &&
-      position.conversion.customerId === pool.customerId,
+      (actor === 'operator' || position.conversion.customerId === pool.customerId),
     'Earn route does not match this withdrawal',
   )
-  const minNet = minimumPrivateOutput(input.grossPreview, feeCap, reserve)
-  const data = encodeOrder({ id, ref: actionId, quote: input.minAssets, minNet, feeCap }, encrypted)
+  // Conversion fills exactly at par, so a deposit's vault assets always equal its input and the
+  // endpoint has no separate asset bound. Carry an unmeetable asset minimum as an unmeetable share one.
+  const minNet =
+    input.deposit && input.minAssets > input.amount
+      ? maxUint128
+      : minimumPrivateOutput(input.grossPreview, feeCap, reserve)
+  // The fixture's checker is the operator. It signs only after the checks above, before the withdrawal.
+  const data = await encodeOrder(
+    { id, ref: actionId, quote: input.minAssets, minNet, feeCap },
+    encrypted,
+    {
+      checker: context.operator,
+      chainId: context.deployment.network.chainId,
+      endpoint: to,
+      amount: input.amount,
+    },
+  )
   return {
     actionId,
     amount: input.amount,

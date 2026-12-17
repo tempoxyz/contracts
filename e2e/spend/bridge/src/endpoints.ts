@@ -1,10 +1,7 @@
 import {
-  encodeAbiParameters,
-  encodeFunctionData,
   isAddressEqual,
   keccak256,
   parseAbi,
-  parseAbiParameters,
   parseEventLogs,
   zeroAddress,
   zeroHash,
@@ -17,7 +14,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { Actions } from 'viem/tempo'
 import { zoneRouterAbi } from '@tempoxyz/contracts/abis'
 import { portalDeposit } from '../../../modules/zone/delivery.js'
-import { encodeOrder, randomId, withdrawalCalls } from '../../../endpoints/interface.js'
+import { encodeOrder, randomId, type Recipient } from '../../../endpoints/interface.js'
 import {
   identity,
   localEndpoints,
@@ -25,20 +22,13 @@ import {
   type LocalZone,
 } from '../../../endpoints/local.js'
 import type { EarnTarget, Prepared, Program, RouterFlowsTarget } from './targets.js'
-import {
-  assert,
-  cardSpent,
-  pathUsd,
-  tempoSpendAbi,
-  withdrawalRequested,
-  CALLBACK_GAS,
-} from './support.js'
+import { assert, cardSpent, pathUsd, tempoSpendAbi } from './support.js'
 
 export const paidAbi = parseAbi([
   'event Paid(bytes32 indexed id, bytes32 indexed ref, address indexed clone, uint256 used, uint256 change, bytes32 zoneDepositHash)',
-  'function confirm(bytes32 id, bytes32 digest)',
   'function disabled(bytes32 id) view returns (bool)',
-  'function route(bytes32 id) view returns ((address portal,uint64 org,address input,address output,address recovery,address checker,uint128 maxInput))',
+  'function checker(address portal, address token) view returns (address)',
+  'function route(bytes32 id) view returns ((address portal,uint64 org,address input,address output,address recovery,uint128 maxInput))',
   'function program(bytes32 id) view returns ((bytes32 id,address destination,address token,address clone,address handler,address delegator,(address target,address asset,address engine) vault,(address pool,bytes32 customerId,address oracle,uint256 par) conversion))',
 ])
 
@@ -67,7 +57,13 @@ export async function setupCards(
 ) {
   const local = localEndpoints(network, zone, operator, admin)
   const card = await local.deploy('BridgeCardEndpoint', operator.address, program.factory)
-  const route = (input: Address) => local.route(1n, input, input, recovery, operator.address)
+  const route = (input: Address) => local.route(1n, input, input, recovery)
+  // The fixture operator is also the payment authority that signs each order.
+  await local.check('BridgeCardEndpoint', card, [
+    pathUsd,
+    ...(vault ? [vault.earnShare] : []),
+    ...(flows ? [flows.privateAsset] : []),
+  ])
   const bind = (input: Address, token: Address, earn: Address = zeroAddress) =>
     local.configure('BridgeCardEndpoint', card, 'registerProgram', [
       route(input),
@@ -159,11 +155,17 @@ export async function setupCards(
   assert(enforced && !open && admitted && !legacy && member === 1n, 'Unexpected card admission')
   async function check(id: Hex, token: Address, currency: Address, target: Address = zeroAddress) {
     const binding = { address: card, abi: paidAbi, args: [id] } as const
-    const [terms, payment, disabled, policy, edge, peerEdge, [deposit, withdraw]] =
+    const [terms, payment, disabled, signer, policy, edge, peerEdge, [deposit, withdraw]] =
       await Promise.all([
         local.wallet.readContract({ ...binding, functionName: 'route' }),
         local.wallet.readContract({ ...binding, functionName: 'program' }),
         local.wallet.readContract({ ...binding, functionName: 'disabled' }),
+        local.wallet.readContract({
+          address: card,
+          abi: paidAbi,
+          functionName: 'checker',
+          args: [zone.portal, token],
+        }),
         local.registrar.readContract({ ...org, functionName: 'l1Policy', args: [1n, token] }),
         local.registrar.readContract({ ...org, functionName: 'edge', args: [1n, 1n, token] }),
         local.registrar.readContract({ ...org, functionName: 'edge', args: [1n, 2n, token] }),
@@ -178,7 +180,7 @@ export async function setupCards(
         withdraw &&
         terms.org === 1n &&
         isAddressEqual(terms.portal, zone.portal) &&
-        isAddressEqual(terms.checker, operator.address) &&
+        isAddressEqual(signer, operator.address) &&
         isAddressEqual(terms.recovery, recovery) &&
         isAddressEqual(terms.input, token) &&
         isAddressEqual(terms.output, token) &&
@@ -220,7 +222,7 @@ export async function setupCards(
   }
 
   async function releaseHolder(client: HolderClient, keys: readonly Address[]) {
-    assert(keys.length === (vault ? 2 : 1) && prepared.size === 0, 'Outstanding card requests')
+    assert(keys.length === (vault ? 2 : 1), 'Unexpected card grants')
     for (const key of keys) await requireRevoked(client, holder, key)
     await local.apply([
       local.identityCall({ abi: local.identityAbi, functionName: 'removeMember', args: [holder] }),
@@ -233,7 +235,20 @@ export async function setupCards(
     for (const key of keys) await requireRevoked(client, holder, key)
   }
 
-  // This is the fixture's payment authority. Only orders it prepared for the holder can be confirmed.
+  // The operator signs orders here as the fixture's payment authority, before each withdrawal.
+  const sign = (endpoint: Address, amount: bigint) => ({
+    checker: operator,
+    chainId: network.chainId,
+    endpoint,
+    amount,
+  })
+  /** A signed order for another endpoint of this fixture, such as the Earn gateway. */
+  const encode = (
+    endpoint: Address,
+    amount: bigint,
+    terms: Parameters<typeof encodeOrder>[0],
+    recipient: Recipient,
+  ) => encodeOrder(terms, recipient, sign(endpoint, amount))
   type Funding = {
     id: Hex
     input: Address
@@ -242,7 +257,6 @@ export async function setupCards(
     feeCap: bigint
     change: bigint
   }
-  const prepared = new Map<Hex, Funding>()
   const authorized = new Map<Hex, Funding>()
   async function order(terms: {
     input: Address
@@ -253,6 +267,8 @@ export async function setupCards(
     change: bigint
     destination?: Address
     converted?: boolean
+    /** Sign with a key that is not the checker. The endpoint must refuse the order. */
+    forged?: boolean
   }) {
     const {
       input,
@@ -263,6 +279,7 @@ export async function setupCards(
       change,
       destination = program.settlement,
       converted,
+      forged,
     } = terms
     const id = converted
       ? extra?.converted
@@ -281,7 +298,7 @@ export async function setupCards(
       portalAddress: zone.portal,
       zoneId: zone.id,
     })
-    const data = encodeOrder(
+    const data = await encodeOrder(
       {
         id: allowed ? id : keccak256(destination),
         ref,
@@ -290,6 +307,9 @@ export async function setupCards(
         minNet: change - feeCap,
       },
       recipient,
+      forged
+        ? { ...sign(card, amount), checker: privateKeyToAccount(generatePrivateKey()) }
+        : sign(card, amount),
     )
     if (allowed) {
       // Keep the route and payment fixed even if a bounced attempt needs a new ciphertext.
@@ -306,82 +326,17 @@ export async function setupCards(
         'Authorization terms changed',
       )
       authorized.set(ref, funding)
-      prepared.set(data, funding)
     }
     return data
   }
 
-  async function confirm(receipt: { logs: Log[]; transactionHash: Hex }) {
-    const request = withdrawalRequested(receipt)
-    const terms = prepared.get(request.data)
-    if (!terms) return
-    assert(
-      isAddressEqual(request.sender, holder) &&
-        isAddressEqual(request.to, card) &&
-        isAddressEqual(request.token, terms.input) &&
-        request.amount === terms.amount,
-      'Mismatched card withdrawal',
-    )
-    // The outbox event omits the fallback. Match both signed calls, not just the event or reference.
-    const tx = await local.registrar.getTransaction({ hash: receipt.transactionHash })
-    const calls = withdrawalCalls(
-      {
-        token: terms.input,
-        to: card,
-        amount: terms.amount,
-        callbackGas: CALLBACK_GAS,
-        fallbackRecipient: holder,
-        data: request.data,
-      },
-      request.fee,
-    )
-    assert(
-      tx.hash === receipt.transactionHash &&
-        isAddressEqual(tx.from, holder) &&
-        tx.calls?.length === 2 &&
-        calls.every(
-          (call, index) =>
-            isAddressEqual(call.to, tx.calls![index].to!) && call.data === tx.calls![index].data,
-        ),
-      'Unexpected payer, fallback, or call sequence',
-    )
-    prepared.delete(request.data)
-    const callback = encodeFunctionData({
-      abi: zoneRouterAbi,
-      functionName: 'onWithdrawalReceived',
-      args: [zone.id, zone.portal, request.senderTag, request.token, request.amount, request.data],
-    })
-    const digest = keccak256(
-      encodeAbiParameters(parseAbiParameters('uint256, address, bytes32'), [
-        BigInt(network.chainId),
-        card,
-        keccak256(callback),
-      ]),
-    )
-    try {
-      return await local.wallet.writeContractSync({
-        address: card,
-        abi: paidAbi,
-        functionName: 'confirm',
-        args: [terms.id, digest],
-        gas: 1_000_000n,
-        throwOnReceiptRevert: true,
-      })
-    } catch {
-      // The write may have landed. Always reconcile the source withdrawal; never resubmit on an RPC error.
-      console.warn(
-        `Confirmation unverified for ${receipt.transactionHash}; checking Portal outcome`,
-      )
-      return undefined
-    }
-  }
   return {
     card,
     peer,
     shares,
     extra,
     order,
-    confirm,
+    encode,
     enableHolderFlows,
     releaseHolder,
     funding: (ref: Hex) => authorized.get(ref),
