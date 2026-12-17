@@ -32,3 +32,13 @@ export function minimumOutput(expected: bigint) {
   if (expected <= 0n) throw new Error('Preview returned zero output')
   return EarnShares.minimumOutput(expected, LIVE_SLIPPAGE_BPS)
 }
+
+/** A new private quote applies slippage to the expected credit, never to a signed minimum. */
+export function minimumPrivateOutput(gross: bigint, fee: bigint, reserve: bigint) {
+  const net = gross - fee
+  if (net <= 0n || net < reserve) throw new Error('Earn return cannot cover the Portal fees')
+  const floor = minimumOutput(net)
+  const minimum = floor > reserve ? floor : reserve
+  if (minimum === 0n) throw new Error('Earn return has no positive minimum')
+  return minimum
+}

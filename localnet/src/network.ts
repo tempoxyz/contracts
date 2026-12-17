@@ -67,6 +67,15 @@ export type Containers = {
   name?: string | undefined
 }
 
+/** A dev Zone can inherit a different schedule than its L1. Check both running clients. */
+async function requireT15(rpcUrl: string) {
+  const client = createPublicClient({ transport: http(rpcUrl) })
+  const { active } = (await client.request({ method: 'tempo_forkSchedule' } as never)) as {
+    active: string
+  }
+  if (active !== 'T15') throw new Error(`Expected T15 at ${rpcUrl}, got ${active}`)
+}
+
 export async function startL1(zoneFactoryOwner: Address, containers: Containers = {}) {
   const dumped = execFileSync(
     'docker',
@@ -86,6 +95,8 @@ export async function startL1(zoneFactoryOwner: Address, containers: Containers 
     { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
   )
   const genesis = parseGenesis(dumped)
+  // The current dev genesis activates every fork. Endpoints must work with T15 alone.
+  if (Config.t15) delete genesis.config.t16Time
   genesis.alloc[Config.history.address] = {
     balance: '0x0',
     code: Config.history.code,
@@ -101,20 +112,9 @@ export async function startL1(zoneFactoryOwner: Address, containers: Containers 
         .toLowerCase()}00000001`,
     },
   }
-  genesis.alloc[Config.address.zonePortalImplementation.toLowerCase()] = {
-    balance: '0x0',
-    code: tip1091Runtime.zonePortal,
-    nonce: '0x1',
-  }
-  genesis.alloc[Config.address.zoneMessenger.toLowerCase()] = {
-    balance: '0x0',
-    code: tip1091Runtime.zoneMessenger,
-    nonce: '0x1',
-  }
-  genesis.alloc[Config.address.zoneVerifier.toLowerCase()] = {
-    balance: '0x0',
-    code: tip1091Runtime.verifier,
-    nonce: '0x1',
+  if (!Config.t15) {
+    for (const [, address, code] of canonicalRuntime)
+      genesis.alloc[address.toLowerCase()] = { balance: '0x0', code, nonce: '0x1' }
   }
 
   const container = await new GenericContainer(Config.image.l1)
@@ -138,7 +138,7 @@ export async function startL1(zoneFactoryOwner: Address, containers: Containers 
       '--dev.finality-depth',
       '1',
       '--engine.disable-precompile-cache',
-      '--engine.legacy-state-root',
+      ...(Config.t15 ? [] : ['--engine.legacy-state-root']),
       '--faucet.address',
       '0x20c0000000000000000000000000000000000000',
       '0x20c0000000000000000000000000000000000001',
@@ -180,8 +180,13 @@ export async function startL1(zoneFactoryOwner: Address, containers: Containers 
     await CardRuntime.checkImageIdentity('l1', container.getId())
     const chainId = await createPublicClient({ transport: http(rpcUrl) }).getChainId()
     const client = createClient(rpcUrl, chainId)
-    for (const [name, address, expected] of canonicalRuntime)
-      CardRuntime.assertRuntimeCode(`${name} deployed`, await client.getCode({ address }), expected)
+    if (Config.t15) await requireT15(rpcUrl)
+    for (const [name, address] of canonicalRuntime)
+      CardRuntime.assertRuntimeCode(
+        `${name} deployed`,
+        await client.getCode({ address }),
+        genesis.alloc[address.toLowerCase()]!.code as Hex,
+      )
     return { chainId, client, container, port, rpcUrl }
   } catch (error) {
     await container.stop()
@@ -194,6 +199,7 @@ export type L1 = Awaited<ReturnType<typeof startL1>>
 /** Parses the image's genesis only when its original canonical runtimes match the locked fixture. */
 export function parseGenesis(dumped: string) {
   const genesis = JSON.parse(dumped) as {
+    config: Record<string, unknown>
     alloc: Record<
       string,
       {
@@ -205,12 +211,18 @@ export function parseGenesis(dumped: string) {
     >
   }
   // Check the image's original bytes before the local overlay can hide a mismatch.
-  for (const [name, address, expected] of canonicalRuntime)
-    CardRuntime.assertRuntimeCode(
-      `${name} dumped genesis`,
-      genesis.alloc[address.toLowerCase()]?.code,
-      expected,
-    )
+  for (const [name, address, expected] of canonicalRuntime) {
+    const code = genesis.alloc[address.toLowerCase()]?.code
+    if (Config.t15) {
+      if (
+        !code ||
+        createHash('sha256')
+          .update(Buffer.from(code.slice(2), 'hex'))
+          .digest('hex') !== Config.t15.sha256[name]
+      )
+        throw new Error(`${name} bytecode differs from the pinned T15 runtime`)
+    } else CardRuntime.assertRuntimeCode(`${name} dumped genesis`, code, expected)
+  }
   return genesis
 }
 
@@ -259,6 +271,7 @@ export async function startZone(options: startZone.Options) {
     await instance.start()
     await CardRuntime.checkImageIdentity('zone', containerName)
     const publicRpcUrl = `http://${instance.host}:${instance.port}`
+    if (Config.t15) await requireT15(publicRpcUrl)
     const privateRpc = instance._internal.privateRpc
     if (!privateRpc) throw new Error('Prool started without exposing the private Zone RPC endpoint')
     const rpcUrl = `http://${privateRpc.host}:${privateRpc.port}`
@@ -272,12 +285,14 @@ export async function startZone(options: startZone.Options) {
       options.client.getLogs({ address: factory, event: zoneCreated, fromBlock: 0n }),
       createPublicClient({ transport: http(publicRpcUrl) }).getChainId(),
     ])
-    const event = created.find((log) => log.args.zoneId === 1)
+    // Already-running Zones on this L1 have their own Portal. Match this node's chain ID.
+    const id = chainId - options.client.chain.id * 2 ** 32
+    const event = created.find((log) => log.args.zoneId === id)
     if (!event?.args.portal) throw new Error('Prool did not emit the expected ZoneCreated event')
     const portal = getAddress(event.args.portal)
 
     return {
-      id: 1,
+      id,
       chainId,
       container: instance,
       factory,

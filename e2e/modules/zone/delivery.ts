@@ -8,6 +8,7 @@ import {
   isAddressEqual,
   keccak256,
   parseEventLogs,
+  parseAbiItem,
   parseAbiParameters,
   type Address,
   type Hex,
@@ -21,8 +22,12 @@ import { assert, waitFor } from '../../harness/support/utils.js'
 const made = getAbiItem({ abi: Abis.zonePortal, name: 'DepositMade' })
 /** Portal deposit events across the current and encrypted-prefixed runtimes. */
 export const portalDepositAbi = [made, { ...made, name: 'EncryptedDepositMade' }] as const
-/** Inbox outcomes across the current and encrypted-prefixed runtimes. */
+/** T15 indexes the same fallback nonce that the queue payload commits. */
+export const indexedBounce = parseAbiItem(
+  'event WithdrawalBounceBackProcessed(address indexed zoneFallbackRecipient,uint64 indexed fallbackNonce,address token,uint128 amount)',
+)
 export const zoneDepositAbi = [
+  indexedBounce,
   ...Abis.zoneInbox,
   {
     ...getAbiItem({ abi: Abis.zoneInbox, name: 'DepositProcessed' }),
@@ -270,7 +275,9 @@ export function processedCallbackBounce(options: {
       'Callback bounce remains pending instead of delivered',
     )
     assert(
-      isAddressEqual(outcome.args.zoneFallbackRecipient, options.recipient) &&
+      (!('fallbackNonce' in outcome.args) ||
+        outcome.args.fallbackNonce === options.fallbackNonce) &&
+        isAddressEqual(outcome.args.zoneFallbackRecipient, options.recipient) &&
         isAddressEqual(outcome.args.token, options.token) &&
         outcome.args.amount === options.amount,
       'Inbox bounced to a different recipient or amount',
@@ -299,6 +306,7 @@ export async function waitForCallbackBounce(
       const logs = await client.getLogs({
         address: Addresses.zoneInbox,
         events: [
+          indexedBounce,
           getAbiItem({ abi: Abis.zoneInbox, name: 'WithdrawalBounceBackProcessed' }),
           getAbiItem({ abi: Abis.zoneInbox, name: 'WithdrawalBounceBackPending' }),
         ],

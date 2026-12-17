@@ -11,6 +11,7 @@
 //   changes the Zone's Portal only with `--admit`: otherwise, when the router, cardholder, program wallet or refund recipient
 //   lacks the role the Portal's current mode requires, or the router still holds the role of the previous
 //   mode, the private steps report BLOCKED with the call the Zone administrator must make.
+import { setupCards } from './endpoints.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -94,6 +95,7 @@ export type Program = {
 }
 
 export type Prepared = {
+  endpoints?: Awaited<ReturnType<typeof setupCards>>
   name: 'local' | 'moderato'
   l1: { chainId: number; rpcUrl: string; tracesCalls: boolean; blockTime?: string }
   zone: { id: number; chainId: number; portal: Address; batchIntervalBlocks?: number }
@@ -414,7 +416,7 @@ export async function local(step: Step, options: { earn?: boolean } = {}): Promi
       zoneId: zone.zoneId,
       refundRecipient,
     })
-    step(4, `Preflight: ${checks.length} checks ok, none todo`)
+    step(4, `Program preflight: ${checks.length} checks ok, none todo`)
     const localStack = options.earn
       ? await localEarn(l1Public, l1Wallet, {
           l1,
@@ -443,12 +445,28 @@ export async function local(step: Step, options: { earn?: boolean } = {}): Promi
     if (routerFlows)
       step(
         4,
-        `Every-op ZoneRouter ${routerFlows.router} with SendSpender ${routerFlows.sendSpender}, admitted on pool ${routerFlows.pool}`,
+        `ZoneRouter ${routerFlows.router} with SendSpender ${routerFlows.sendSpender}, admitted on pool ${routerFlows.pool}`,
       )
 
     const localZoneChain = zoneChain(zone.chainId, zone.rpcUrl, 'Local Tempo Zone', l1.chainId)
     const localZone = zone
+    const endpoints =
+      process.env.LOCALNET_T15 === '1'
+        ? await setupCards(
+            l1,
+            { ...zone, rpcUrl: zone.publicRpcUrl },
+            privateKeyToAccount(options.earn ? earnDeployerPk : deployerPk),
+            zoneAdmin,
+            program,
+            cardholder.address,
+            refundRecipient,
+            earn,
+            routerFlows,
+          )
+        : undefined
+    if (endpoints) step(4, 'Checked endpoint payer, program, funding org and gateway admission')
     return {
+      endpoints,
       name: 'local',
       l1: { chainId: l1.chainId, rpcUrl: l1.rpcUrl, tracesCalls: true, blockTime: '500ms' },
       zone: {
@@ -572,7 +590,7 @@ const poolAdminAbi = parseAbi([
 ])
 
 /**
- * Deploys a SendSpender and an every-op ZoneRouter over the local Earn stack through the program's
+ * Deploys a SendSpender and its ZoneRouter (send-only on T15) over the local Earn stack through the program's
  * router factory (script/spend/bridge/ZoneE2ERouter.s.sol), and admits both on the pool as its owner.
  */
 async function deployRouterFlows(
@@ -611,6 +629,7 @@ async function deployRouterFlows(
           DEPLOYER_PK: inputs.deployerPk,
           ROUTER_FACTORY: inputs.program.routerFactory,
           BRIDGE_PROGRAM: inputs.program.program,
+          SEND_ONLY: String(process.env.LOCALNET_T15 === '1'),
           ZONE_ID: String(inputs.zoneId),
           EARN_VAULT: inputs.earn.vault,
           PRIVATE_ASSET: conversion.privateAsset,
@@ -631,7 +650,8 @@ async function deployRouterFlows(
   if (getAddress(owner) !== inputs.poolOwner.address)
     throw new Error(`pool ${conversion.pool} is owned by ${owner}, not the Earn deployer`)
   const admin = l1Wallet(inputs.poolOwner)
-  for (const account of [router, sendSpender]) {
+  const participants = process.env.LOCALNET_T15 === '1' ? [sendSpender] : [router, sendSpender]
+  for (const account of participants) {
     for (const functionName of ['setTakerAllowed', 'setRecipientAllowed'] as const) {
       await admin.writeContractSync({
         address: conversion.pool,

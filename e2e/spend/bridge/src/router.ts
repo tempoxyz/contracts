@@ -1,6 +1,7 @@
-// Every ZoneRouter flow on the local L1 and Zone, through one router with every op: Earn deposit and
+// The default stack uses one router for every operation. The T15 lane uses shared Earn and card
+// endpoints, keeping a send-only router for SendSpender. Both exercise Earn deposit and
 // redeem of a private stablecoin that converts to the vault asset at par through a DirectPropAMM pool,
-// card spends through the CardSpender as the router's spender, sends through a SendSpender, refunds
+// private payments through the program clone, sends through a SendSpender, refunds
 // into the Zone, and the guards that bounce a withdrawal back into the Zone. Each flow is a real Zone
 // withdrawal the sequencer batches to the L1, where the portal calls the router; the checks read the
 // L1 settlement and the cardholder's Zone balance once any return lands.
@@ -8,7 +9,6 @@ import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   encodeAbiParameters,
-  encodeFunctionData,
   erc20Abi,
   formatUnits,
   isAddressEqual,
@@ -19,20 +19,20 @@ import {
   toFunctionSelector,
   toHex,
   zeroAddress,
-  zeroHash,
   type Address,
   type Hex,
   type Log,
 } from 'viem'
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts'
 import { Actions } from 'viem/tempo'
+import { withdrawalCalls } from '../../../endpoints/interface.js'
+import { endpointPaid, paymentTarget, privatePayment } from './endpoints.js'
 
 import {
   artifact,
   assert,
   CALLBACK_GAS,
   cardSpendType,
-  cardSpent,
   findCall,
   names,
   inputNames,
@@ -40,13 +40,11 @@ import {
   outbox,
   outboxAbi,
   pathUsd,
-  portalEventsAbi,
   revertData,
   spendDataType,
   step,
   waitFor,
-  withdrawalRequested,
-  withdrawalLogs,
+  withdrawalSettlement,
   type CallFrame,
 } from './support.js'
 import {
@@ -100,6 +98,7 @@ const usd = (amount: bigint) => formatUnits(amount, 6)
 
 /** One flow's L1 settlement: whether the router's callback succeeded, its receipt and callback gas. */
 type Settlement = {
+  gateway: Address
   ok: boolean
   /** The outbox withdrawal fee, taken from the withdrawn token on top of the amount. */
   fee: bigint
@@ -183,10 +182,10 @@ export async function routerFlows(
   }
 
   /** The encrypted return to the cardholder that the router deposits back into the Zone. */
-  const zoneReturn = async () => {
+  const zoneReturn = async (sender = r.router) => {
     const recipient = await Actions.zone.encryptedDeposit.prepareRecipient(l1Public, {
       recipient: cardholder.address,
-      sender: r.router,
+      sender,
       portalAddress: t.zone.portal,
       zoneId: t.zone.id,
     })
@@ -202,23 +201,48 @@ export async function routerFlows(
       refundRecipient,
     }
   }
+  // amount is the withdrawal amount the endpoint's checker signs, in the input token.
+  // A redemption returns its vault assets at par, so its asset floor is a net floor after the fee.
+  const netFloor = (op: number, minVaultAssets: bigint, minOutputAmount: bigint) => {
+    const output = minOutputAmount || 1n
+    const assets =
+      op === OP_DEPOSIT || minVaultAssets <= depositFee ? 0n : minVaultAssets - depositFee
+    return output > assets ? output : assets
+  }
   const earnData = async (
     op: number,
+    amount: bigint,
     minVaultAssets: bigint,
     minOutputAmount: bigint,
     label: string,
   ) =>
-    encodeAbiParameters(earnDataType, [
-      {
-        op,
-        minVaultAssets,
-        // EarnVault rejects a zero share minimum.
-        minEarnShares: op === OP_DEPOSIT ? 1n : 0n,
-        minOutputAmount,
-        actionId: ref(label),
-        zoneReturn: await zoneReturn(),
-      },
-    ])
+    t.endpoints?.extra
+      ? {
+          to: t.endpoints.extra.gateway,
+          data: await t.endpoints.encode(
+            t.endpoints.extra.gateway,
+            amount,
+            {
+              route: op === OP_DEPOSIT ? t.endpoints.extra.deposit : t.endpoints.extra.redeem,
+              ref: ref(label),
+              payment: 0n,
+              minNet: netFloor(op, minVaultAssets, minOutputAmount),
+              feeCap: depositFee,
+            },
+            await zoneReturn(t.endpoints.extra.gateway),
+          ),
+        }
+      : encodeAbiParameters(earnDataType, [
+          {
+            op,
+            minVaultAssets,
+            // EarnVault rejects a zero share minimum.
+            minEarnShares: op === OP_DEPOSIT ? 1n : 0n,
+            minOutputAmount,
+            actionId: ref(label),
+            zoneReturn: await zoneReturn(),
+          },
+        ])
   const spendData = async (spender: Address, maxInput: bigint, spenderData: Hex) =>
     encodeAbiParameters(spendDataType, [
       {
@@ -229,30 +253,43 @@ export async function routerFlows(
         zoneReturn: { ...(await zoneReturn()), maxDepositFee: depositFee },
       },
     ])
-  const cardData = (
+  const cardData = async (
     token: Address,
     amount: bigint,
     vault: Address,
     maxShares: bigint,
     label: string,
+    noChange = false,
   ) =>
-    spendData(
-      program.program,
-      vault === zeroAddress ? amount : maxShares,
-      encodeAbiParameters(cardSpendType, [
-        {
-          program: program.program,
-          token,
-          amount,
-          destination: program.settlement,
-          destinationHint: 0n,
-          vault,
-          fromVault: vault === zeroAddress ? 0n : amount,
-          maxShares,
-          ref: ref(label),
-        },
-      ]),
-    )
+    t.endpoints
+      ? {
+          to: t.endpoints.card,
+          data: await t.endpoints.instruction({
+            input: vault === zeroAddress ? token : earn.earnShare,
+            amount: (vault === zeroAddress ? amount : maxShares) + (noChange ? 0n : change),
+            payment: amount,
+            ref: ref(label),
+            feeCap: noChange ? 0n : depositFee,
+            change: noChange ? 0n : change,
+          }),
+        }
+      : spendData(
+          program.program,
+          vault === zeroAddress ? amount : maxShares,
+          encodeAbiParameters(cardSpendType, [
+            {
+              program: program.program,
+              token,
+              amount,
+              destination: program.settlement,
+              destinationHint: 0n,
+              vault,
+              fromVault: vault === zeroAddress ? 0n : amount,
+              maxShares,
+              ref: ref(label),
+            },
+          ]),
+        )
   const sendData = (
     to: Address,
     token: Address,
@@ -283,9 +320,10 @@ export async function routerFlows(
   async function withdraw(
     token: Address,
     amount: bigint,
-    data: Hex,
+    call: Hex | { to: Address; data: Hex },
     flow: string,
   ): Promise<Settlement> {
+    const { to: gateway, data } = typeof call === 'string' ? { to: r.router, data: call } : call
     const fee = await userZone.readContract({
       address: outbox,
       abi: outboxAbi,
@@ -294,53 +332,29 @@ export async function routerFlows(
     })
     const fromBlock = await l1Public.getBlockNumber()
     const request = await userZone.sendTransactionSync({
-      calls: [
+      calls: withdrawalCalls(
         {
-          to: token,
-          data: encodeFunctionData({
-            abi: erc20Abi,
-            functionName: 'approve',
-            args: [outbox, amount + fee],
-          }),
+          token,
+          to: gateway,
+          amount,
+          callbackGas: CALLBACK_GAS,
+          fallbackRecipient: cardholder.address,
+          data,
         },
-        {
-          to: outbox,
-          data: encodeFunctionData({
-            abi: outboxAbi,
-            functionName: 'requestWithdrawal',
-            args: [token, r.router, amount, zeroHash, CALLBACK_GAS, cardholder.address, data, '0x'],
-          }),
-        },
-      ],
+        fee,
+        typeof call === 'string' ? 'legacy' : true,
+      ),
       feeToken: pathUsd,
     })
     assert(request.status === 'success', `${flow}: the Zone accepted the withdrawal request`)
-    const withdrawal = withdrawalRequested(request)
-    const { senderTag } = withdrawal
-    const [processed] = await waitFor(
-      `${flow}: the portal processing the withdrawal`,
-      () =>
-        l1Public.getContractEvents({
-          address: t.zone.portal,
-          abi: portalEventsAbi,
-          eventName: 'WithdrawalProcessed',
-          args: { to: r.router, senderTag },
-          fromBlock,
-        }),
-      (found) => found.length > 0,
-      250,
+    const { receipt, ok, logs } = await withdrawalSettlement(
+      l1Public,
+      t.zone.portal,
+      request,
+      fromBlock,
+      'observe',
     )
-    const receipt = await l1Public.getTransactionReceipt({ hash: processed!.transactionHash })
-    const settlement: Settlement = {
-      ok: processed!.args.callbackSuccess === true,
-      fee,
-      logs: withdrawalLogs(
-        receipt.logs,
-        t.zone.portal,
-        withdrawal,
-        processed!.args.callbackSuccess === true,
-      ),
-    }
+    const settlement: Settlement = { gateway, ok, fee, logs }
     if (t.l1.tracesCalls && settlement.ok) {
       const trace = (await l1Public.request({
         method: 'debug_traceTransaction',
@@ -348,7 +362,7 @@ export async function routerFlows(
       } as never)) as CallFrame
       const frame = findCall(
         trace,
-        r.router,
+        gateway,
         toFunctionSelector('onWithdrawalReceived(uint32,address,bytes32,address,uint128,bytes)'),
       )
       if (frame?.gasUsed) settlement.callbackGas = BigInt(frame.gasUsed)
@@ -382,10 +396,12 @@ export async function routerFlows(
       0n,
     )
   const routerEvent = (s: Settlement, eventName: 'EarnDeposit' | 'EarnRedeem' | 'Spent') => {
+    if (t.endpoints && eventName === 'Spent' && s.gateway === t.endpoints.card)
+      return endpointPaid(s.logs, s.gateway, program.clone) as Record<string, bigint | Address>
     const events = parseEventLogs({
       abi: artifact('ZoneRouter').abi,
       eventName,
-      logs: s.logs.filter((log) => isAddressEqual(log.address, r.router)),
+      logs: s.logs.filter((log) => isAddressEqual(log.address, s.gateway)),
     })
     assert(events.length === 1, `one router ${eventName} event in the settlement`)
     return (events[0] as unknown as { args: Record<string, bigint | Address> }).args
@@ -465,7 +481,7 @@ export async function routerFlows(
   await zoneSettles(earn.earnShare, sharesStart + minted - depositFee, 'the EarnShare deposit')
   step(
     18,
-    `Cardholder moved ${usd(funded)} of the private stablecoin and ${usd(minted)} EarnShare into the Zone; every-op router ${r.router}`,
+    `Cardholder moved ${usd(funded)} of the private stablecoin and ${usd(minted)} EarnShare into the Zone; send router ${r.router}`,
   )
 
   // The pool is shared on testnet: the redeem returns about the deposit less a send, and the
@@ -483,7 +499,7 @@ export async function routerFlows(
     const s = await withdraw(
       r.privateAsset,
       amount,
-      await earnData(OP_DEPOSIT, amount, 0n, 'deposit'),
+      await earnData(OP_DEPOSIT, amount, amount, 0n, 'deposit'),
       'Earn deposit',
     )
     assert(s.ok, 'Earn deposit: the router callback succeeded')
@@ -531,7 +547,7 @@ export async function routerFlows(
     const s = await withdraw(
       earn.earnShare,
       shares,
-      await earnData(OP_REDEEM, expected, expected, 'redeem'),
+      await earnData(OP_REDEEM, shares, expected, expected, 'redeem'),
       'Earn redeem',
     )
     assert(s.ok, 'Earn redeem: the router callback succeeded')
@@ -558,7 +574,7 @@ export async function routerFlows(
     )
   }
 
-  // Card spends through the same router: the CardSpender, as its spender, pays through Bridge's clone.
+  // Both gateways pay through the same program clone.
   const spend = 20_000_000n
   {
     const privateBefore = await zoneBalance(r.privateAsset)
@@ -571,15 +587,15 @@ export async function routerFlows(
     assert(s.ok, 'stablecoin card spend: the router callback succeeded')
     const spent = routerEvent(s, 'Spent')
     assert(
-      isAddressEqual(spent.spender as Address, program.program) &&
+      isAddressEqual(spent.spender as Address, paymentTarget(t)) &&
         spent.used === spend &&
         spent.change === change,
-      'stablecoin card spend: the CardSpender used the spend, the router returned the change',
+      'stablecoin card spend: the program used the spend, the router returned the change',
     )
-    const carded = cardSpent(s.logs, program.program, ref('card.stablecoin'), program.clone)
+    const carded = privatePayment(t, s.logs, ref('card.stablecoin'))
     assert(
-      carded.isPrivate && isAddressEqual(carded.payer, r.router),
-      'stablecoin card spend: the CardSpender recorded a private spend paid by the router',
+      carded.isPrivate && isAddressEqual(carded.payer, s.gateway),
+      'stablecoin card spend: the program recorded a private spend paid by the router',
     )
     assert(
       moved(r.privateAsset, program.settlement, s) === spend,
@@ -608,10 +624,10 @@ export async function routerFlows(
     const spent = routerEvent(s, 'Spent')
     const used = spent.used as bigint
     assert(used <= quote, "Earn card spend: burned no more shares than Bridge's quote")
-    const carded = cardSpent(s.logs, program.program, ref('card.earn'), program.clone)
+    const carded = privatePayment(t, s.logs, ref('card.earn'))
     assert(
-      carded.isPrivate && isAddressEqual(carded.payer, r.router) && carded.sharesUsed === used,
-      'Earn card spend: the CardSpender recorded a private spend of the shares the router used',
+      carded.isPrivate && isAddressEqual(carded.payer, s.gateway) && carded.sharesUsed === used,
+      'Earn card spend: the program recorded a private spend of the shares the router used',
     )
     assert(
       moved(earn.asset, program.settlement, s) === spend,
@@ -704,6 +720,43 @@ export async function routerFlows(
     }
   }
 
+  // An explicitly converted payment is a stablecoin payment in the program, not a TS share burn.
+  if (t.endpoints?.extra) {
+    const amount = 3_000_000n
+    const input = (await maxShares(amount)) + change
+    const before = await zoneBalance(earn.earnShare)
+    const id = ref('card.convert')
+    const to = t.endpoints.card
+    const data = await t.endpoints.instruction({
+      input: earn.earnShare,
+      amount: input,
+      payment: amount,
+      ref: id,
+      feeCap: depositFee,
+      change,
+      converted: true,
+    })
+    const s = await withdraw(earn.earnShare, input, { to, data }, 'Card spend, converted Earn')
+    assert(s.ok, 'Converted card payment failed')
+    const payment = endpointPaid(s.logs, to, program.clone)
+    const carded = privatePayment(t, s.logs, id)
+    assert(
+      payment.id === t.endpoints.extra.converted &&
+        payment.used <= input - change &&
+        carded.amount === amount &&
+        carded.sharesUsed === 0n &&
+        moved(earn.asset, r.pool, s) === amount &&
+        moved(r.privateAsset, r.pool, s) === -amount &&
+        moved(r.privateAsset, program.settlement, s) === amount,
+      'Converted payment must settle exactly through the pool and program',
+    )
+    await zoneSettles(
+      earn.earnShare,
+      before - payment.used - s.fee - depositFee,
+      'Converted payment returned share change',
+    )
+  }
+
   // Steps 25 to 27 refund from the program wallet, pause the pool and close the Zone, so they run
   // only where the run holds those keys and owns the pool and Zone.
   if (r.admin) {
@@ -740,7 +793,7 @@ export async function routerFlows(
       const bounced = await withdraw(
         r.privateAsset,
         amount,
-        await earnData(OP_DEPOSIT, amount, 0n, 'paused'),
+        await earnData(OP_DEPOSIT, amount, amount, 0n, 'paused'),
         'Earn deposit, pool paused',
       )
       assert(!bounced.ok, 'paused pool: the Earn deposit callback failed')
@@ -778,6 +831,10 @@ export async function routerFlows(
       for (const account of [cardholder.address, refundRecipient, programWallet.address])
         await admin('setAllowedAccount', [account, true])
       await admin('setGateway', [r.router, true])
+      if (t.endpoints?.extra) {
+        await admin('setGateway', [t.endpoints.extra.gateway, true])
+        await admin('setGateway', [t.endpoints.card, true])
+      }
       await admin('setGatewayMode', [true])
       await admin('setAccessMode', [true])
 
@@ -785,7 +842,7 @@ export async function routerFlows(
       const exact = await withdraw(
         r.privateAsset,
         spend,
-        await cardData(r.privateAsset, spend, zeroAddress, 0n, 'closed.exact'),
+        await cardData(r.privateAsset, spend, zeroAddress, 0n, 'closed.no-change', true),
         'Card spend without change, closed loop',
       )
       assert(!exact.ok, 'closed loop: a spend that returns nothing bounces')
@@ -800,7 +857,7 @@ export async function routerFlows(
       const s = await withdraw(
         r.privateAsset,
         amount,
-        await earnData(OP_DEPOSIT, amount, 0n, 'closed.deposit'),
+        await earnData(OP_DEPOSIT, amount, amount, 0n, 'closed.deposit'),
         'Earn deposit, closed loop',
       )
       assert(s.ok, 'closed loop: an Earn deposit through the registered router settles')

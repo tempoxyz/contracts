@@ -3,12 +3,16 @@ import { configuredRpcTransport, zoneTransport } from '@tempoxyz/contracts/deplo
 import { http, zeroAddress, type Account, type Address, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { createClient, Store } from 'viem/tempo'
+import type { EarnTargets } from '../endpoints/earn.js'
 import type { StablecoinFixture } from '../fixtures/profile-fixture.js'
 import { configuredZoneChain, type E2eEnvironmentDefinition } from './environments.js'
 import { createTimings } from './support/timings.js'
 
 /** A stack E2E runs against, with the disposable stablecoin fixture it was provisioned with, if any. */
-export type E2eStack = EarnStack & { stablecoinFixture?: StablecoinFixture | undefined }
+export type E2eStack = EarnStack & {
+  stablecoinFixture?: StablecoinFixture | undefined
+  endpoints?: EarnTargets
+}
 
 export function createDeploymentPublicClient(
   deployment: Pick<EarnStack, 'network'>,

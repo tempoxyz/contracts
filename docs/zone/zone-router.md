@@ -10,6 +10,8 @@ to a public address, and [card programs](../spend/design.md) through their provi
 production today. `ZoneRouter`'s Earn ops accept its callback data byte for byte and report the same
 views, so Earn clients can move to it.
 
+For the separate T15 design with one L1 receiver per integration, see [Shared Zone endpoints](endpoints.md).
+
 ## Modes
 
 The [profile parser and mode encoder](../../deployments/modules/zone-router/profile.ts) bind a Zone,

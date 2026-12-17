@@ -1,4 +1,5 @@
-import { Addresses } from 'viem/tempo'
+import { withdrawalCalls } from '../../endpoints/interface.js'
+import { Addresses, Abis } from 'viem/tempo'
 import type { E2eActor, E2eZoneContext } from '../../harness/context.js'
 import { E2ePrerequisiteError, TIMEOUT_MS, assert } from '../../harness/support/utils.js'
 
@@ -37,9 +38,31 @@ export async function submitZoneWithdrawal(
   actor: E2eActor,
   parameters: Parameters<
     E2eZoneContext['actors']['user']['zone']['submission']['zone']['requestWithdrawal']
-  >[0],
+  >[0] & { revealOrg?: boolean },
 ) {
-  const hash = await context.actors[actor].zone.submission.zone.requestWithdrawal(parameters)
+  const submission = context.actors[actor].zone.submission
+  let hash
+  if (parameters.revealOrg) {
+    const { to, token, amount, callbackGas, fallbackRecipient, data } = parameters
+    assert(
+      !!to && typeof token === 'string' && !!callbackGas && !!fallbackRecipient && !!data,
+      'Incomplete endpoint withdrawal',
+    )
+    const fee = await submission.readContract({
+      address: Addresses.zoneOutbox,
+      abi: Abis.zoneOutbox,
+      functionName: 'calculateWithdrawalFee',
+      args: [callbackGas],
+    })
+    hash = await submission.sendTransaction({
+      gas: parameters.gas,
+      feeToken: parameters.feeToken,
+      maxFeePerGas: parameters.maxFeePerGas,
+      maxPriorityFeePerGas: parameters.maxPriorityFeePerGas,
+      nonce: parameters.nonce,
+      calls: withdrawalCalls({ to, token, amount, callbackGas, fallbackRecipient, data }, fee),
+    })
+  } else hash = await submission.zone.requestWithdrawal(parameters)
   const receipt = await context.zoneProofClient.waitForTransactionReceipt({
     hash,
     timeout: TIMEOUT_MS,

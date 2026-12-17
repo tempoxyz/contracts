@@ -15,6 +15,7 @@ import {
 } from 'viem'
 import { Abis, Addresses } from 'viem/tempo'
 import {
+  indexedBounce,
   assertRouterReceipt,
   callbackBounce,
   portalDeposit,
@@ -214,6 +215,22 @@ describe('processedCallbackBounce', () => {
     expect(() => processedCallbackBounce({ ...options, recipient: sender })).toThrow(
       'different recipient',
     )
+  })
+  it('matches the indexed T15 bounce nonce against the authenticated payload', () => {
+    const processed = (fallbackNonce: bigint) =>
+      processedCallbackBounce({
+        ...options,
+        logs: [
+          event([indexedBounce], 'WithdrawalBounceBackProcessed', Addresses.zoneInbox, {
+            zoneFallbackRecipient: recipient,
+            token,
+            amount: 100n,
+            fallbackNonce,
+          }),
+        ],
+      })
+    expect(processed(8n)).toBe(true)
+    expect(() => processed(9n)).toThrow('different recipient')
   })
   it('keeps dynamic deposit offsets when a regular deposit precedes the callback bounce', () => {
     const regular = parseAbiParameters(

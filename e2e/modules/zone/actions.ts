@@ -1,9 +1,18 @@
 import { performance } from 'node:perf_hooks'
 
-import { getAbiItem, getAddress, type Address, type Hex } from 'viem'
+import {
+  getAbiItem,
+  getAddress,
+  parseEventLogs,
+  isAddressEqual,
+  type Address,
+  type Hex,
+} from 'viem'
 import { getGasPrice, getTransactionCount } from 'viem/actions'
 import { Abis, Actions as TempoActions } from 'viem/tempo'
-import { processedRouterEvent, waitForWithdrawalProcessed } from '@tempoxyz/contracts/tempo/zone'
+import { earnRouterAbi } from '@tempoxyz/contracts/abis'
+import { withdrawalLogs } from '../../harness/support/withdrawal.js'
+import { waitForWithdrawalProcessed } from '@tempoxyz/contracts/tempo/zone'
 import {
   requireE2eZone,
   type E2eActor,
@@ -29,6 +38,7 @@ import {
   previewEarnDeposit,
   previewEarnRedeem,
 } from '../../harness/support/slippage.js'
+import { earnGateway, prepareEarn } from '../../endpoints/earn.js'
 import { ensureZoneReady } from './readiness.js'
 import { submitZoneWithdrawal } from './proof.js'
 import {
@@ -105,7 +115,7 @@ export async function zoneDeposit(context: E2eContext, input: ZoneDepositInput) 
   const leg = await submitDeposit(context, { ...input, funded: true })
   if (!leg.processed.args.callbackSuccess) throw callbackReverted(context, leg.processed)
   context.progress.step('L1', 'router deposit settled', leg.processed.transactionHash)
-  const settled = await routerEvent(context, leg, 'EarnDeposit')
+  const settled = routerEvent(context, leg, 'EarnDeposit')
   const delivery = await routerDelivery(context, leg, {
     token: context.contracts.earnShare,
     gross: settled.args.earnShares,
@@ -133,7 +143,7 @@ export async function zoneDeposit(context: E2eContext, input: ZoneDepositInput) 
     earnShares === delivery.netAmount,
     'EarnShare delivery changed beyond the certified credit',
   )
-  return { earnShares: delivery.netAmount }
+  return { earnShares: delivery.netAmount, hash: settled.args.zoneDepositHash }
 }
 
 export async function zoneDepositExpectBounce(context: E2eContext, input: ZoneDepositInput) {
@@ -154,10 +164,7 @@ export async function zoneDepositExpectBounce(context: E2eContext, input: ZoneDe
   const leg = await submitDeposit(context, { ...input, funded: true })
   assert(!leg.processed.args.callbackSuccess, 'bounded router deposit unexpectedly succeeded')
   context.progress.step('L1', 'router rejected the bounded deposit', leg.processed.transactionHash)
-  const callbackReceipt = await context.l1Public.getTransactionReceipt({
-    hash: leg.processed.transactionHash,
-  })
-  const hash = callbackBounce(callbackReceipt.logs, {
+  const hash = callbackBounce(leg.logs, {
     portal: context.deployment.network.zone.portal,
     fallbackNonce: leg.request.fallbackNonce,
     token: context.assets.alternate,
@@ -195,28 +202,27 @@ export async function zoneDepositExpectBounce(context: E2eContext, input: ZoneDe
 export async function zoneDepositExpectRecipientBounce(
   context: E2eContext,
   input: ZoneDepositInput,
+  claimParked?: (amount: bigint) => Promise<void>,
 ) {
   requireE2eZone(context)
   const { earnShare, earnFees, engine, venue } = context.contracts
   await fundPrivateInput(context, input.amount)
   await fundPrivateFeeBuffer(context)
+  const recovery = await tempoRefundRecipient(context, context.user.address)
   const [recipientEarnBefore, publicRefundBefore, feeEarnBefore, supplyBefore, backingBefore] =
     await Promise.all([
       zoneBalance(context, earnShare, input.recipient),
-      tokenBalance(context, earnShare, context.user.address),
+      tokenBalance(context, earnShare, recovery),
       tokenBalance(context, earnShare, earnFees),
       tokenSupply(context, earnShare),
       tokenBalance(context, venue, engine),
     ])
   const leg = await submitDeposit(context, { ...input, funded: true })
   if (!leg.processed.args.callbackSuccess) throw callbackReverted(context, leg.processed)
-  const depositLog = await routerEvent(context, leg, 'EarnDeposit')
-  const receipt = await context.l1Public.getTransactionReceipt({
-    hash: leg.processed.transactionHash,
-  })
-  const deposit = portalDeposit(receipt.logs, {
+  const depositLog = routerEvent(context, leg, 'EarnDeposit')
+  const deposit = portalDeposit(leg.logs, {
     portal: context.deployment.network.zone.portal,
-    sender: context.contracts.earnRouter,
+    sender: earnGateway(context),
     token: earnShare,
     gross: depositLog.args.earnShares,
     hash: depositLog.args.zoneDepositHash,
@@ -224,13 +230,21 @@ export async function zoneDepositExpectRecipientBounce(
   const refundedEarnShares = await waitForRecipientRefund(context, {
     depositHash: deposit.hash,
     token: earnShare,
-    sender: context.contracts.earnRouter,
-    recipient: context.user.address,
+    sender: earnGateway(context),
+    recipient: recovery,
+    expectParked: !!claimParked,
     netAmount: deposit.netAmount,
     zoneFromBlock: leg.zoneFromBlock,
     l1FromBlock: leg.fromBlock,
   })
-  const publicRefundAfter = await tokenBalance(context, earnShare, context.user.address)
+  if (claimParked) {
+    assert(
+      (await tokenBalance(context, earnShare, recovery)) === publicRefundBefore,
+      'Parked refund was already delivered',
+    )
+    await claimParked(refundedEarnShares)
+  }
+  const publicRefundAfter = await tokenBalance(context, earnShare, recovery)
   assert(
     publicRefundAfter - publicRefundBefore === refundedEarnShares,
     'Public EarnShare balance does not match the attributable fee-net refund',
@@ -256,9 +270,9 @@ export async function zoneDepositExpectRecipientBounce(
   )
   assert(backingAfter > backingBefore, 'successful router deposit added no backing')
   context.progress.step('L1', 'router deposit executed', depositLog.transactionHash)
-  context.progress.step('RETURN', 'EarnShare bounced to the eligible public initiator')
+  context.progress.step('RETURN', 'EarnShare bounced to the public recovery account')
   context.progress.step('CHECK', 'ineligible private recipient received no EarnShare')
-  return { refundedEarnShares }
+  return { refundedEarnShares, hash: deposit.hash }
 }
 
 export async function zoneRedeem(context: E2eContext, input: ZoneRedeemInput) {
@@ -267,22 +281,30 @@ export async function zoneRedeem(context: E2eContext, input: ZoneRedeemInput) {
   if (!input.funded) {
     await fundPrivateFeeBuffer(context, input.owner)
   }
-  const assetAmountMin = minimumOutput(await previewEarnRedeem(context, input.earnShares))
+  const grossPreview = await previewEarnRedeem(context, input.earnShares)
+  const assetAmountMin = minimumOutput(grossPreview)
   const before = await zoneBalance(context, context.assets.alternate, input.recipient)
   const leg = await submitRouterLeg(
     context,
     { owner: input.owner ?? 'user', recipient: input.recipient ?? 'user', funded: true },
     (common) =>
-      TempoActions.earn.privateRedeem.prepare(context.l1Public, {
-        ...common,
-        assetAmountMin,
-        assetToken: context.assets.alternate,
-        shareAmount: input.earnShares,
-      }),
+      context.deployment.endpoints
+        ? prepareEarn(context, common, {
+            deposit: false,
+            amount: input.earnShares,
+            grossPreview,
+            minAssets: assetAmountMin,
+          })
+        : TempoActions.earn.privateRedeem.prepare(context.l1Public, {
+            ...common,
+            assetAmountMin,
+            assetToken: context.assets.alternate,
+            shareAmount: input.earnShares,
+          }),
   )
   if (!leg.processed.args.callbackSuccess) throw callbackReverted(context, leg.processed)
   context.progress.step('L1', 'router redemption settled', leg.processed.transactionHash)
-  const settled = await routerEvent(context, leg, 'EarnRedeem')
+  const settled = routerEvent(context, leg, 'EarnRedeem')
   const delivery = await routerDelivery(context, leg, {
     token: context.assets.alternate,
     gross: settled.args.outputAmount,
@@ -314,18 +336,28 @@ export async function zoneRedeem(context: E2eContext, input: ZoneRedeemInput) {
 async function submitDeposit(context: E2eZoneContext, input: ZoneDepositInput) {
   // The router's pool converts the private asset to vault assets one-to-one.
   const vaultAssetAmountMin = minimumOutput(input.amount)
-  const shareAmountMin = minimumOutput(await previewEarnDeposit(context, vaultAssetAmountMin))
+  const grossPreview = await previewEarnDeposit(
+    context,
+    context.deployment.endpoints ? input.amount : vaultAssetAmountMin,
+  )
   return await submitRouterLeg(
     context,
     { owner: 'user', recipient: input.recipient ?? 'user', funded: input.funded },
     (common) =>
-      TempoActions.earn.privateDeposit.prepare(context.l1Public, {
-        ...common,
-        assetAmount: input.amount,
-        assetToken: context.assets.alternate,
-        shareAmountMin,
-        vaultAssetAmountMin: input.minimumVaultAssetsOverride ?? vaultAssetAmountMin,
-      }),
+      context.deployment.endpoints
+        ? prepareEarn(context, common, {
+            deposit: true,
+            amount: input.amount,
+            grossPreview,
+            minAssets: input.minimumVaultAssetsOverride ?? vaultAssetAmountMin,
+          })
+        : TempoActions.earn.privateDeposit.prepare(context.l1Public, {
+            ...common,
+            assetAmount: input.amount,
+            assetToken: context.assets.alternate,
+            shareAmountMin: minimumOutput(grossPreview),
+            vaultAssetAmountMin: input.minimumVaultAssetsOverride ?? vaultAssetAmountMin,
+          }),
   )
 }
 
@@ -354,7 +386,8 @@ async function submitRouterLeg(
   ) => Promise<TempoActions.earn.privateDeposit.prepare.ReturnValue>,
 ) {
   const owner = context.actors[leg.owner]
-  const { earnRouter, earnVault } = context.contracts
+  const { earnVault } = context.contracts
+  const earnRouter = earnGateway(context)
   const { portal, id: zoneId } = context.deployment.network.zone
   const prepared = await prepare({
     gateway: earnRouter,
@@ -372,6 +405,7 @@ async function submitRouterLeg(
   const receipt = await submitZoneWithdrawal(context, leg.owner, {
     ...prepared,
     ...parameters,
+    revealOrg: !!context.deployment.endpoints,
   })
   const request = sourceWithdrawal(receipt, {
     sender: owner.account.address,
@@ -394,17 +428,21 @@ async function submitRouterLeg(
   const callbackReceipt = await context.l1Public.getTransactionReceipt({
     hash: processed.transactionHash,
   })
-  const privateAsset = await context.l1Public.readContract({
-    address: earnRouter,
-    abi: Abis.earnRouter,
-    functionName: 'privateAsset',
-  })
+  const privateAsset = context.deployment.endpoints
+    ? context.assets.alternate
+    : await context.l1Public.readContract({
+        address: earnRouter,
+        abi: Abis.earnRouter,
+        functionName: 'privateAsset',
+      })
+  const logs = withdrawalLogs(callbackReceipt.logs, portal, request, processed.args.callbackSuccess)
   assertRouterReceipt(
-    callbackReceipt.logs,
+    logs,
     [context.contracts.asset, privateAsset, context.contracts.earnShare],
     earnRouter,
   )
   return {
+    logs,
     actionId: prepared.actionId,
     fromBlock: prepared.fromBlock,
     processed,
@@ -463,16 +501,23 @@ function callbackReverted(context: E2eZoneContext, processed: { transactionHash:
 /** The EarnRouter event the Portal's callback emitted for one leg, scoped to this stack. */
 function routerEvent<const Name extends 'EarnDeposit' | 'EarnRedeem'>(
   context: E2eZoneContext,
-  leg: { actionId: Hex; processed: { transactionHash: Hex } },
+  leg: Awaited<ReturnType<typeof submitRouterLeg>>,
   eventName: Name,
 ) {
-  return processedRouterEvent(context.l1Public, {
-    transactionHash: leg.processed.transactionHash,
-    router: context.contracts.earnRouter,
-    earnVault: context.contracts.earnVault,
-    actionId: leg.actionId,
+  // Other orgs may reuse a reference at the same gateway in the same L1 batch.
+  const events = parseEventLogs({
+    abi: earnRouterAbi,
     eventName,
-  })
+    logs: leg.logs,
+    strict: true,
+  }).filter(
+    (log) =>
+      isAddressEqual(log.address, earnGateway(context)) &&
+      isAddressEqual(log.args.earnVault, context.contracts.earnVault) &&
+      log.args.actionId === leg.actionId,
+  )
+  assert(events.length === 1, `Expected one ${eventName} for this withdrawal`)
+  return events[0]!
 }
 
 async function routerDelivery(
@@ -480,12 +525,9 @@ async function routerDelivery(
   leg: Awaited<ReturnType<typeof submitRouterLeg>>,
   options: { token: Address; gross: bigint; hash: Hex; recipient?: E2eActor },
 ) {
-  const receipt = await context.l1Public.getTransactionReceipt({
-    hash: leg.processed.transactionHash,
-  })
-  const deposit = portalDeposit(receipt.logs, {
+  const deposit = portalDeposit(leg.logs, {
     portal: context.deployment.network.zone.portal,
-    sender: context.contracts.earnRouter,
+    sender: earnGateway(context),
     token: options.token,
     gross: options.gross,
     hash: options.hash,
@@ -493,7 +535,7 @@ async function routerDelivery(
   await waitForDepositDelivery(context, {
     hash: deposit.hash,
     token: options.token,
-    sender: context.contracts.earnRouter,
+    sender: earnGateway(context),
     recipient: context.actors[options.recipient ?? 'user'].account.address,
     amount: deposit.netAmount,
     fromBlock: leg.zoneFromBlock,
@@ -503,7 +545,7 @@ async function routerDelivery(
 
 function routerDeposits(context: E2eZoneContext, fromBlock: bigint) {
   return context.l1Public.getLogs({
-    address: context.contracts.earnRouter,
+    address: earnGateway(context),
     event: depositEvent,
     fromBlock,
     toBlock: 'latest',
@@ -531,7 +573,7 @@ export async function requireSelfRefunds(context: E2eContext, actors: readonly E
   }
 }
 
-/** The acting account's verified Tempo refund recipient; itself unless the Zone enforces admission. */
+/** The fixed route recovery or the acting account's verified Tempo refund recipient. */
 async function tempoRefundRecipient(context: E2eZoneContext, actor: Address) {
   const recipients = await zoneRefundRecipients(context)
   if (!recipients) return actor
