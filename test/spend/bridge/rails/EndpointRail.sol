@@ -54,7 +54,7 @@ abstract contract EndpointRail is TempoPrivateRail {
         ZoneRouter.SpendReturn memory back = _zoneReturnTo(user);
         uint256 change = _returnChange();
         uint128 fee = back.maxDepositFee;
-        Instruction memory o = Instruction(
+        Instruction memory ins = Instruction(
             _routeId,
             actionId,
             uint64(block.timestamp + 60),
@@ -65,8 +65,9 @@ abstract contract EndpointRail is TempoPrivateRail {
             back.encrypted
         );
         uint128 input = uint128((_funding() == Funding.Earn ? maxShares : amount) + change);
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_CHECKER_KEY, BridgeCardEndpoint(gateway).instructionDigest(o, input));
-        return abi.encode(o, abi.encodePacked(r, s, v));
+        (uint8 v, bytes32 r, bytes32 s) =
+            vm.sign(_CHECKER_KEY, BridgeCardEndpoint(gateway).instructionDigest(ins, input));
+        return abi.encode(ins, abi.encodePacked(r, s, v));
     }
 
     function _railDeclineError(Decline reason) internal pure override returns (bytes4) {

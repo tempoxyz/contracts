@@ -39,7 +39,7 @@ Swaps are not part of this proposal. A venue that settles later needs its own de
    recovery account for the output token and ensure someone can reconcile refunds to holders.
    A pool customer ID belongs to the first Portal and org that register it on an endpoint. Org
    numbers are local to a Zone, so the same number on another Portal is another org and needs its
-   own customer ID. One org cannot use up another's pool credit.
+   own customer ID. One org cannot use up another's pool credit. `CustomerBound` records each binding.
    Use a literal L1 recipient, not a TIP-1022 alias, TIP-1094 deposit address or system contract.
    Verify current Portal admission, token eligibility and the ability to claim each output token.
 
@@ -58,7 +58,8 @@ bytes32 exit = earn.registerVault(back, vault, IPropAMMVenue(address(0)), 0, fal
 **One checker per return path.** A receiving org sees the endpoint and token, not the route, so
 every route that returns a token to a Portal shares that path's checker. It is never zero. The
 operator can rotate it at any time. Rotation applies to every route on the path at once, and
-instructions the old checker signed bounce. For a signer set, make the checker an ERC-1271 contract
+instructions the old checker signed bounce. Never reassign a retired checker: its unexpired,
+unused instructions would work again. For a signer set, make the checker an ERC-1271 contract
 and rotate members behind it. The operator role moves in two steps (`transferOperator`, then
 `acceptOperator`); deploy with a multisig or transfer to one before registering production routes.
 Disabling the last route does not erase a receiving org's deposit permissions.
@@ -100,8 +101,8 @@ gets 1.992, provided that covers the bounce reserve. The saving cannot increase 
 [ZoneEndpoint](../../src/zone/endpoints/ZoneEndpoint.sol) authenticates the Messenger, Factory
 registration, current identity enforcement, nonzero disclosed org and input token. It consumes the
 reference, grants exact allowances and checks balance changes. Only the Messenger is admitted at
-rest; during the typed operation the receive policy accepts the route's payout tokens. An existing
-balance cannot stand in for the output. The operator controls new routes and availability, not a
+rest; the receive policy opens only while the product runs, and exact balance checks decide what
+counts. An existing balance cannot stand in for the output. The operator controls new routes and availability, not a
 sweep or an update to an existing ID. Trust the approved dependencies and their administrators:
 checking the engine, pair, oracle, handler and beacon does not attest to arbitrary proxy internals.
 Vault, pool, clone and Portal calls still use exact pulls. Approve those implementations and their
@@ -142,7 +143,8 @@ key, not a live service.
   bounce before retrying. After a successful callback, follow the output deposit hash to private
   credit or public recovery; never repeat the payment on a failed credit. Every settlement emits
   `Settled` with the route ID, reference and deposit hash; the route gives the recovery account.
-  References are unique per route, not per endpoint, so key on the route ID too. Keep a per-holder
+  A reference is single use per route for Earn and per program for cards, across its routes,
+  versions and Portals. Query `isSettled(route, ref)` and key on the route ID too. Keep a per-holder
   ledger keyed by the source request and deposit hash, not amount or recovery address. A parked refund
   is not delivered: reconcile any partial claims against the wallet's token-wide balance.
 - **Exit.** Keep redemption and an admitted, eligible public exit until balances and pending

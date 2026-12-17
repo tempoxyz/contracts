@@ -38,9 +38,8 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     ///         route, so every route returning this token to this Portal shares it. Never zero once set.
     mapping(address portal => mapping(address token => address)) public checker;
     mapping(bytes32 id => Route) private _routes;
-    mapping(bytes32 id => uint64) private _payoutAssets;
     mapping(bytes32 id => bool) public disabled;
-    mapping(bytes32 scope => mapping(bytes32 ref => bool)) public settled;
+    mapping(bytes32 scope => mapping(bytes32 ref => bool)) private _settled;
 
     error Unauthorized();
     error InvalidRoute();
@@ -77,6 +76,11 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         return _routes[id];
     }
 
+    /// @inheritdoc IZoneEndpoint
+    function isSettled(bytes32 id, bytes32 ref) external view returns (bool) {
+        return _settled[_scope(id)][ref];
+    }
+
     /// @notice Nominating the current operator cancels a pending transfer.
     function transferOperator(address next) external onlyOperator {
         if (next == address(0)) revert Unauthorized();
@@ -103,11 +107,9 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         emit CheckerSet(portal, token, checker_);
     }
 
+    /// @notice Never reassign a retired checker: instructions it signed that are unexpired and unused would work again.
     /// @dev Replacing any term, including the product binding, creates a different signed route.
-    function _install(Route calldata r, address intermediate, bytes32 binding, bytes32 version)
-        internal
-        returns (bytes32 id)
-    {
+    function _install(Route calldata r, bytes32 binding, bytes32 version) internal returns (bytes32 id) {
         if (
             r.org == 0 || r.maxInput == 0 || !FACTORY.isZonePortal(r.portal) || !_literalRecipient(r.recovery)
                 || !StdPrecompiles.TIP20_FACTORY.isTIP20(r.input) || !StdPrecompiles.TIP20_FACTORY.isTIP20(r.output)
@@ -115,18 +117,10 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         id = keccak256(abi.encode(block.chainid, address(this), r, binding, version));
         if (_routes[id].portal != address(0) || checker[r.portal][r.output] == address(0)) revert InvalidRoute();
         _routes[id] = r;
-
-        address[] memory tokens = new address[](intermediate == address(0) ? 1 : 2);
-        tokens[0] = r.output;
-        if (intermediate != address(0)) {
-            if (!StdPrecompiles.TIP20_FACTORY.isTIP20(intermediate)) revert InvalidRoute();
-            tokens[1] = intermediate;
-        }
-        _payoutAssets[id] = _whitelist(tokens);
         emit Configured(id, r.portal, r.org);
     }
 
-    /// @notice Stops queued and future callbacks without changing the terms of an outstanding order.
+    /// @notice Stops queued and future callbacks without changing the terms of an outstanding instruction.
     function disable(bytes32 id) external onlyOperator {
         if (_routes[id].portal == address(0) || disabled[id]) revert InvalidRoute();
         disabled[id] = true;
@@ -147,7 +141,7 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         uint128 amount,
         bytes calldata data
     ) external nonReentrant returns (bytes4) {
-        if (msg.sender != ZONE_MESSENGER_ADDRESS || portal == address(0) || FACTORY.zones(zoneId).portal != portal) {
+        if (msg.sender != ZONE_MESSENGER_ADDRESS || FACTORY.zones(zoneId).portal != portal) {
             revert InvalidSource();
         }
         (Instruction memory i, bytes memory signature) = abi.decode(data, (Instruction, bytes));
@@ -163,12 +157,12 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         if (amount == 0 || amount > r.maxInput || i.ref == 0 || i.minNet == 0) revert InvalidInstruction();
 
         bytes32 scope = _scope(i.route);
-        if (settled[scope][i.ref]) revert AlreadySettled();
+        if (_settled[scope][i.ref]) revert AlreadySettled();
         // Signed before the withdrawal, so nothing races the relay. The reference makes it single use.
         if (!SignatureChecker.isValidSignatureNow(checker[portal][r.output], instructionDigest(i, amount), signature)) {
             revert InvalidSignature();
         }
-        settled[scope][i.ref] = true;
+        _settled[scope][i.ref] = true;
         _settle(r, amount, i);
         return IWithdrawalReceiver.onWithdrawalReceived.selector;
     }
@@ -180,13 +174,11 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         uint128 fee = portal.calculateDepositFee();
         if (fee > i.feeCap) revert IncorrectAmount();
 
-        // Only the typed product can be running while the endpoint accepts its payout assets.
-        StdPrecompiles.TIP403_REGISTRY.setReceivePolicy(1, _payoutAssets[i.route], address(0));
+        // Open only while the product runs. Exact balance checks decide what counts.
+        StdPrecompiles.TIP403_REGISTRY.setReceivePolicy(1, 1, address(0));
         uint256 gross = _execute(r, amount, i);
         _close();
-        if (gross > type(uint128).max || gross < uint256(fee) + i.minNet || _balance(r.output) != outputBase + gross) {
-            revert IncorrectAmount();
-        }
+        if (gross > type(uint128).max || gross < uint256(fee) + i.minNet) revert IncorrectAmount();
 
         uint256 beforePortal = ITIP20(r.output).balanceOf(r.portal);
         _approve(r.output, r.portal, gross);
@@ -202,21 +194,19 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         emit Settled(i.route, i.ref, hash, amount, gross);
     }
 
-    /// @dev TIP-1022 aliases and TIP-1094 deposit addresses are not literal L1 recipients.
+    /// @dev TIP-1022 aliases, TIP-1094 deposit addresses and system precompiles (a short prefix followed by
+    ///      zeros, at most a final 1) are not literal L1 recipients.
     function _literalRecipient(address account) internal view returns (bool) {
         return account != address(0) && account != address(this) && account != ZONE_MESSENGER_ADDRESS
             && !FACTORY.isZonePortal(account) && !StdPrecompiles.TIP20_FACTORY.isTIP20(account)
             && !StdPrecompiles.ADDRESS_REGISTRY.isVirtualAddress(account)
-            && bytes9(bytes20(account) << 32) != bytes9(0xfcfcfcfcfcfcfcfcfc);
+            && bytes9(bytes20(account) << 32) != bytes9(0xfcfcfcfcfcfcfcfcfc)
+            && uint160(account) & type(uint120).max > 1;
     }
 
     function _whitelist(address[] memory accounts) private returns (uint64) {
         return StdPrecompiles.TIP403_REGISTRY
             .createPolicyWithAccounts(address(this), ITIP403Registry.PolicyType.WHITELIST, accounts);
-    }
-
-    function _allowPayout(bytes32 id, address token) internal {
-        StdPrecompiles.TIP403_REGISTRY.modifyPolicyWhitelist(_payoutAssets[id], token, true);
     }
 
     function _close() private {

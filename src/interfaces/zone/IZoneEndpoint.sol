@@ -45,6 +45,8 @@ interface IZoneEndpoint is IWithdrawalReceiver {
     function route(bytes32 id) external view returns (Route memory);
     function checker(address portal, address token) external view returns (address);
     function disabled(bytes32 id) external view returns (bool);
+    /// @notice Whether a reference was used on this route's scope: the route itself, or for cards the program.
+    function isSettled(bytes32 route, bytes32 ref) external view returns (bool);
     function disable(bytes32 id) external;
     function setChecker(address portal, address token, address checker) external;
     /// @notice The hash the checker signs: raw ECDSA for an EOA, or ERC-1271 for a contract.

@@ -2,7 +2,6 @@
 pragma solidity ^0.8.36;
 
 import { StdPrecompiles } from "tempo-std/StdPrecompiles.sol";
-import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 
 import { IEarnVault } from "../../interfaces/earn/IEarnVault.sol";
 import { IPropAMMPriceOracle, IPropAMMVenue } from "../../interfaces/external/propamm/IPropAMMVenue.sol";
@@ -27,6 +26,8 @@ abstract contract VaultEndpoint is ZoneEndpoint {
     ///         Org numbers are local to a Zone, so the Portal is part of the owner.
     mapping(address pool => mapping(bytes32 customerId => bytes32 owner)) public customerOwner;
 
+    event CustomerBound(address indexed pool, bytes32 indexed customerId, address indexed portal, uint64 org);
+
     function _vault(IEarnVault target, address share) internal view returns (Vault memory v) {
         v = Vault(target, target.asset(), target.engine());
         if (
@@ -49,9 +50,8 @@ abstract contract VaultEndpoint is ZoneEndpoint {
         if (asset == cash) {
             if (address(pool) != address(0) || customerId != 0) revert InvalidRoute();
         } else {
-            if (address(pool) == address(0) || customerId == 0 || ITIP20(asset).decimals() != ITIP20(cash).decimals()) {
-                revert InvalidRoute();
-            }
+            // TIP-20 decimals are fixed, so par needs no decimal check.
+            if (address(pool) == address(0) || customerId == 0) revert InvalidRoute();
             _direction(pool, asset, cash);
             address oracle = pool.oracle();
             c = Conversion(pool, customerId, oracle, 10 ** uint256(IPropAMMPriceOracle(oracle).decimals()));
@@ -62,8 +62,10 @@ abstract contract VaultEndpoint is ZoneEndpoint {
         if (address(c.pool) == address(0)) return;
         bytes32 owner = keccak256(abi.encode(portal, org));
         bytes32 bound = customerOwner[address(c.pool)][c.customerId];
-        if (bound != 0 && bound != owner) revert InvalidRoute();
+        if (bound == owner) return;
+        if (bound != 0) revert InvalidRoute();
         customerOwner[address(c.pool)][c.customerId] = owner;
+        emit CustomerBound(address(c.pool), c.customerId, portal, org);
     }
 
     function _direction(IPropAMMVenue pool, address from, address to) private view returns (bool) {

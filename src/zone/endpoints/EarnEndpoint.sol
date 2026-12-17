@@ -17,7 +17,8 @@ contract EarnEndpoint is VaultEndpoint {
 
     mapping(bytes32 id => Position) private _positions;
 
-    // Preserve the ZoneRouter settlement interface. The Portal's later credit is a separate outcome.
+    // Preserve the ZoneRouter settlement interface. actionId is the reference, unique only within a
+    // route; join on Settled for the route ID. The Portal's later credit is a separate outcome.
     event EarnDeposit(
         bytes32 indexed actionId,
         address indexed earnVault,
@@ -58,7 +59,7 @@ contract EarnEndpoint is VaultEndpoint {
         Conversion memory c = _conversion(v.asset, cash, pool, customerId);
         _bindCustomer(c, r.portal, r.org);
         Position memory p = Position(v, c, deposit);
-        id = _install(r, cash == v.asset ? address(0) : v.asset, keccak256(abi.encode(p)), version);
+        id = _install(r, keccak256(abi.encode(p)), version);
         _positions[id] = p;
     }
 
@@ -76,7 +77,7 @@ contract EarnEndpoint is VaultEndpoint {
             out = v.target.deposit(amount, address(this), i.minNet);
             _spent(v.asset, address(v.target));
         } else {
-            // Conversion is exactly at par, so the net cash bound is also the vault-asset bound.
+            // The settlement check enforces minNet plus the fee. Conversion is at par, so this is a floor.
             _approve(share, address(v.target), amount);
             out = v.target.redeem(amount, address(this), i.minNet);
             _spent(share, address(v.target));
@@ -86,7 +87,6 @@ contract EarnEndpoint is VaultEndpoint {
             }
         }
         if (convert && _balance(v.asset) != base) revert IncorrectAmount();
-        _checkVault(v, share);
     }
 
     function _record(Route memory r, uint128 amount, Instruction memory i, uint256 gross, bytes32 hash)

@@ -37,13 +37,24 @@ contract EndpointConfigTest is EndpointFixture {
         _invalidMarket(r, market);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         transport.disable("unknown");
+        transport.disable(buy);
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        transport.disable(buy);
     }
 
     function test_recoveryMustBeAPublicRecipient() public {
         Route memory r = _route(first, address(usd), address(unit));
         address deposit = address(bytes20(hex"00000001fcfcfcfcfcfcfcfcfc00000000000001"));
-        address[6] memory invalid =
-            [address(0), address(transport), address(second), address(usd), ZONE_MESSENGER_ADDRESS, deposit];
+        address[8] memory invalid = [
+            address(0),
+            address(transport),
+            address(second),
+            address(usd),
+            ZONE_MESSENGER_ADDRESS,
+            deposit,
+            0x403c000000000000000000000000000000000000,
+            0xCcCCCCcC00000000000000000000000000000001
+        ];
         for (uint256 i; i < invalid.length; ++i) {
             r.recovery = invalid[i];
             _invalidMarket(r, market);

@@ -18,7 +18,7 @@ import { IBridgeSpenderClone, IBridgeSpenderFactory } from "./interfaces/IBridge
 /// @dev The endpoint, not an account or a CardSpender, is the clone's payer. The checker signs each payment.
 contract BridgeCardEndpoint is VaultEndpoint {
     struct Program {
-        bytes32 id;
+        bytes32 spenderId;
         address destination;
         address token;
         address clone;
@@ -76,8 +76,7 @@ contract BridgeCardEndpoint is VaultEndpoint {
         if (p.vault.asset == token || r.input == token) revert InvalidRoute();
         p.conversion = _conversion(p.vault.asset, token, pool, customerId);
         _bindCustomer(p.conversion, r.portal, r.org);
-        id = _installProgram(r, p, programId, destination, token, version);
-        _allowPayout(id, token);
+        return _installProgram(r, p, programId, destination, token, version);
     }
 
     function _installProgram(
@@ -90,7 +89,7 @@ contract BridgeCardEndpoint is VaultEndpoint {
     ) private returns (bytes32 id) {
         if (r.input != r.output || !StdPrecompiles.TIP20_FACTORY.isTIP20(token) || !_literalRecipient(destination)) revert InvalidRoute();
 
-        p.id = programId;
+        p.spenderId = programId;
         p.token = token;
         p.destination = destination;
         p.clone = LibClone.predictDeterministicAddressERC1967BeaconProxy(address(factory), programId, address(factory));
@@ -103,17 +102,16 @@ contract BridgeCardEndpoint is VaultEndpoint {
             revert InvalidRoute();
         }
         _checkProgram(p, r.input);
-        address intermediate = address(p.conversion.pool) == address(0) ? address(0) : p.vault.asset;
-        id = _install(r, intermediate, keccak256(abi.encode(p)), version);
+        id = _install(r, keccak256(abi.encode(p)), version);
         _programs[id] = p;
     }
 
     function _checkProgram(Program memory p, address input) private view {
         if (
-            factory.paused() || factory.getSpenderAddress(p.id) != p.clone
+            factory.paused() || factory.getSpenderAddress(p.spenderId) != p.clone
                 || factory.getSpenderHandlerWithCheckedPermissions("TS", p.clone) != p.handler
                 || IBeacon(address(factory)).implementation() != p.delegator
-                || !factory.isAuthorizedDestination(p.id, p.destination)
+                || !factory.isAuthorizedDestination(p.spenderId, p.destination)
         ) revert InvalidRoute();
         if (address(p.vault.target) != address(0)) {
             _checkVault(p.vault, input);
@@ -129,7 +127,7 @@ contract BridgeCardEndpoint is VaultEndpoint {
 
     /// @dev An authorization stays consumed across funding modes, route versions, orgs and Portals.
     function _scope(bytes32 id) internal view override returns (bytes32) {
-        return _programs[id].id;
+        return _programs[id].spenderId;
     }
 
     function _execute(Route memory r, uint128 amount, Instruction memory i) internal override returns (uint256) {
@@ -141,7 +139,7 @@ contract BridgeCardEndpoint is VaultEndpoint {
         uint256 cap = amount - reserve;
         bool shares = address(p.vault.target) != address(0);
         uint256 cost = shares ? p.vault.target.previewWithdraw(i.payment) : i.payment;
-        if (cost == 0 || cost > cap) revert IncorrectAmount();
+        if (cost > cap) revert IncorrectAmount();
 
         uint256 beforeInput = _balance(r.input);
         uint256 beforeClone = ITIP20(r.input).balanceOf(p.clone);
@@ -151,10 +149,10 @@ contract BridgeCardEndpoint is VaultEndpoint {
         } else {
             _pay(p, r.input, i, cost, shares);
         }
-        _checkProgram(p, r.input);
+        // Exact approvals bound a share debit by cost; a stable debit must equal the payment.
         uint256 used = beforeInput - _balance(r.input);
         if (
-            used == 0 || (shares ? used > cost : used != i.payment) || ITIP20(r.input).balanceOf(p.clone) != beforeClone
+            used == 0 || (!shares && used != i.payment) || ITIP20(r.input).balanceOf(p.clone) != beforeClone
                 || ITIP20(p.token).balanceOf(p.destination) != beforePayee + i.payment
         ) revert IncorrectAmount();
         return amount - used;
@@ -175,12 +173,12 @@ contract BridgeCardEndpoint is VaultEndpoint {
         ) revert IncorrectAmount();
         _convert(p.conversion, p.vault.asset, p.token, i.payment, i.ref);
         _pay(p, p.token, i, i.payment, false);
-        if (_balance(p.token) != beforeToken || _balance(p.vault.asset) != beforeAsset) revert IncorrectAmount();
+        if (_balance(p.token) != beforeToken) revert IncorrectAmount();
     }
 
     function _pay(Program memory p, address input, Instruction memory i, uint256 cost, bool shares) private {
         Spend memory s = Spend({
-            spenderId: p.id,
+            spenderId: p.spenderId,
             token: p.token,
             amount: i.payment,
             destination: p.destination,

@@ -191,34 +191,34 @@ abstract contract EndpointFixture is TempoEnv {
         );
     }
 
-    function _instruction(bytes32 id, uint128 payment) internal view returns (Instruction memory o) {
-        o.route = id;
-        o.ref = REF;
-        o.expiry = uint64(block.timestamp + 1 hours);
-        o.minNet = 1;
-        o.feeCap = FEE;
-        o.payment = payment;
-        o.encrypted.ciphertext = new bytes(64);
+    function _instruction(bytes32 id, uint128 payment) internal view returns (Instruction memory ins) {
+        ins.route = id;
+        ins.ref = REF;
+        ins.expiry = uint64(block.timestamp + 1 hours);
+        ins.minNet = 1;
+        ins.feeCap = FEE;
+        ins.payment = payment;
+        ins.encrypted.ciphertext = new bytes(64);
     }
 
     /// @dev Callback data with the checker's signature over this instruction and input amount.
-    function _signed(address endpoint, Instruction memory o, uint128 amount) internal view returns (bytes memory) {
-        return _signedBy(checkerKey, endpoint, o, amount);
+    function _signed(address endpoint, Instruction memory ins, uint128 amount) internal view returns (bytes memory) {
+        return _signedBy(checkerKey, endpoint, ins, amount);
     }
 
-    function _signedBy(uint256 key, address endpoint, Instruction memory o, uint128 amount)
+    function _signedBy(uint256 key, address endpoint, Instruction memory ins, uint128 amount)
         internal
         view
         returns (bytes memory)
     {
         // Computed here, not by calling the endpoint, so an expected revert still applies to the relay.
-        bytes32 digest = keccak256(abi.encode(block.chainid, endpoint, amount, o));
+        bytes32 digest = keccak256(abi.encode(block.chainid, endpoint, amount, ins));
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
-        return abi.encode(o, abi.encodePacked(r, s, v));
+        return abi.encode(ins, abi.encodePacked(r, s, v));
     }
 
-    function _deliver(Delivery p, address endpoint, address token, uint128 amount, Instruction memory o) internal {
-        p.relay(endpoint, token, amount, ORG, TAG, _signed(endpoint, o, amount));
+    function _deliver(Delivery p, address endpoint, address token, uint128 amount, Instruction memory ins) internal {
+        p.relay(endpoint, token, amount, ORG, TAG, _signed(endpoint, ins, amount));
     }
 
     /// @dev Inspect the receiver's precise rejection, which relayMessage otherwise wraps in CallbackRejected.
