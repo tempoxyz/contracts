@@ -101,6 +101,10 @@ contract EndpointConfigTest is EndpointFixture {
         Route memory r = _route(first, address(usd), address(usd));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         cards.registerProgram(r, SPENDER_ID, settlement, address(unit), IEarnVault(address(0)), 0);
+        // A card route returns change in its input token, even when the other token's path is checked.
+        r.output = address(unit);
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        cards.registerProgram(r, SPENDER_ID, settlement, address(usd), IEarnVault(address(0)), "other change");
         r.input = r.output = address(earnShare);
         IEarnVault vault = IEarnVault(address(earnVault));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
