@@ -3,7 +3,7 @@ pragma solidity ^0.8.36;
 
 import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 
-import { Order, Route } from "../../../src/interfaces/zone/IZoneEndpoint.sol";
+import { Instruction, Route } from "../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { ZoneEndpoint } from "../../../src/zone/endpoints/ZoneEndpoint.sol";
 
 /// @notice Fill the exact input just sent by the endpoint, returning output to that same endpoint.
@@ -35,9 +35,9 @@ contract TransportHarness is ZoneEndpoint {
         market[id] = venue;
     }
 
-    function _execute(Route memory r, uint128 amount, Order memory o) internal override returns (uint256 out) {
-        if (o.quote != 0) revert InvalidOrder();
-        IExactInputMarket venue = market[o.id];
+    function _execute(Route memory r, uint128 amount, Instruction memory o) internal override returns (uint256 out) {
+        if (o.payment != 0) revert InvalidInstruction();
+        IExactInputMarket venue = market[o.route];
         // Only the literal configured venue may receive the input, including on tokens with redirection.
         ITIP20 token = ITIP20(r.input);
         uint256 before = token.balanceOf(address(venue));
@@ -47,7 +47,10 @@ contract TransportHarness is ZoneEndpoint {
         out = venue.exactInputPrepaid(r.input, r.output, amount, o.minNet, o.ref);
     }
 
-    function _record(Route memory, uint128 amount, Order memory o, uint256 gross, bytes32 hash) internal override {
-        emit Swapped(o.id, o.ref, amount, gross, hash);
+    function _record(Route memory, uint128 amount, Instruction memory o, uint256 gross, bytes32 hash)
+        internal
+        override
+    {
+        emit Swapped(o.route, o.ref, amount, gross, hash);
     }
 }

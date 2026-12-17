@@ -13,7 +13,7 @@ import {
 } from "../../../../src/interfaces/external/tempo/IZone.sol";
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { Order, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
+import { Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { Spend } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpender.sol";
 import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
 import { IBridgeSpenderFactory } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
@@ -28,7 +28,6 @@ import { TempoEnv } from "../harness/TempoEnv.sol";
 contract Delivery {
     uint32 public immutable zone;
     bool public constant isGatewayOpen = true;
-    bool public isAccessEnforced;
     bool public isIdentityEnforced = true;
     uint64 public transient callbackSenderOrg;
     address private transient _target;
@@ -192,22 +191,22 @@ abstract contract EndpointFixture is TempoEnv {
         );
     }
 
-    function _order(bytes32 id, uint128 quote) internal view returns (Order memory o) {
-        o.id = id;
+    function _instruction(bytes32 id, uint128 payment) internal view returns (Instruction memory o) {
+        o.route = id;
         o.ref = REF;
         o.expiry = uint64(block.timestamp + 1 hours);
         o.minNet = 1;
         o.feeCap = FEE;
-        o.quote = quote;
+        o.payment = payment;
         o.encrypted.ciphertext = new bytes(64);
     }
 
-    /// @dev Callback data with the checker's signature over this order and input amount.
-    function _signed(address endpoint, Order memory o, uint128 amount) internal view returns (bytes memory) {
+    /// @dev Callback data with the checker's signature over this instruction and input amount.
+    function _signed(address endpoint, Instruction memory o, uint128 amount) internal view returns (bytes memory) {
         return _signedBy(checkerKey, endpoint, o, amount);
     }
 
-    function _signedBy(uint256 key, address endpoint, Order memory o, uint128 amount)
+    function _signedBy(uint256 key, address endpoint, Instruction memory o, uint128 amount)
         internal
         view
         returns (bytes memory)
@@ -218,7 +217,7 @@ abstract contract EndpointFixture is TempoEnv {
         return abi.encode(o, abi.encodePacked(r, s, v));
     }
 
-    function _deliver(Delivery p, address endpoint, address token, uint128 amount, Order memory o) internal {
+    function _deliver(Delivery p, address endpoint, address token, uint128 amount, Instruction memory o) internal {
         p.relay(endpoint, token, amount, ORG, TAG, _signed(endpoint, o, amount));
     }
 

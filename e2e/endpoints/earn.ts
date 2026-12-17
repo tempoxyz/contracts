@@ -1,4 +1,4 @@
-import { isAddressEqual, maxUint128, parseAbi, type Address, type Hex } from 'viem'
+import { isAddressEqual, maxUint128, parseAbi, zeroHash, type Address, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { Abis, Actions } from 'viem/tempo'
 import { setAccessEligibility } from '@tempoxyz/contracts/deployments/operations'
@@ -15,7 +15,7 @@ import {
 } from '../harness/context.js'
 import { assert } from '../harness/support/utils.js'
 import { localEndpoints } from './local.js'
-import { encodeOrder, randomId } from './interface.js'
+import { encodeInstruction, randomId } from './interface.js'
 
 export type EarnTargets = {
   address: Address
@@ -52,7 +52,7 @@ export async function setupEarn(context: E2eContext, environment: Environment.St
     })
   }
   await local.admit(conversion.pool, address)
-  // A pool customer's credit belongs to one org, so the second org gets its own customer ID.
+  // A pool customer's credit belongs to one org on one Portal, so the second org gets its own ID.
   const bind = (org: bigint, recovery: Address, customerId: Hex) =>
     local.earn(address, earnVault, conversion.pool, customerId, cash, earnShare, org, recovery)
   const routes = {
@@ -173,18 +173,25 @@ export async function prepareEarn(
       isAddressEqual(position.vault.engine, context.contracts.engine) &&
       !!pool &&
       isAddressEqual(position.conversion.pool, pool.pool) &&
-      (actor === 'operator' || position.conversion.customerId === pool.customerId),
+      // Each route's org owns its pool customer. The endpoint refuses one another org registered.
+      position.conversion.customerId !== zeroHash,
     'Earn route does not match this withdrawal',
   )
-  // Conversion fills exactly at par, so a deposit's vault assets always equal its input and the
-  // endpoint has no separate asset bound. Carry an unmeetable asset minimum as an unmeetable share one.
-  const minNet =
-    input.deposit && input.minAssets > input.amount
+  // Conversion fills exactly at par, so the only bound is the net return. A deposit's vault assets
+  // equal its input: carry an unmeetable asset minimum as an unmeetable share one. A redemption's
+  // gross return is its vault assets, so its asset minimum is a net minimum after the fee cap.
+  const preview = minimumPrivateOutput(input.grossPreview, feeCap, reserve)
+  const assetFloor = input.minAssets > feeCap ? input.minAssets - feeCap : 0n
+  const minNet = input.deposit
+    ? input.minAssets > input.amount
       ? maxUint128
-      : minimumPrivateOutput(input.grossPreview, feeCap, reserve)
+      : preview
+    : preview > assetFloor
+      ? preview
+      : assetFloor
   // The fixture's checker is the operator. It signs only after the checks above, before the withdrawal.
-  const data = await encodeOrder(
-    { id, ref: actionId, quote: input.minAssets, minNet, feeCap },
+  const data = await encodeInstruction(
+    { route: id, ref: actionId, payment: 0n, minNet, feeCap },
     encrypted,
     {
       checker: context.operator,
@@ -264,7 +271,8 @@ export async function withSecondZone(
       endpoints.address,
       earnVault,
       pool.pool,
-      pool.customerId,
+      // Org numbers are local to a Zone. This Zone's org 1 is another org and needs its own customer.
+      randomId(),
       cash,
       earnShare,
       1n,

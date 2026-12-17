@@ -23,8 +23,9 @@ abstract contract VaultEndpoint is ZoneEndpoint {
         uint256 par;
     }
 
-    /// @notice A pool customer's credit and limits belong to one org. Its routes may share them; others may not.
-    mapping(address pool => mapping(bytes32 customerId => uint64 org)) public customerOrg;
+    /// @notice A pool customer's credit and limits belong to one org on one Portal: keccak256(portal, org).
+    ///         Org numbers are local to a Zone, so the Portal is part of the owner.
+    mapping(address pool => mapping(bytes32 customerId => bytes32 owner)) public customerOwner;
 
     function _vault(IEarnVault target, address share) internal view returns (Vault memory v) {
         v = Vault(target, target.asset(), target.engine());
@@ -57,11 +58,12 @@ abstract contract VaultEndpoint is ZoneEndpoint {
         }
     }
 
-    function _bindCustomer(Conversion memory c, uint64 org) internal {
+    function _bindCustomer(Conversion memory c, address portal, uint64 org) internal {
         if (address(c.pool) == address(0)) return;
-        uint64 bound = customerOrg[address(c.pool)][c.customerId];
-        if (bound != 0 && bound != org) revert InvalidRoute();
-        customerOrg[address(c.pool)][c.customerId] = org;
+        bytes32 owner = keccak256(abi.encode(portal, org));
+        bytes32 bound = customerOwner[address(c.pool)][c.customerId];
+        if (bound != 0 && bound != owner) revert InvalidRoute();
+        customerOwner[address(c.pool)][c.customerId] = owner;
     }
 
     function _direction(IPropAMMVenue pool, address from, address to) private view returns (bool) {

@@ -13,13 +13,12 @@ import {
     ZONE_FACTORY_ADDRESS,
     ZONE_MESSENGER_ADDRESS
 } from "../../interfaces/external/tempo/IZone.sol";
-import { IZoneEndpoint, Order, Route } from "../../interfaces/zone/IZoneEndpoint.sol";
+import { IZoneEndpoint, Instruction, Route } from "../../interfaces/zone/IZoneEndpoint.sol";
 import { IZonePortalFees } from "../../interfaces/zone/IZonePortalFees.sol";
 
 /// @dev T15 additions. An undisclosed org and an unassigned sender both read as zero.
 interface IOrgPortal is IZonePortal, IZonePortalFees {
     function callbackSenderOrg() external view returns (uint64);
-    function isAccessEnforced() external view returns (bool);
     function isIdentityEnforced() external view returns (bool);
 }
 
@@ -46,7 +45,7 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     error Unauthorized();
     error InvalidRoute();
     error InvalidSource();
-    error InvalidOrder();
+    error InvalidInstruction();
     error InvalidSignature();
     error AlreadySettled();
     error IncorrectAmount();
@@ -94,7 +93,7 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         emit PendingOperatorSet(address(0));
     }
 
-    /// @notice Rotates the signer for every route on this return path. Orders it signed before stop working.
+    /// @notice Rotates the signer for every route on this return path. Instructions it signed before stop working.
     /// @dev Use a contract (ERC-1271) for a signer set. There is no unchecked return path.
     function setChecker(address portal, address token, address checker_) external onlyOperator {
         if (checker_ == address(0) || !FACTORY.isZonePortal(portal) || !StdPrecompiles.TIP20_FACTORY.isTIP20(token)) {
@@ -135,8 +134,8 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     }
 
     /// @inheritdoc IZoneEndpoint
-    function orderDigest(Order memory o, uint128 amount) public view returns (bytes32) {
-        return keccak256(abi.encode(block.chainid, address(this), amount, o));
+    function instructionDigest(Instruction memory i, uint128 amount) public view returns (bytes32) {
+        return keccak256(abi.encode(block.chainid, address(this), amount, i));
     }
 
     /// @inheritdoc IWithdrawalReceiver
@@ -151,68 +150,56 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         if (msg.sender != ZONE_MESSENGER_ADDRESS || portal == address(0) || FACTORY.zones(zoneId).portal != portal) {
             revert InvalidSource();
         }
-        if (data.length > 1024) revert InvalidOrder();
-        (Order memory o, bytes memory signature) = abi.decode(data, (Order, bytes));
-        Route memory r = route(o.id);
-        if (r.portal != portal || r.input != input || disabled[o.id]) revert InvalidRoute();
+        (Instruction memory i, bytes memory signature) = abi.decode(data, (Instruction, bytes));
+        Route memory r = route(i.route);
+        if (r.portal != portal || r.input != input || disabled[i.route]) revert InvalidRoute();
         if (!IOrgPortal(portal).isIdentityEnforced() || IOrgPortal(portal).callbackSenderOrg() != r.org) {
             revert InvalidSource();
         }
         // A signed last delivery time, not a randomness source.
         // forge-lint: disable-next-line(block-timestamp)
-        if (block.timestamp > o.expiry) revert InvalidOrder();
-        if (amount == 0 || amount > r.maxInput || o.ref == 0 || keccak256(abi.encode(o, signature)) != keccak256(data))
-        {
-            revert InvalidOrder();
-        }
+        if (block.timestamp > i.expiry) revert InvalidInstruction();
+        // Every callback returns something, so the holder always names a positive net return.
+        if (amount == 0 || amount > r.maxInput || i.ref == 0 || i.minNet == 0) revert InvalidInstruction();
 
-        bytes32 scope = _scope(o.id);
-        if (settled[scope][o.ref]) revert AlreadySettled();
+        bytes32 scope = _scope(i.route);
+        if (settled[scope][i.ref]) revert AlreadySettled();
         // Signed before the withdrawal, so nothing races the relay. The reference makes it single use.
-        if (!SignatureChecker.isValidSignatureNow(checker[portal][r.output], orderDigest(o, amount), signature)) {
+        if (!SignatureChecker.isValidSignatureNow(checker[portal][r.output], instructionDigest(i, amount), signature)) {
             revert InvalidSignature();
         }
-        settled[scope][o.ref] = true;
-        _settle(r, amount, o);
+        settled[scope][i.ref] = true;
+        _settle(r, amount, i);
         return IWithdrawalReceiver.onWithdrawalReceived.selector;
     }
 
-    function _settle(Route memory r, uint128 amount, Order memory o) private {
+    function _settle(Route memory r, uint128 amount, Instruction memory i) private {
         uint256 inputBase = _balance(r.input) - amount;
         uint256 outputBase = r.input == r.output ? inputBase : _balance(r.output);
         IOrgPortal portal = IOrgPortal(r.portal);
-        bool exact = o.minNet == 0;
-        if (exact && (r.input != r.output || o.feeCap != 0 || portal.isAccessEnforced())) revert InvalidOrder();
-        uint128 fee = exact ? 0 : portal.calculateDepositFee();
-        if (fee > o.feeCap) revert IncorrectAmount();
+        uint128 fee = portal.calculateDepositFee();
+        if (fee > i.feeCap) revert IncorrectAmount();
 
         // Only the typed product can be running while the endpoint accepts its payout assets.
-        StdPrecompiles.TIP403_REGISTRY.setReceivePolicy(1, _payoutAssets[o.id], address(0));
-        uint256 gross = _execute(r, amount, o);
+        StdPrecompiles.TIP403_REGISTRY.setReceivePolicy(1, _payoutAssets[i.route], address(0));
+        uint256 gross = _execute(r, amount, i);
         _close();
-        if (gross > type(uint128).max || gross < uint256(fee) + o.minNet || _balance(r.output) != outputBase + gross) {
+        if (gross > type(uint128).max || gross < uint256(fee) + i.minNet || _balance(r.output) != outputBase + gross) {
             revert IncorrectAmount();
         }
 
-        // Only an exact stable payment on an open Portal may omit the return.
-        if (exact) {
-            if (gross != 0) revert IncorrectAmount();
-            _record(r, amount, o, 0, 0);
-            emit Settled(o.id, o.ref, 0, amount, 0);
-            return;
-        }
         uint256 beforePortal = ITIP20(r.output).balanceOf(r.portal);
         _approve(r.output, r.portal, gross);
         // The Portal also requires the net deposit to cover its live bounce-back reserve.
         // forge-lint: disable-next-line(unsafe-typecast)
-        bytes32 hash = portal.depositEncrypted(r.output, uint128(gross), o.keyIndex, o.encrypted, r.recovery);
+        bytes32 hash = portal.depositEncrypted(r.output, uint128(gross), i.keyIndex, i.encrypted, r.recovery);
         _spent(r.output, r.portal);
         if (
             hash == 0 || _balance(r.input) != inputBase || _balance(r.output) != outputBase
                 || ITIP20(r.output).balanceOf(r.portal) != beforePortal + gross - fee
         ) revert IncorrectAmount();
-        _record(r, amount, o, gross, hash);
-        emit Settled(o.id, o.ref, hash, amount, gross);
+        _record(r, amount, i, gross, hash);
+        emit Settled(i.route, i.ref, hash, amount, gross);
     }
 
     /// @dev TIP-1022 aliases and TIP-1094 deposit addresses are not literal L1 recipients.
@@ -251,6 +238,9 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     function _scope(bytes32 id) internal view virtual returns (bytes32) {
         return id;
     }
-    function _execute(Route memory r, uint128 amount, Order memory o) internal virtual returns (uint256 gross);
-    function _record(Route memory r, uint128 amount, Order memory o, uint256 gross, bytes32 hash) internal virtual;
+    function _execute(Route memory r, uint128 amount, Instruction memory i) internal virtual returns (uint256 gross);
+    /// @dev Product events in addition to Settled.
+    function _record(Route memory r, uint128 amount, Instruction memory i, uint256 gross, bytes32 hash)
+        internal
+        virtual { }
 }

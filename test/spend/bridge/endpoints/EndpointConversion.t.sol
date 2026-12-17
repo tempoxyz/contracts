@@ -4,7 +4,7 @@ pragma solidity ^0.8.36;
 import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { Order, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
+import { Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { IBridgeSpenderClone } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
 import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
 import { EndpointFixture, PayWithRebate } from "./EndpointFixture.sol";
@@ -138,10 +138,12 @@ contract EndpointConversionTest is EndpointFixture {
         IPropAMMVenue pool = _pool();
         bytes32 deposit = _install(pool, true);
         bytes32 redeem = _install(pool, false);
-        _deliver(first, address(earn), address(unit), AMOUNT, _order(deposit, 0));
+        _deliver(first, address(earn), address(unit), AMOUNT, _instruction(deposit, 0));
         uint128 minted = first.net();
         uint128 assets = uint128(earnVault.previewRedeem(minted));
-        _deliver(first, address(earn), address(earnShare), minted, _order(redeem, assets));
+        Instruction memory back = _instruction(redeem, 0);
+        back.minNet = assets - FEE;
+        _deliver(first, address(earn), address(earnShare), minted, back);
         assertEq(first.net(), assets - FEE);
         assertEq(unit.balanceOf(address(first)), 100e6 - AMOUNT + assets - FEE);
         assertEq(usd.balanceOf(address(earn)), 0);
@@ -151,7 +153,7 @@ contract EndpointConversionTest is EndpointFixture {
 
     function test_convertedCardPaysCashAndReturnsShares() public {
         IPropAMMVenue pool = _pool();
-        Order memory o = _order(_card(pool), PAYMENT);
+        Instruction memory o = _instruction(_card(pool), PAYMENT);
         uint256 cost = earnVault.previewWithdraw(PAYMENT);
         vm.expectCall(address(earnShare), abi.encodeCall(ITIP20.approve, (address(earnVault), 0)), 0);
         _deliver(first, address(cards), address(earnShare), AMOUNT, o);
@@ -167,7 +169,7 @@ contract EndpointConversionTest is EndpointFixture {
     }
 
     function test_unusedShareBudgetIsReturnedAndCannotBePulledLater() public {
-        Order memory o = _order(_card(_pool()), PAYMENT);
+        Instruction memory o = _instruction(_card(_pool()), PAYMENT);
         uint256 cost = earnVault.previewWithdraw(PAYMENT);
         vm.mockCall(address(earnVault), abi.encodeCall(earnVault.previewWithdraw, (PAYMENT)), abi.encode(cost + 1));
         _deliver(first, address(cards), address(earnShare), AMOUNT, o);
@@ -176,7 +178,7 @@ contract EndpointConversionTest is EndpointFixture {
     }
 
     function test_convertedPaymentCannotLeaveASurplusInTheOtherCurrency() public {
-        Order memory o = _order(_card(_pool()), PAYMENT);
+        Instruction memory o = _instruction(_card(_pool()), PAYMENT);
         unit.grantRole(ISSUER_ROLE, spender);
         vm.etch(spender, type(PayWithRebate).runtimeCode);
         _rejected();
@@ -192,7 +194,7 @@ contract EndpointConversionTest is EndpointFixture {
 
     function test_vaultMustDeliverExactAssetsAndReportActualCostBeforeConversion() public {
         IPropAMMVenue pool = _pool();
-        Order memory o = _order(_card(pool), PAYMENT);
+        Instruction memory o = _instruction(_card(pool), PAYMENT);
         vm.expectCall(address(pool), abi.encodeWithSelector(pool.swapExactInput.selector), 0);
         _replaceVault(PAYMENT, 0);
         _rejected();
@@ -205,16 +207,20 @@ contract EndpointConversionTest is EndpointFixture {
         _deliver(first, address(cards), address(earnShare), AMOUNT, o);
     }
 
-    function test_redeemMinimumAndReportedOutputMustBothHoldBeforeSelling() public {
+    function test_redeemNetMinimumAndReportedOutputMustBothHold() public {
         IPropAMMVenue pool = _pool();
         bytes32 id = _install(pool, false);
-        vm.expectCall(address(pool), abi.encodeWithSelector(pool.swapExactInput.selector), 0);
+        Instruction memory o = _instruction(id, 0);
         _replaceVault(PAYMENT, PAYMENT);
+        o.minNet = PAYMENT - FEE + 1;
         _rejected();
-        _deliver(first, address(earn), address(earnShare), AMOUNT, _order(id, PAYMENT + 1));
+        _deliver(first, address(earn), address(earnShare), AMOUNT, o);
+        // A report that differs from the assets received is refused before selling.
+        vm.expectCall(address(pool), abi.encodeWithSelector(pool.swapExactInput.selector), 0);
         _replaceVault(PAYMENT + 1, PAYMENT);
+        o.minNet = 1;
         _rejected();
-        _deliver(first, address(earn), address(earnShare), AMOUNT, _order(id, PAYMENT));
+        _deliver(first, address(earn), address(earnShare), AMOUNT, o);
     }
 
     function test_depositCannotLeaveIntermediateAssetsBehind() public {
@@ -223,12 +229,12 @@ contract EndpointConversionTest is EndpointFixture {
         vm.prank(address(first));
         earnShare.transfer(address(earnVault), PAYMENT);
         _rejected();
-        _deliver(first, address(earn), address(unit), AMOUNT, _order(id, 1));
+        _deliver(first, address(earn), address(unit), AMOUNT, _instruction(id, 0));
         assertEq(usd.balanceOf(address(earn)), 0);
     }
 
     function test_convertedCardStillRequiresCurrentVaultAdmission() public {
-        Order memory o = _order(_card(_pool()), PAYMENT);
+        Instruction memory o = _instruction(_card(_pool()), PAYMENT);
         _bridgeGovernorCall(abi.encodePacked("TSUV", uint8(0), address(earnVault)));
         _rejected();
         _deliver(first, address(cards), address(earnShare), AMOUNT, o);
@@ -237,7 +243,7 @@ contract EndpointConversionTest is EndpointFixture {
 
     function test_badFillsCannotPayOrConsumeShares() public {
         IPropAMMVenue pool = _pool();
-        Order memory o = _order(_card(pool), PAYMENT);
+        Instruction memory o = _instruction(_card(pool), PAYMENT);
         uint256 balance = earnShare.balanceOf(address(first));
         vm.expectCall(spender, abi.encodeWithSelector(IBridgeSpenderClone.publicCall.selector), 0);
         for (uint8 fault = 1; fault <= uint8(type(ParityPool.Fault).max); ++fault) {
@@ -249,10 +255,10 @@ contract EndpointConversionTest is EndpointFixture {
         }
     }
 
-    function test_aPoolCustomerBelongsToOneOrg() public {
+    function test_aPoolCustomerBelongsToOneOrgOnOnePortal() public {
         IPropAMMVenue pool = _pool();
         _install(pool, true);
-        assertEq(earn.customerOrg(address(pool), "account"), ORG);
+        assertEq(earn.customerOwner(address(pool), "account"), keccak256(abi.encode(address(first), ORG)));
         // The same org may share it across directions and products.
         _install(pool, false);
         _card(pool);
@@ -266,6 +272,11 @@ contract EndpointConversionTest is EndpointFixture {
         c.org = ORG + 1;
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         cards.registerConvertedProgram(c, SPENDER_ID, settlement, address(unit), vault, pool, "account", 0);
+        // Org numbers are local to a Zone: the same number on another Portal is another org.
+        Route memory other = _route(second, address(unit), address(earnShare));
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        earn.registerVault(other, vault, pool, "account", true, 0);
+        earn.registerVault(other, vault, pool, "second zone account", true, 0);
     }
 
     function test_noImplicitPairOrCustomerAndNoOracleReplacement() public {
@@ -282,7 +293,7 @@ contract EndpointConversionTest is EndpointFixture {
         r.input = address(earnShare);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         earn.registerVault(r, IEarnVault(address(earnVault)), wrong, "account", true, 0);
-        Order memory o = _order(_install(pool, true), 1);
+        Instruction memory o = _instruction(_install(pool, true), 0);
         vm.mockCall(address(pool), abi.encodeCall(pool.oracle, ()), abi.encode(checker));
         vm.expectCall(address(pool), abi.encodeWithSelector(pool.swapExactInput.selector), 0);
         _rejected();

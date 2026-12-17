@@ -3,7 +3,7 @@ pragma solidity ^0.8.36;
 
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { IZoneFactory, ZONE_FACTORY_ADDRESS } from "../../../../src/interfaces/external/tempo/IZone.sol";
-import { Order, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
+import { Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
 import { IOrgPortal, ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
 import { ZoneRouter } from "../../../../src/zone/ZoneRouter.sol";
@@ -40,7 +40,12 @@ abstract contract EndpointRail is TempoPrivateRail {
         return endpoint;
     }
 
-    /// @dev The checker signs the order and the exact withdrawal amount before the request.
+    /// @dev Every endpoint callback returns change to the Zone, even on an open Portal.
+    function _returnChange() internal view override returns (uint256) {
+        return _changeReserve();
+    }
+
+    /// @dev The checker signs the instruction and the exact withdrawal amount before the request.
     function _callback(address user, uint256 amount, bytes32 actionId, uint256 maxShares)
         internal
         override
@@ -48,8 +53,8 @@ abstract contract EndpointRail is TempoPrivateRail {
     {
         ZoneRouter.SpendReturn memory back = _zoneReturnTo(user);
         uint256 change = _returnChange();
-        uint128 fee = change == 0 ? 0 : back.maxDepositFee;
-        Order memory o = Order(
+        uint128 fee = back.maxDepositFee;
+        Instruction memory o = Instruction(
             _routeId,
             actionId,
             uint64(block.timestamp + 60),
@@ -60,7 +65,7 @@ abstract contract EndpointRail is TempoPrivateRail {
             back.encrypted
         );
         uint128 input = uint128((_funding() == Funding.Earn ? maxShares : amount) + change);
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_CHECKER_KEY, BridgeCardEndpoint(gateway).orderDigest(o, input));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_CHECKER_KEY, BridgeCardEndpoint(gateway).instructionDigest(o, input));
         return abi.encode(o, abi.encodePacked(r, s, v));
     }
 

@@ -14,7 +14,7 @@
 // transactions can use Earn or sends after the fixture revokes both Outbox keys.
 //
 // A Zone receipt proves a request, not payment. Measure submission and L1 execution separately,
-// then account for private change. The local T15 tests cover duplicate and forged orders and
+// then account for private change. The local T15 tests cover duplicate and forged instructions and
 // check each refused withdrawal against its actual policy error. Keep the open T14 control.
 //
 // --earn also exercises deposit, redemption, sends, program refunds, pool pause and a closed
@@ -47,7 +47,8 @@ import { orgWithdrawal, withdrawalCalls } from '../../../endpoints/interface.js'
 import {
   cardGateway,
   endpointPaid,
-  paidAbi,
+  settledAbi,
+  type Settled,
   paymentTarget,
   privatePayment,
   requireRevoked,
@@ -317,7 +318,7 @@ async function privateSpend(t: Prepared, run: string) {
 
   async function callback(spendRef: Hex, destination: Address, gateway = cardGateway(t)) {
     if (t.endpoints && gateway === t.endpoints.card)
-      return t.endpoints.order({
+      return t.endpoints.instruction({
         input: pathUsd,
         amount: SPEND + change,
         payment: SPEND,
@@ -396,8 +397,8 @@ async function privateSpend(t: Prepared, run: string) {
     t.endpoints
       ? l1Public.getContractEvents({
           address: t.endpoints.card,
-          abi: paidAbi,
-          eventName: 'Paid',
+          abi: settledAbi(),
+          eventName: 'Settled',
           args: { ref: spendRef },
           fromBlock,
         })
@@ -442,7 +443,7 @@ async function privateSpend(t: Prepared, run: string) {
     'no L1 log or input of the settlement, callback data included, names the cardholder',
   )
   const routed = t.endpoints
-    ? endpointPaid(settlementLogs, t.endpoints.card)
+    ? endpointPaid(settlementLogs, t.endpoints.card, program.clone)
     : routerSpent(settlementLogs, cardGateway(t))
   const carded = privatePayment(t, settlementLogs, spendRef)
   assert(
@@ -570,7 +571,7 @@ async function privateSpend(t: Prepared, run: string) {
   )
 
   if (t.endpoints) {
-    const { card, order } = t.endpoints
+    const { card, instruction } = t.endpoints
     const rawFee = await userZone.readContract({
       address: outbox,
       abi: outboxAbi,
@@ -649,7 +650,7 @@ async function privateSpend(t: Prepared, run: string) {
       'Repeated authorization paid twice',
     )
 
-    // An order not signed by the checker is not a payment. Reconcile both the failed delivery and
+    // An instruction not signed by the checker is not a payment. Reconcile both the failed delivery and
     // the private bounce before retrying the same payment ref with a genuine signature.
     const delayed = ref('late')
     const payment = 4_000_000n
@@ -657,7 +658,7 @@ async function privateSpend(t: Prepared, run: string) {
       requestWithdrawal(
         card,
         payment + change,
-        await order({
+        await instruction({
           input: pathUsd,
           amount: payment + change,
           payment,
@@ -674,7 +675,10 @@ async function privateSpend(t: Prepared, run: string) {
     const fees =
       withdrawalFee + (await zoneTransactionFeeFromChain(bridgeZone, late, cardholder.address))
     await waitFor('forged input returned', balance, (v) => v === opening - fees)
-    assert(!(await settledEvents(delayed, fromBlock)).length, 'A forged order recorded a payment')
+    assert(
+      !(await settledEvents(delayed, fromBlock)).length,
+      'A forged instruction recorded a payment',
+    )
     const retry = await submit(false)
     assert(retry.status === 'success', 'Expected retry after the bounce')
     const paidRetry = await withdrawalSettlement(l1Public, t.zone.portal, retry, fromBlock)
@@ -715,7 +719,7 @@ async function privateSpend(t: Prepared, run: string) {
     await retireKey(userZoneReceipts, cardholder.address, bridgeKey.address)
     step(
       12,
-      'Direct exit, alternate fallback and legacy payment denied; duplicate and forged orders bounced, signed retry paid once, key revoked',
+      'Direct exit, alternate fallback and legacy payment denied; duplicate and forged instructions bounced, signed retry paid once, key revoked',
     )
   } else if (t.disposable) {
     const outsider = privateKeyToAccount(generatePrivateKey()).address
@@ -891,7 +895,7 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
     })
   const spendRef = keccak256(toHex(`zone-e2e.${run}.earn`))
   const callbackData = t.endpoints
-    ? await t.endpoints.order({
+    ? await t.endpoints.instruction({
         input: earn.earnShare,
         amount: input,
         payment: SPEND,
@@ -976,12 +980,13 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
     fromBlock,
   )
   const events = t.endpoints
-    ? parseEventLogs({
-        abi: paidAbi,
-        eventName: 'Paid',
-        args: { ref: spendRef },
-        logs: settlementLogs.filter((log) => isAddressEqual(log.address, t.endpoints!.card)),
-      })
+    ? (
+        parseEventLogs({
+          abi: settledAbi(),
+          eventName: 'Settled',
+          logs: settlementLogs.filter((log) => isAddressEqual(log.address, t.endpoints!.card)),
+        }) as unknown as { args: Settled }[]
+      ).filter((event) => event.args.ref === spendRef)
     : parseEventLogs({
         abi: programAbi,
         eventName: 'InputSpent',
@@ -1002,13 +1007,15 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
     'no L1 log or input of the settlement, callback data included, names the cardholder',
   )
   const debit = events[0]!.args
-  const settled = { inputConsumed: 'used' in debit ? debit.used : debit.inputConsumed }
+  const settled = {
+    inputConsumed: 'output' in debit ? debit.input - debit.output : debit.inputConsumed,
+  }
   assert(
     settled.inputConsumed <= maxShares,
     "the handler burned no more shares than Bridge's quote",
   )
   const routed = t.endpoints
-    ? endpointPaid(settlementLogs, t.endpoints.card)
+    ? endpointPaid(settlementLogs, t.endpoints.card, program.clone)
     : routerSpent(settlementLogs, cardGateway(t))
   assert(
     isAddressEqual(routed.spender, paymentTarget(t)) &&
@@ -1078,9 +1085,9 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
       extra.gateway,
       base.amount,
       {
-        id: extra.redeem,
+        route: extra.redeem,
         ref: keccak256(toHex(run)),
-        quote: 1n,
+        payment: 0n,
         feeCap: depositFee,
         minNet: 1n,
       },

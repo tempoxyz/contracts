@@ -341,8 +341,12 @@ abstract contract TempoPrivateRail is TempoRailBase {
     /// @notice Change a pull carries whenever something comes back: on a closed-loop Zone, which
     ///         requires every callback to deposit back, and on every Earn spend, which returns its
     ///         unused shares. It covers the portal's deposit and bounce-back fees plus one unit.
-    function _returnChange() internal view returns (uint256) {
+    function _returnChange() internal view virtual returns (uint256) {
         if (!zoneClosedLoop && _funding() != Funding.Earn) return 0;
+        return _changeReserve();
+    }
+
+    function _changeReserve() internal view returns (uint256) {
         return uint256(portal.calculateDepositFee()) + portal.calculateBouncebackFee() + 1;
     }
 

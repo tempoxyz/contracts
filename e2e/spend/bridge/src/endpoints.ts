@@ -14,7 +14,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { Actions } from 'viem/tempo'
 import { zoneRouterAbi } from '@tempoxyz/contracts/abis'
 import { portalDeposit } from '../../../modules/zone/delivery.js'
-import { encodeOrder, randomId, type Recipient } from '../../../endpoints/interface.js'
+import { encodeInstruction, randomId, type Recipient } from '../../../endpoints/interface.js'
 import {
   identity,
   localEndpoints,
@@ -22,10 +22,13 @@ import {
   type LocalZone,
 } from '../../../endpoints/local.js'
 import type { EarnTarget, Prepared, Program, RouterFlowsTarget } from './targets.js'
-import { assert, cardSpent, pathUsd, tempoSpendAbi } from './support.js'
+import { artifact, assert, cardSpent, pathUsd, tempoSpendAbi } from './support.js'
+
+/** ZoneEndpoint.Settled, read from the compiled endpoint rather than restated here. */
+export type Settled = { id: Hex; ref: Hex; zoneDepositHash: Hex; input: bigint; output: bigint }
+export const settledAbi = () => artifact('BridgeCardEndpoint').abi
 
 export const paidAbi = parseAbi([
-  'event Paid(bytes32 indexed id, bytes32 indexed ref, address indexed clone, uint256 used, uint256 change, bytes32 zoneDepositHash)',
   'function disabled(bytes32 id) view returns (bool)',
   'function checker(address portal, address token) view returns (address)',
   'function route(bytes32 id) view returns ((address portal,uint64 org,address input,address output,address recovery,uint128 maxInput))',
@@ -58,7 +61,7 @@ export async function setupCards(
   const local = localEndpoints(network, zone, operator, admin)
   const card = await local.deploy('BridgeCardEndpoint', operator.address, program.factory)
   const route = (input: Address) => local.route(1n, input, input, recovery)
-  // The fixture operator is also the payment authority that signs each order.
+  // The fixture operator is also the payment authority that signs each instruction.
   await local.check('BridgeCardEndpoint', card, [
     pathUsd,
     ...(vault ? [vault.earnShare] : []),
@@ -235,20 +238,20 @@ export async function setupCards(
     for (const key of keys) await requireRevoked(client, holder, key)
   }
 
-  // The operator signs orders here as the fixture's payment authority, before each withdrawal.
+  // The operator signs instructions here as the fixture's payment authority, before each withdrawal.
   const sign = (endpoint: Address, amount: bigint) => ({
     checker: operator,
     chainId: network.chainId,
     endpoint,
     amount,
   })
-  /** A signed order for another endpoint of this fixture, such as the Earn gateway. */
+  /** A signed instruction for another endpoint of this fixture, such as the Earn gateway. */
   const encode = (
     endpoint: Address,
     amount: bigint,
-    terms: Parameters<typeof encodeOrder>[0],
+    terms: Parameters<typeof encodeInstruction>[0],
     recipient: Recipient,
-  ) => encodeOrder(terms, recipient, sign(endpoint, amount))
+  ) => encodeInstruction(terms, recipient, sign(endpoint, amount))
   type Funding = {
     id: Hex
     input: Address
@@ -258,7 +261,7 @@ export async function setupCards(
     change: bigint
   }
   const authorized = new Map<Hex, Funding>()
-  async function order(terms: {
+  async function instruction(terms: {
     input: Address
     amount: bigint
     payment: bigint
@@ -267,7 +270,7 @@ export async function setupCards(
     change: bigint
     destination?: Address
     converted?: boolean
-    /** Sign with a key that is not the checker. The endpoint must refuse the order. */
+    /** Sign with a key that is not the checker. The endpoint must refuse the instruction. */
     forged?: boolean
   }) {
     const {
@@ -298,11 +301,11 @@ export async function setupCards(
       portalAddress: zone.portal,
       zoneId: zone.id,
     })
-    const data = await encodeOrder(
+    const data = await encodeInstruction(
       {
-        id: allowed ? id : keccak256(destination),
+        route: allowed ? id : keccak256(destination),
         ref,
-        quote: payment,
+        payment,
         feeCap,
         minNet: change - feeCap,
       },
@@ -335,7 +338,7 @@ export async function setupCards(
     peer,
     shares,
     extra,
-    order,
+    instruction,
     encode,
     enableHolderFlows,
     releaseHolder,
@@ -350,26 +353,25 @@ export function paymentTarget(t: Prepared) {
   return t.endpoints ? t.program.clone : t.program.program
 }
 
-export function endpointPaid(logs: readonly Log[], endpoint: Address) {
+/** The card endpoint's one Settled event: input withdrawn, change returned, and the program's clone. */
+export function endpointPaid(logs: readonly Log[], endpoint: Address, clone: Address) {
   const events = parseEventLogs({
-    abi: paidAbi,
-    eventName: 'Paid',
+    abi: settledAbi(),
+    eventName: 'Settled',
     logs: logs.filter((log) => isAddressEqual(log.address, endpoint)),
   })
-  assert(events.length === 1, 'One endpoint payment')
-  const event = events[0]!.args
-  assert(
-    (event.zoneDepositHash === zeroHash) === (event.change === 0n),
-    'Inconsistent change deposit',
-  )
-  return { ...event, spender: event.clone }
+  assert(events.length === 1, 'One endpoint settlement')
+  const { id, ref, zoneDepositHash, input, output } = (events[0] as unknown as { args: Settled })
+    .args
+  assert(zoneDepositHash !== zeroHash && output > 0n, 'Every card payment returns change')
+  return { id, ref, zoneDepositHash, used: input - output, change: output, clone, spender: clone }
 }
 
 /** On the shared path, reconcile the endpoint's debit against the program clone's own evidence. */
 export function privatePayment(t: Prepared, logs: readonly Log[], ref: Hex) {
   const { program, endpoints } = t
   if (!endpoints) return cardSpent(logs, program.program, ref, program.clone)
-  const paid = endpointPaid(logs, endpoints.card)
+  const paid = endpointPaid(logs, endpoints.card, program.clone)
   const executed = parseEventLogs({
     abi: tempoSpendAbi,
     eventName: 'TempoSpendExecuted',
@@ -401,19 +403,17 @@ export function privatePayment(t: Prepared, logs: readonly Log[], ref: Hex) {
         : e.fromVault === 0n && e.sharesBurned === 0n && (converted || e.fromStable === paid.used)),
     'Program execution does not match the authorized payment',
   )
-  if (paid.change !== 0n) {
-    const deposit = portalDeposit(logs, {
-      portal: t.zone.portal,
-      sender: endpoints.card,
-      token: funding.input,
-      hash: paid.zoneDepositHash,
-      gross: paid.change,
-    })
-    assert(
-      deposit.fee <= funding.feeCap && deposit.netAmount >= funding.change - funding.feeCap,
-      'Private change does not match the authorized return',
-    )
-  } else assert(funding.change === 0n, 'Missing required change')
+  const deposit = portalDeposit(logs, {
+    portal: t.zone.portal,
+    sender: endpoints.card,
+    token: funding.input,
+    hash: paid.zoneDepositHash,
+    gross: paid.change,
+  })
+  assert(
+    deposit.fee <= funding.feeCap && deposit.netAmount >= funding.change - funding.feeCap,
+    'Private change does not match the authorized return',
+  )
   return {
     isPrivate: isAddressEqual(e.from, endpoints.card),
     payer: e.from,

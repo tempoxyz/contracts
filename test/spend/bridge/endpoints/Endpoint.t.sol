@@ -5,7 +5,7 @@ import { ITIP20, ITIP20Token } from "tempo-std/interfaces/ITIP20.sol";
 import { ZONE_MESSENGER_ADDRESS } from "../../../../src/interfaces/external/tempo/IZone.sol";
 import { IERC1271 } from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import { ECDSA } from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
-import { IZoneEndpoint, Order, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
+import { IZoneEndpoint, Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
 import { IExactInputMarket, TransportHarness } from "../../../zone/endpoints/TransportHarness.sol";
 import { EndpointFixture } from "./EndpointFixture.sol";
@@ -54,12 +54,10 @@ contract IdleEndpoint is ZoneEndpoint {
         return _install(r, extra, 0, 0);
     }
 
-    function _execute(Route memory r, uint128 amount, Order memory) internal override returns (uint256) {
+    function _execute(Route memory r, uint128 amount, Instruction memory) internal override returns (uint256) {
         if (r.input != r.output) ITIP20Token(r.output).mint(address(this), amount);
         return amount;
     }
-
-    function _record(Route memory, uint128, Order memory, uint256, bytes32) internal override { }
 }
 
 contract EndpointTest is EndpointFixture, IExactInputMarket {
@@ -70,27 +68,17 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         idle.configure(r, checker);
         unit.grantRole(ISSUER_ROLE, address(idle));
-        Order memory o = _order(idle.configure(r, address(0)), 0);
+        Instruction memory o = _instruction(idle.configure(r, address(0)), 0);
         _rejected();
         _deliver(first, address(idle), address(usd), AMOUNT, o);
         assertEq(usd.balanceOf(address(idle)), 0);
         assertEq(unit.balanceOf(address(first)), 0);
-        r.output = r.input;
-        o.id = idle.configure(r, address(0));
-        o.minNet = o.feeCap = 0;
-        _expectReceiverError(
-            address(idle),
-            address(usd),
-            AMOUNT,
-            _signed(address(idle), o, AMOUNT),
-            ZoneEndpoint.IncorrectAmount.selector
-        );
     }
 
     function test_paymentWithoutADepositHashIsNotASettlement() public {
         first.setMissingHash();
         _rejected();
-        _deliver(first, address(transport), address(usd), AMOUNT, _order(buy, 0));
+        _deliver(first, address(transport), address(usd), AMOUNT, _instruction(buy, 0));
         assertFalse(transport.settled(buy, REF));
         assertEq(usd.balanceOf(address(market)), 0);
     }
@@ -103,27 +91,26 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         transport.onWithdrawalReceived(2, address(first), TAG, address(usd), AMOUNT, "");
     }
 
-    function test_callbackSizeLimitIsInclusiveAndIndependentOfPortalDecoding() public {
-        Order memory o = _order(stable, PAYMENT);
-        uint256 stranger = uint256(keccak256("stranger"));
-        o.encrypted.ciphertext = new bytes(384);
-        bytes memory data = _signedBy(stranger, address(cards), o, AMOUNT);
-        assertEq(data.length, 1024);
-        _expectReceiverError(address(cards), address(usd), AMOUNT, data, ZoneEndpoint.InvalidSignature.selector);
-        o.encrypted.ciphertext = new bytes(385);
-        data = _signed(address(cards), o, AMOUNT);
-        _expectReceiverError(address(cards), address(usd), AMOUNT, data, ZoneEndpoint.InvalidOrder.selector);
-    }
-
     function test_marketIsPrepaidWithoutPullAuthorityOrReentry() public {
         bytes32 id = transport.registerMarket(_route(first, address(usd), address(unit)), this, 0);
         unit.mint(address(this), AMOUNT);
         uint256 before = usd.balanceOf(address(this));
-        _deliver(first, address(transport), address(usd), AMOUNT, _order(id, 0));
+        _deliver(first, address(transport), address(usd), AMOUNT, _instruction(id, 0));
         assertEq(usd.balanceOf(address(this)), before + AMOUNT);
         assertEq(first.net(), AMOUNT - FEE);
         assertFalse(transport.disabled(buy));
         assertEq(usd.allowance(address(transport), address(this)), 0);
+    }
+
+    function test_earnInstructionsCarryNoPayment() public {
+        Instruction memory o = _instruction(entry, 1);
+        _expectReceiverError(
+            address(earn),
+            address(usd),
+            AMOUNT,
+            _signed(address(earn), o, AMOUNT),
+            ZoneEndpoint.InvalidInstruction.selector
+        );
     }
 
     function test_aVaultMustConsumeItsEntireAllowance() public {
@@ -135,7 +122,7 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
             address(earn),
             address(usd),
             AMOUNT,
-            _signed(address(earn), _order(entry, AMOUNT), AMOUNT),
+            _signed(address(earn), _instruction(entry, 0), AMOUNT),
             ZoneEndpoint.UnexpectedAllowance.selector
         );
         assertFalse(earn.settled(entry, REF));
@@ -143,7 +130,7 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
 
     function test_marketMustReceiveTheFullTransferBeforeItCanFill() public {
         bytes memory payment = abi.encodeCall(ITIP20.transfer, (address(market), AMOUNT));
-        bytes memory data = _signed(address(transport), _order(buy, 0), AMOUNT);
+        bytes memory data = _signed(address(transport), _instruction(buy, 0), AMOUNT);
         vm.mockCall(address(usd), payment, abi.encode(true));
         _expectReceiverError(address(transport), address(usd), AMOUNT, data, ZoneEndpoint.IncorrectAmount.selector);
         vm.mockCall(address(usd), payment, abi.encode(false));
@@ -179,13 +166,13 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         other.mint(address(fill), maximum);
         transport.setChecker(address(first), address(other), checker);
         bytes32 id = transport.registerMarket(_route(first, address(usd), address(other)), fill, 0);
-        _deliver(first, address(transport), address(usd), AMOUNT, _order(id, 0));
+        _deliver(first, address(transport), address(usd), AMOUNT, _instruction(id, 0));
         assertEq(first.net(), maximum - FEE);
     }
 
     function test_separatePortalAndDirectionSurviveDepositRetirement() public {
         bytes32 other = _position(second, true, 0);
-        _deliver(first, address(earn), address(usd), AMOUNT, _order(entry, AMOUNT));
+        _deliver(first, address(earn), address(usd), AMOUNT, _instruction(entry, 0));
         uint128 minted = first.net();
         assertGt(minted, 0);
         assertEq(first.recovery(), recovery);
@@ -193,13 +180,13 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         _position(first, true, 0);
         assertNotEq(_position(first, true, "v2"), entry);
-        Order memory old = _order(entry, AMOUNT);
+        Instruction memory old = _instruction(entry, 0);
         old.ref = "stale";
         _rejected();
         _deliver(first, address(earn), address(usd), AMOUNT, old);
-        _deliver(first, address(earn), address(earnShare), minted, _order(exit, 1));
+        _deliver(first, address(earn), address(earnShare), minted, _instruction(exit, 0));
         assertGt(first.net(), 0);
-        _deliver(second, address(earn), address(usd), AMOUNT, _order(other, AMOUNT));
+        _deliver(second, address(earn), address(usd), AMOUNT, _instruction(other, 0));
         assertEq(second.net(), minted);
         assertEq(usd.balanceOf(address(earn)), 0);
         assertEq(earnShare.balanceOf(address(earn)), 0);
@@ -210,7 +197,7 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
     }
 
     function test_authenticateMessengerPortalOrgAndToken() public {
-        bytes memory data = _signed(address(transport), _order(buy, 0), AMOUNT);
+        bytes memory data = _signed(address(transport), _instruction(buy, 0), AMOUNT);
         vm.expectRevert(ZoneEndpoint.InvalidSource.selector);
         transport.onWithdrawalReceived(1, address(first), TAG, address(usd), AMOUNT, data);
         vm.prank(ZONE_MESSENGER_ADDRESS);
@@ -270,13 +257,15 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         assertEq(fresh.route(fresh.registerMarket(r, market, 0)).portal, address(first));
     }
 
-    function test_orderDigestIsTheSpecifiedHash() public view {
-        Order memory o = _order(buy, 0);
-        assertEq(transport.orderDigest(o, AMOUNT), keccak256(abi.encode(block.chainid, address(transport), AMOUNT, o)));
+    function test_instructionDigestIsTheSpecifiedHash() public view {
+        Instruction memory o = _instruction(buy, 0);
+        assertEq(
+            transport.instructionDigest(o, AMOUNT), keccak256(abi.encode(block.chainid, address(transport), AMOUNT, o))
+        );
     }
 
     function test_unsignedForeignOrStaleSignaturesBounce() public {
-        Order memory o = _order(buy, 0);
+        Instruction memory o = _instruction(buy, 0);
         bytes memory unsigned = abi.encode(o, "");
         _expectReceiverError(address(transport), address(usd), AMOUNT, unsigned, ZoneEndpoint.InvalidSignature.selector);
         bytes memory stranger = _signedBy(uint256(keccak256("stranger")), address(transport), o, AMOUNT);
@@ -291,12 +280,12 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         assertFalse(transport.settled(buy, REF));
     }
 
-    function test_signatureCoversEveryOrderField() public {
-        Order memory o = _order(buy, 0);
+    function test_signatureCoversEveryInstructionField() public {
+        Instruction memory o = _instruction(buy, 0);
         bytes memory signature = _signature(o);
-        Order[7] memory changed;
+        Instruction[7] memory changed;
         for (uint256 i; i < changed.length; ++i) {
-            changed[i] = _order(buy, 0);
+            changed[i] = _instruction(buy, 0);
         }
         changed[0].ref = "other";
         changed[1].expiry++;
@@ -318,13 +307,13 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         assertTrue(transport.settled(buy, REF));
     }
 
-    function _signature(Order memory o) private view returns (bytes memory signature) {
-        (, signature) = abi.decode(_signed(address(transport), o, AMOUNT), (Order, bytes));
+    function _signature(Instruction memory o) private view returns (bytes memory signature) {
+        (, signature) = abi.decode(_signed(address(transport), o, AMOUNT), (Instruction, bytes));
     }
 
-    function test_rotatingACheckerStopsItsOutstandingOrdersOnThatPathOnly() public {
+    function test_rotatingACheckerStopsItsOutstandingInstructionsOnThatPathOnly() public {
         (address next, uint256 nextKey) = makeAddrAndKey("next checker");
-        Order memory o = _order(buy, 0);
+        Instruction memory o = _instruction(buy, 0);
         bytes memory old = _signed(address(transport), o, AMOUNT);
         vm.expectEmit(address(transport));
         emit IZoneEndpoint.CheckerSet(address(first), address(unit), next);
@@ -347,7 +336,7 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         SignerSet set = new SignerSet(address(this));
         set.allow(one, true);
         transport.setChecker(address(first), address(unit), address(set));
-        Order memory o = _order(buy, 0);
+        Instruction memory o = _instruction(buy, 0);
         _rejected();
         first.relay(
             address(transport), address(usd), AMOUNT, ORG, TAG, _signedBy(twoKey, address(transport), o, AMOUNT)
@@ -409,9 +398,9 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         bytes32 hash = keccak256(abi.encode(address(unit), gross, recovery));
         vm.expectEmit(address(transport));
         emit IZoneEndpoint.Settled(buy, REF, hash, AMOUNT, gross);
-        _deliver(first, address(transport), address(usd), AMOUNT, _order(buy, 0));
+        _deliver(first, address(transport), address(usd), AMOUNT, _instruction(buy, 0));
         // The same reference on another route is a separate settlement, told apart by its ID.
-        Order memory o = _order(peer, 0);
+        Instruction memory o = _instruction(peer, 0);
         vm.expectEmit(address(transport));
         emit IZoneEndpoint.Settled(peer, REF, hash, AMOUNT, gross);
         first.relay(address(transport), address(usd), AMOUNT, ORG + 1, TAG, _signed(address(transport), o, AMOUNT));
@@ -434,14 +423,19 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         vm.stopPrank();
     }
 
-    function test_noncanonicalExpiredOversizeAndOverCapBounce() public {
-        Order memory o = _order(buy, 0);
-        bytes memory data = _signed(address(transport), o, AMOUNT);
-        assertEq(data.length, 704);
-        _rejected();
-        first.relay(address(transport), address(usd), AMOUNT, ORG, TAG, bytes.concat(data, hex"01"));
-        _rejected();
-        first.relay(address(transport), address(usd), AMOUNT, ORG, TAG, bytes.concat(data, new bytes(321)));
+    function test_zeroNetMinimumExpiredAndOverCapBounce() public {
+        Instruction memory o = _instruction(buy, 0);
+        assertEq(_signed(address(transport), o, AMOUNT).length, 704);
+        // Every callback returns to the Zone, so an instruction must name a positive net return.
+        o.minNet = 0;
+        _expectReceiverError(
+            address(transport),
+            address(usd),
+            AMOUNT,
+            _signed(address(transport), o, AMOUNT),
+            ZoneEndpoint.InvalidInstruction.selector
+        );
+        o.minNet = 1;
         _rejected();
         _deliver(first, address(transport), address(usd), 101e6, o);
         vm.warp(o.expiry + 1);
@@ -450,33 +444,37 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
     }
 
     function test_maxInputAndExpiryAreInclusiveButTheReferenceAndInputCannotBeEmpty() public {
-        Order memory o = _order(buy, 0);
+        Instruction memory o = _instruction(buy, 0);
         _expectReceiverError(
-            address(transport), address(usd), 0, _signed(address(transport), o, 0), ZoneEndpoint.InvalidOrder.selector
+            address(transport),
+            address(usd),
+            0,
+            _signed(address(transport), o, 0),
+            ZoneEndpoint.InvalidInstruction.selector
         );
         o.ref = 0;
         _rejected();
         _deliver(first, address(transport), address(usd), AMOUNT, o);
         o.ref = REF;
-        o.quote = PAYMENT;
+        o.payment = PAYMENT;
         _rejected();
         _deliver(first, address(transport), address(usd), AMOUNT, o);
-        o.quote = 0;
+        o.payment = 0;
         vm.warp(o.expiry);
         _deliver(first, address(transport), address(usd), 100e6, o);
         assertEq(first.net(), 10e6 - FEE);
     }
 
     function test_wrongPortalOrTokenRejectedBeforeUsingAnyBalance() public {
-        bytes memory data = _signed(address(transport), _order(buy, 0), AMOUNT);
+        bytes memory data = _signed(address(transport), _instruction(buy, 0), AMOUNT);
         _expectReceiverError(address(transport), address(earnShare), AMOUNT, data, ZoneEndpoint.InvalidRoute.selector);
         vm.prank(ZONE_MESSENGER_ADDRESS);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         transport.onWithdrawalReceived(2, address(second), TAG, address(usd), AMOUNT, data);
     }
 
-    function test_replacementEngineAssetAndShareStopPendingOrders() public {
-        bytes memory data = _signed(address(earn), _order(entry, 1), AMOUNT);
+    function test_replacementEngineAssetAndShareStopPendingInstructions() public {
+        bytes memory data = _signed(address(earn), _instruction(entry, 0), AMOUNT);
         address v = address(earnVault);
         vm.mockCall(v, abi.encodeCall(earnVault.engine, ()), abi.encode(address(this)));
         _expectReceiverError(address(earn), address(usd), AMOUNT, data, ZoneEndpoint.InvalidRoute.selector);
@@ -498,7 +496,7 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
     }
 
     function test_usesActualNetNotGrossAndRestoresCustody() public {
-        Order memory o = _order(buy, 0);
+        Instruction memory o = _instruction(buy, 0);
         o.minNet = AMOUNT / 10 - FEE + 1;
         _rejected();
         _deliver(first, address(transport), address(usd), AMOUNT, o);
@@ -530,7 +528,7 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         unit.transfer(address(transport), 1e6);
         uint256 beforeAmount = usd.balanceOf(address(first));
         _rejected();
-        _deliver(first, address(transport), address(usd), AMOUNT, _order(id, 0));
+        _deliver(first, address(transport), address(usd), AMOUNT, _instruction(id, 0));
         assertEq(unit.balanceOf(address(transport)), 1e6);
         assertEq(usd.balanceOf(address(first)), beforeAmount);
         assertEq(usd.allowance(address(transport), address(venue_)), 0);

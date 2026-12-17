@@ -2,7 +2,7 @@ import { zoneRouterAbi } from '@tempoxyz/contracts/abis'
 import { zeroAddress, isAddressEqual, parseEventLogs, type Hex } from 'viem'
 import { Abis, Addresses } from 'viem/tempo'
 import { waitForWithdrawalProcessed } from '@tempoxyz/contracts/tempo/zone'
-import { encodeOrder, randomId, withdrawalCalls } from '../../endpoints/interface.js'
+import { encodeInstruction, randomId, withdrawalCalls } from '../../endpoints/interface.js'
 import { withSecondZone } from '../../endpoints/earn.js'
 import { identity, identityAbi } from '../../endpoints/local.js'
 import type { E2eCase } from '../../harness/case.js'
@@ -63,12 +63,16 @@ async function refused(context: E2eZoneContext, id: Hex, amount: bigint, reveal 
     }),
     zoneBalance(context, input),
   ])
-  const data = await encodeOrder({ id, ref, quote: 0n, feeCap, minNet: 1n }, recipient, {
-    checker: context.operator,
-    chainId: context.deployment.network.chainId,
-    endpoint: to,
-    amount,
-  })
+  const data = await encodeInstruction(
+    { route: id, ref, payment: 0n, feeCap, minNet: 1n },
+    recipient,
+    {
+      checker: context.operator,
+      chainId: context.deployment.network.chainId,
+      endpoint: to,
+      amount,
+    },
+  )
   assert((data.length - 2) / 2 === 704, 'Unexpected withdrawal payload size')
   const receipt = await zone.sendTransactionSync({
     calls: withdrawalCalls(
@@ -106,7 +110,7 @@ async function refused(context: E2eZoneContext, id: Hex, amount: bigint, reveal 
   })
   assert(
     !processed.args.callbackSuccess && deposits.length === 0,
-    'Refused order unexpectedly settled',
+    'Refused instruction unexpectedly settled',
   )
   const hash = callbackBounce(logs, {
     portal,

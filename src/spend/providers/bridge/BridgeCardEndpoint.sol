@@ -8,7 +8,7 @@ import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 
 import { IEarnVault } from "../../../interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../../interfaces/external/propamm/IPropAMMVenue.sol";
-import { Order, Route } from "../../../interfaces/zone/IZoneEndpoint.sol";
+import { Instruction, Route } from "../../../interfaces/zone/IZoneEndpoint.sol";
 import { ZoneEndpoint } from "../../../zone/endpoints/ZoneEndpoint.sol";
 import { VaultEndpoint } from "../../../zone/endpoints/VaultEndpoint.sol";
 import { Spend } from "./interfaces/IBridgeSpender.sol";
@@ -30,15 +30,6 @@ contract BridgeCardEndpoint is VaultEndpoint {
 
     IBridgeSpenderFactory public immutable factory;
     mapping(bytes32 id => Program) private _programs;
-
-    event Paid(
-        bytes32 indexed id,
-        bytes32 indexed ref,
-        address indexed clone,
-        uint256 used,
-        uint256 change,
-        bytes32 zoneDepositHash
-    );
 
     constructor(address operator_, IBridgeSpenderFactory factory_) ZoneEndpoint(operator_) {
         if (address(factory_).code.length == 0) revert InvalidRoute();
@@ -84,7 +75,7 @@ contract BridgeCardEndpoint is VaultEndpoint {
         p.vault = _vault(vault, r.input);
         if (p.vault.asset == token || r.input == token) revert InvalidRoute();
         p.conversion = _conversion(p.vault.asset, token, pool, customerId);
-        _bindCustomer(p.conversion, r.org);
+        _bindCustomer(p.conversion, r.portal, r.org);
         id = _installProgram(r, p, programId, destination, token, version);
         _allowPayout(id, token);
     }
@@ -141,70 +132,65 @@ contract BridgeCardEndpoint is VaultEndpoint {
         return _programs[id].id;
     }
 
-    function _execute(Route memory r, uint128 amount, Order memory o) internal override returns (uint256) {
-        Program memory p = _programs[o.id];
+    function _execute(Route memory r, uint128 amount, Instruction memory i) internal override returns (uint256) {
+        Program memory p = _programs[i.route];
         _checkProgram(p, r.input);
         // Reserve the full fee cap, not just today's fee. A cheaper return must not increase buying power.
-        uint256 reserve = uint256(o.minNet) + o.feeCap;
-        if (o.quote == 0 || amount <= reserve) revert IncorrectAmount();
+        uint256 reserve = uint256(i.minNet) + i.feeCap;
+        if (i.payment == 0 || amount <= reserve) revert IncorrectAmount();
         uint256 cap = amount - reserve;
         bool shares = address(p.vault.target) != address(0);
-        if (o.minNet == 0 && (shares || o.quote != amount)) revert InvalidOrder();
-        uint256 cost = shares ? p.vault.target.previewWithdraw(o.quote) : o.quote;
+        uint256 cost = shares ? p.vault.target.previewWithdraw(i.payment) : i.payment;
         if (cost == 0 || cost > cap) revert IncorrectAmount();
 
         uint256 beforeInput = _balance(r.input);
         uint256 beforeClone = ITIP20(r.input).balanceOf(p.clone);
         uint256 beforePayee = ITIP20(p.token).balanceOf(p.destination);
         if (address(p.conversion.pool) != address(0)) {
-            _convertAndPay(p, r.input, o, cost);
+            _convertAndPay(p, r.input, i, cost);
         } else {
-            _pay(p, r.input, o, cost, shares);
+            _pay(p, r.input, i, cost, shares);
         }
         _checkProgram(p, r.input);
         uint256 used = beforeInput - _balance(r.input);
         if (
-            used == 0 || (shares ? used > cost : used != o.quote) || ITIP20(r.input).balanceOf(p.clone) != beforeClone
-                || ITIP20(p.token).balanceOf(p.destination) != beforePayee + o.quote
+            used == 0 || (shares ? used > cost : used != i.payment) || ITIP20(r.input).balanceOf(p.clone) != beforeClone
+                || ITIP20(p.token).balanceOf(p.destination) != beforePayee + i.payment
         ) revert IncorrectAmount();
         return amount - used;
     }
 
-    function _convertAndPay(Program memory p, address share, Order memory o, uint256 cost) private {
+    function _convertAndPay(Program memory p, address share, Instruction memory i, uint256 cost) private {
         uint256 beforeAsset = _balance(p.vault.asset);
         uint256 beforeToken = _balance(p.token);
         uint256 beforeShares = _balance(share);
         IEarnVault vault = p.vault.target;
         _approve(share, address(vault), cost);
-        uint256 used = vault.withdrawExact(o.quote, address(this), cost);
+        uint256 used = vault.withdrawExact(i.payment, address(this), cost);
         if (used < cost) _approve(share, address(vault), 0);
         _spent(share, address(vault));
         if (
             used == 0 || used > cost || _balance(share) != beforeShares - used
-                || _balance(p.vault.asset) != beforeAsset + o.quote
+                || _balance(p.vault.asset) != beforeAsset + i.payment
         ) revert IncorrectAmount();
-        _convert(p.conversion, p.vault.asset, p.token, o.quote, o.ref);
-        _pay(p, p.token, o, o.quote, false);
+        _convert(p.conversion, p.vault.asset, p.token, i.payment, i.ref);
+        _pay(p, p.token, i, i.payment, false);
         if (_balance(p.token) != beforeToken || _balance(p.vault.asset) != beforeAsset) revert IncorrectAmount();
     }
 
-    function _pay(Program memory p, address input, Order memory o, uint256 cost, bool shares) private {
+    function _pay(Program memory p, address input, Instruction memory i, uint256 cost, bool shares) private {
         Spend memory s = Spend({
             spenderId: p.id,
             token: p.token,
-            amount: o.quote,
+            amount: i.payment,
             destination: p.destination,
             vault: shares ? address(p.vault.target) : address(0),
-            fromVault: shares ? o.quote : 0,
+            fromVault: shares ? i.payment : 0,
             maxShares: shares ? cost : 0,
-            ref: o.ref
+            ref: i.ref
         });
         _approve(input, p.clone, cost);
         IBridgeSpenderClone(p.clone).publicCall(abi.encodePacked("TSPS", abi.encode(s)));
         _spent(input, p.clone);
-    }
-
-    function _record(Route memory, uint128 amount, Order memory o, uint256 change, bytes32 hash) internal override {
-        emit Paid(o.id, o.ref, _programs[o.id].clone, amount - change, change, hash);
     }
 }

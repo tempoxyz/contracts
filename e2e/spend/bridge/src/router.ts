@@ -202,6 +202,13 @@ export async function routerFlows(
     }
   }
   // amount is the withdrawal amount the endpoint's checker signs, in the input token.
+  // A redemption returns its vault assets at par, so its asset floor is a net floor after the fee.
+  const netFloor = (op: number, minVaultAssets: bigint, minOutputAmount: bigint) => {
+    const output = minOutputAmount || 1n
+    const assets =
+      op === OP_DEPOSIT || minVaultAssets <= depositFee ? 0n : minVaultAssets - depositFee
+    return output > assets ? output : assets
+  }
   const earnData = async (
     op: number,
     amount: bigint,
@@ -216,10 +223,10 @@ export async function routerFlows(
             t.endpoints.extra.gateway,
             amount,
             {
-              id: op === OP_DEPOSIT ? t.endpoints.extra.deposit : t.endpoints.extra.redeem,
+              route: op === OP_DEPOSIT ? t.endpoints.extra.deposit : t.endpoints.extra.redeem,
               ref: ref(label),
-              quote: op === OP_DEPOSIT ? 0n : minVaultAssets,
-              minNet: minOutputAmount || 1n,
+              payment: 0n,
+              minNet: netFloor(op, minVaultAssets, minOutputAmount),
               feeCap: depositFee,
             },
             await zoneReturn(t.endpoints.extra.gateway),
@@ -252,18 +259,18 @@ export async function routerFlows(
     vault: Address,
     maxShares: bigint,
     label: string,
-    exact = false,
+    noChange = false,
   ) =>
     t.endpoints
       ? {
           to: t.endpoints.card,
-          data: await t.endpoints.order({
+          data: await t.endpoints.instruction({
             input: vault === zeroAddress ? token : earn.earnShare,
-            amount: (vault === zeroAddress ? amount : maxShares) + (exact ? 0n : change),
+            amount: (vault === zeroAddress ? amount : maxShares) + (noChange ? 0n : change),
             payment: amount,
             ref: ref(label),
-            feeCap: exact ? 0n : depositFee,
-            change: exact ? 0n : change,
+            feeCap: noChange ? 0n : depositFee,
+            change: noChange ? 0n : change,
           }),
         }
       : spendData(
@@ -390,7 +397,7 @@ export async function routerFlows(
     )
   const routerEvent = (s: Settlement, eventName: 'EarnDeposit' | 'EarnRedeem' | 'Spent') => {
     if (t.endpoints && eventName === 'Spent' && s.gateway === t.endpoints.card)
-      return endpointPaid(s.logs, s.gateway) as Record<string, bigint | Address>
+      return endpointPaid(s.logs, s.gateway, program.clone) as Record<string, bigint | Address>
     const events = parseEventLogs({
       abi: artifact('ZoneRouter').abi,
       eventName,
@@ -713,26 +720,6 @@ export async function routerFlows(
     }
   }
 
-  // Exact stablecoin payments can omit change before account admission is enforced.
-  if (t.endpoints?.extra) {
-    const label = 'card.exact'
-    const amount = 1_000_000n
-    const before = await zoneBalance(r.privateAsset)
-    const s = await withdraw(
-      r.privateAsset,
-      amount,
-      await cardData(r.privateAsset, amount, zeroAddress, 0n, label, true),
-      'Card spend, exact',
-    )
-    assert(
-      s.ok &&
-        privatePayment(t, s.logs, ref(label)).amount === amount &&
-        moved(r.privateAsset, program.settlement, s) === amount,
-      'Missing exact stablecoin payment',
-    )
-    await zoneSettles(r.privateAsset, before - amount - s.fee, 'Exact payment has no change')
-  }
-
   // An explicitly converted payment is a stablecoin payment in the program, not a TS share burn.
   if (t.endpoints?.extra) {
     const amount = 3_000_000n
@@ -740,7 +727,7 @@ export async function routerFlows(
     const before = await zoneBalance(earn.earnShare)
     const id = ref('card.convert')
     const to = t.endpoints.card
-    const data = await t.endpoints.order({
+    const data = await t.endpoints.instruction({
       input: earn.earnShare,
       amount: input,
       payment: amount,
@@ -751,7 +738,7 @@ export async function routerFlows(
     })
     const s = await withdraw(earn.earnShare, input, { to, data }, 'Card spend, converted Earn')
     assert(s.ok, 'Converted card payment failed')
-    const payment = endpointPaid(s.logs, to)
+    const payment = endpointPaid(s.logs, to, program.clone)
     const carded = privatePayment(t, s.logs, id)
     assert(
       payment.id === t.endpoints.extra.converted &&
@@ -855,7 +842,7 @@ export async function routerFlows(
       const exact = await withdraw(
         r.privateAsset,
         spend,
-        await cardData(r.privateAsset, spend, zeroAddress, 0n, 'closed.exact', true),
+        await cardData(r.privateAsset, spend, zeroAddress, 0n, 'closed.no-change', true),
         'Card spend without change, closed loop',
       )
       assert(!exact.ok, 'closed loop: a spend that returns nothing bounces')

@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
-import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
-
 import { IEarnVault } from "../../interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../interfaces/external/propamm/IPropAMMVenue.sol";
-import { Order, Route } from "../../interfaces/zone/IZoneEndpoint.sol";
+import { Instruction, Route } from "../../interfaces/zone/IZoneEndpoint.sol";
 import { ZoneEndpoint } from "./ZoneEndpoint.sol";
 import { VaultEndpoint } from "./VaultEndpoint.sol";
 
@@ -58,42 +56,46 @@ contract EarnEndpoint is VaultEndpoint {
         Vault memory v = _vault(target, deposit ? r.output : r.input);
         address cash = deposit ? r.input : r.output;
         Conversion memory c = _conversion(v.asset, cash, pool, customerId);
-        _bindCustomer(c, r.org);
+        _bindCustomer(c, r.portal, r.org);
         Position memory p = Position(v, c, deposit);
         id = _install(r, cash == v.asset ? address(0) : v.asset, keccak256(abi.encode(p)), version);
         _positions[id] = p;
     }
 
-    function _execute(Route memory r, uint128 amount, Order memory o) internal override returns (uint256 out) {
-        Position memory p = _positions[o.id];
+    function _execute(Route memory r, uint128 amount, Instruction memory i) internal override returns (uint256 out) {
+        if (i.payment != 0) revert InvalidInstruction();
+        Position memory p = _positions[i.route];
         Vault memory v = p.vault;
         address share = p.deposit ? r.output : r.input;
         _checkVault(v, share);
         bool convert = address(p.conversion.pool) != address(0);
         uint256 base = convert ? _balance(v.asset) : 0;
         if (p.deposit) {
-            if (convert) _convert(p.conversion, r.input, v.asset, amount, o.ref);
+            if (convert) _convert(p.conversion, r.input, v.asset, amount, i.ref);
             _approve(v.asset, address(v.target), amount);
-            out = v.target.deposit(amount, address(this), o.minNet);
+            out = v.target.deposit(amount, address(this), i.minNet);
             _spent(v.asset, address(v.target));
         } else {
+            // Conversion is exactly at par, so the net cash bound is also the vault-asset bound.
             _approve(share, address(v.target), amount);
-            out = v.target.redeem(amount, address(this), Math.max(o.quote, o.minNet));
+            out = v.target.redeem(amount, address(this), i.minNet);
             _spent(share, address(v.target));
-            if (out < o.quote) revert IncorrectAmount();
             if (convert) {
                 if (_balance(v.asset) != base + out) revert IncorrectAmount();
-                _convert(p.conversion, v.asset, r.output, out, o.ref);
+                _convert(p.conversion, v.asset, r.output, out, i.ref);
             }
         }
         if (convert && _balance(v.asset) != base) revert IncorrectAmount();
         _checkVault(v, share);
     }
 
-    function _record(Route memory r, uint128 amount, Order memory o, uint256 gross, bytes32 hash) internal override {
-        Position storage p = _positions[o.id];
+    function _record(Route memory r, uint128 amount, Instruction memory i, uint256 gross, bytes32 hash)
+        internal
+        override
+    {
+        Position storage p = _positions[i.route];
         address vault = address(p.vault.target);
-        if (p.deposit) emit EarnDeposit(o.ref, vault, r.input, amount, amount, gross, hash);
-        else emit EarnRedeem(o.ref, vault, r.output, amount, gross, gross, hash);
+        if (p.deposit) emit EarnDeposit(i.ref, vault, r.input, amount, amount, gross, hash);
+        else emit EarnRedeem(i.ref, vault, r.output, amount, gross, gross, hash);
     }
 }
