@@ -10,11 +10,11 @@ allowBuilds:
   ssh2: false
 
 catalog:
-  '@types/node': ^26.6.11
-  marked: ^18.4.0
-  tsx: ^4.23.15
+  '@types/node': ^26.6.12
+  marked: ^18.4.1
+  tsx: ^4.23.16
   typescript: 7.0.2
-  viem: ^2.58.8
+  viem: ^2.58.13
   vitest: ^5.1.2
   vp: npm:vite-plus@~1.5.1
 
