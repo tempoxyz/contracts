@@ -7,10 +7,10 @@ invariants and accepted risks, and the design pages link here for them.
 
 **Covers**
 
-- `src/spend/**`
+- `src/spend/**`, `src/interfaces/spend/**`
 - `script/spend/**`
 - `src/zone/ZoneRouter.sol` (Spend op), `src/zone/ZoneRouterFactory.sol`,
-  `src/interfaces/zone/ISpender.sol`, `src/zone/spenders/SpenderAuth.sol`
+  `src/zone/spenders/SpenderAuth.sol`, `src/interfaces/zone/**`
 - `vendor/**`, as code the covered contracts trust, not as code this model checks
 
 ## Problem
@@ -64,7 +64,9 @@ events.
 - **Bounded input.** A private spend uses at most the `maxInput` the cardholder's Zone transaction
   set, and the rest goes back to that Zone.
 - **Exact payment.** The destination receives exactly the spend's amount, or the spend reverts.
-- **Immutability.** A program's provider and the routers that may call it never change.
+- **Immutability.** A program fixes its provider and router factory at deployment. Each router fixes
+  its spender list at deployment (`src/spend/CardSpender.sol`: `constructor`,
+  `src/zone/ZoneRouter.sol`: `constructor`).
 - **Provider control.** The provider's contracts alone decide destinations, vaults and pause.
 - **Privacy.** The L1 settlement of a private spend does not name the cardholder.
 
@@ -93,33 +95,37 @@ events.
 
 [Design](../spend/design.md#components) lists the components. This model adds the parts they trust:
 
-| Component                     | Role in this model                                                                          | Code                                                                                                                                                             |
-| :---------------------------- | :------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Program (`CardSpender`)       | Checks spends and input balances. Can retain a seed or stray tokens.                        | `src/spend/CardSpender.sol`: `spend`, `spendFrom`, `_check`, `warm`                                                                                              |
-| `CardFactory`                 | Deploys programs at addresses fixed by ID, provider and router factory. Anyone can call it. | `src/spend/CardFactory.sol`: `deploy`, `predict`                                                                                                                 |
-| Provider contract             | Answers destination, vault and pause questions. Bridge's also names a payout target.        | `src/spend/providers/bridge/BridgeProvider.sol`: `isAuthorizedDestination`, `payoutData`, `src/spend/providers/rain/RainProvider.sol`: `isAuthorizedDestination` |
-| Bridge clone and "TS" handler | The payout target for Bridge programs. Enforces Bridge's destinations, vaults and pause.    | `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_spend`, `vendor/bridge/src/SpenderDelegator.sol`: `publicCall`                                             |
-| `ZoneRouter`                  | Takes one Zone's withdrawals, sends `maxInput` to a listed spender, returns the change.     | `src/zone/ZoneRouter.sol`: `onWithdrawalReceived`, `_handleSpend`                                                                                                |
-| Vendored provider contracts   | Bridge's factory controls clone logic. Rain's beacon owner controls collateral logic.       | `vendor/bridge/src/SpenderFactory.sol`: `implementation`, `_authorizeUpgrade`, `vendor/rain/contracts/RainCollateralBeacon.sol`: `updateImplementation`          |
+| Component                     | Role in this model                                                                                    | Code                                                                                                                                                                                                                                     |
+| :---------------------------- | :---------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Program (`CardSpender`)       | Checks spends and input balances. Can retain a seed or stray tokens.                                  | `src/spend/CardSpender.sol`: `spend`, `spendFrom`, `_check`, `warm`                                                                                                                                                                      |
+| `CardFactory`                 | Deploys programs at addresses fixed by ID, provider and router factory. Anyone can call it.           | `src/spend/CardFactory.sol`: `deploy`, `predict`                                                                                                                                                                                         |
+| Provider contract             | Answers destination, vault and pause questions. Bridge also supplies the payout target and call data. | `src/spend/providers/bridge/BridgeProvider.sol`: `isAuthorizedDestination`, `isAllowedVault`, `paused`, `payoutTarget`, `payoutData`, `src/spend/providers/rain/RainProvider.sol`: `isAuthorizedDestination`, `isAllowedVault`, `paused` |
+| Bridge clone and "TS" handler | The payout target for Bridge programs. Enforces Bridge's destinations, vaults and pause.              | `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_spend`, `vendor/bridge/src/SpenderDelegator.sol`: `publicCall`                                                                                                                     |
+| `ZoneRouter`                  | Takes one Zone's withdrawals, sends `maxInput` to a listed spender and returns any change.            | `src/zone/ZoneRouter.sol`: `onWithdrawalReceived`, `_handleSpend`                                                                                                                                                                        |
+| `ZoneRouterFactory`           | Deploys routers at addresses fixed by mode and records their provenance.                              | `src/zone/ZoneRouterFactory.sol`: `deploy`, `predict`, `isRouter`                                                                                                                                                                        |
+| Zone portal and messenger     | Process withdrawals, deliver callbacks from the source portal and accept encrypted change.            | `vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `processWithdrawals`, `deliverWithdrawal`, `depositEncrypted`, `vendor/tempo-zones/src/runtime/tempo/ZoneMessenger.sol`: `relayMessage`                                           |
+| Vendored provider contracts   | Bridge's factory controls clone logic. Rain's beacon owner controls collateral logic.                 | `vendor/bridge/src/SpenderFactory.sol`: `implementation`, `_authorizeUpgrade`, `vendor/rain/contracts/RainCollateralBeacon.sol`: `updateImplementation`                                                                                  |
 
 ## Actors
 
-| Actor               | Capabilities                                                                                                            | Authority                                                                                                                                                                                       |
-| :------------------ | :---------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Cardholder          | Owns the funds. Grants the provider access keys and can revoke them.                                                    | Tempo's access-key rules, outside this repository                                                                                                                                               |
-| Provider backend    | Holds the keys, sends every spend, pays gas, removes duplicates, sizes the change.                                      | Each key's scope and limit, outside this repository                                                                                                                                             |
-| Bridge admin        | Sets the handler for any prefix, which runs in every clone. Upgrades the factory. Grants governance and pauser.         | `vendor/bridge/src/SpenderFactory.sol`: `setSpenderHandler`, `_authorizeUpgrade`, `initialize`                                                                                                  |
-| Bridge governance   | Adds and removes destinations, allows Earn vaults, enables or gates handlers, unpauses, grants manager.                 | `vendor/bridge/src/SpenderFactory.sol`: `updateSpenderDestination`, `governorCall`, `updateSpenderHandlerStatus`, `unpause`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `governorCall` |
-| Bridge manager      | Creates programs, registers spender IDs on new or existing clones, grants debitor.                                      | `vendor/bridge/src/SpenderFactory.sol`: `createSpender`, `createSpenderWithExistingContract`                                                                                                    |
-| Bridge debitor      | Runs the pull pipeline through a handler that supports it, with a `from` it names. TS refuses it.                       | `vendor/bridge/src/SpenderFactory.sol`: `transferToDestination`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `transferToDestination`                                                    |
-| Rain factory owner  | Creates collateral and changes its controller.                                                                          | `vendor/rain/contracts/RainCollateralFactory.sol`: `createCollateralContract`, `updateController`                                                                                               |
-| Rain beacon owner   | Upgrades every collateral contract using that beacon.                                                                   | `vendor/rain/contracts/RainCollateralBeacon.sol`: `updateImplementation`                                                                                                                        |
-| Earn vault          | Prices and redeems shares for a spend. The provider must allow it.                                                      | `src/spend/CardSpender.sol`: `_redeem`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_withdrawFromEarn`                                                                                 |
-| Zone operator       | Posts batches, processes queued withdrawals and pauses the portal.                                                      | `vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `submitBatch`, `processWithdrawals`, `pause`                                                                                             |
-| Zone admin          | Admits gateways and accounts, sets fees, pauses token deposits, manages pause guardians, pauses and resumes the portal. | `vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `setGateway`, `setAllowedAccount`, `setZoneGasRate`, `setBouncebackGas`, `pauseDeposits`, `setPauseGuardian`, `pause`, `resume`          |
-| Zone pause guardian | Pauses the portal while its pause capability remains active.                                                            | `vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `pause`, `_requireCapabilityActive`                                                                                                      |
-| Any Zone user       | Sends a withdrawal to a router with any callback data.                                                                  | `src/zone/ZoneRouter.sol`: `onWithdrawalReceived`                                                                                                                                               |
-| Any L1 account      | Calls `spend`, `warm` and `warmVault` on a program, `deploy` on both factories, and `warm` on a router.                 | `src/spend/CardSpender.sol`: `spend`, `warm`, `warmVault`, `src/spend/CardFactory.sol`: `deploy`, `src/zone/ZoneRouterFactory.sol`: `deploy`                                                    |
+| Actor                 | Capabilities                                                                                                              | Authority                                                                                                                                                                                                                                      |
+| :-------------------- | :------------------------------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cardholder            | Owns the funds. Grants the provider access keys and can revoke them.                                                      | Tempo's access-key rules, outside this repository                                                                                                                                                                                              |
+| Provider backend      | Holds the keys, sends every spend, pays gas, removes duplicates, sizes the change.                                        | Each key's scope and limit, outside this repository                                                                                                                                                                                            |
+| Bridge admin          | Sets handler implementations by prefix, upgrades the factory and grants governance and pauser roles.                      | `vendor/bridge/src/SpenderFactory.sol`: `setSpenderHandler`, `_authorizeUpgrade`, `initialize`                                                                                                                                                 |
+| Bridge governance     | Manages destinations, vaults, handler status and per-clone permissions. Unpauses the factory and grants the manager role. | `vendor/bridge/src/SpenderFactory.sol`: `updateSpenderDestination`, `governorCall`, `updateSpenderHandlerStatus`, `updateSpenderHandlerAllowlist`, `unpause`, `initialize`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `governorCall` |
+| Bridge pauser         | Pauses the factory.                                                                                                       | `vendor/bridge/src/SpenderFactory.sol`: `pause`                                                                                                                                                                                                |
+| Bridge manager        | Registers spender IDs on new or existing contracts and grants the debitor role.                                           | `vendor/bridge/src/SpenderFactory.sol`: `createSpender`, `createSpenderWithExistingContract`, `initialize`                                                                                                                                     |
+| Bridge debitor        | Runs the pull pipeline through a handler that supports it, with a `from` it names. TS refuses it.                         | `vendor/bridge/src/SpenderFactory.sol`: `transferToDestination`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `transferToDestination`                                                                                                   |
+| Rain factory owner    | Creates collateral and changes its controller.                                                                            | `vendor/rain/contracts/RainCollateralFactory.sol`: `createCollateralContract`, `updateController`                                                                                                                                              |
+| Rain beacon owner     | Upgrades every collateral contract using that beacon.                                                                     | `vendor/rain/contracts/RainCollateralBeacon.sol`: `updateImplementation`                                                                                                                                                                       |
+| Rain controller admin | Liquidates Rain collateral into the treasury.                                                                             | `vendor/rain/contracts/RainCollateralController.sol`: `liquidateAsset`, `_transferToTreasury`                                                                                                                                                  |
+| Earn vault            | Prices and redeems shares for a spend. The provider must allow it.                                                        | `src/spend/CardSpender.sol`: `_redeem`, `_payDirectWithCallback`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_withdrawFromEarn`                                                                                                      |
+| Zone operator         | Posts batches, processes queued withdrawals and pauses the portal.                                                        | `vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `submitBatch`, `processWithdrawals`, `pause`                                                                                                                                            |
+| Zone admin            | Admits gateways and accounts, sets fees, pauses token deposits, manages pause guardians, pauses and resumes the portal.   | `vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `setGateway`, `setAllowedAccount`, `setZoneGasRate`, `setBouncebackGas`, `pauseDeposits`, `setPauseGuardian`, `pause`, `resume`                                                         |
+| Zone pause guardian   | Pauses the portal while its pause capability remains active.                                                              | `vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `pause`, `_requireCapabilityActive`                                                                                                                                                     |
+| Any Zone user         | Supplies the callback data for a withdrawal to a router the Zone permits.                                                 | `vendor/tempo-zones/src/runtime/interfaces/IZone.sol`: `requestWithdrawal`, `vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `deliverWithdrawal`, `vendor/tempo-zones/src/runtime/tempo/ZoneMessenger.sol`: `relayMessage`               |
+| Any L1 account        | Calls `spend`, `warm` and `warmVault` on a program, `deploy` on both factories, and `warm` on a router.                   | `src/spend/CardSpender.sol`: `spend`, `warm`, `warmVault`, `src/spend/CardFactory.sol`: `deploy`, `src/zone/ZoneRouterFactory.sol`: `deploy`, `src/zone/ZoneRouter.sol`: `warm`                                                                |
 
 ## Trust domains and boundaries
 
@@ -128,13 +134,13 @@ events.
 ```mermaid
 flowchart LR
   subgraph T1["Trusted to enforce checks"]
-    CS["Program"]
+    CS["Program and provider adapters"]
     RT["ZoneRouter"]
     FA["CardFactory and ZoneRouterFactory"]
     RN["Zones runtime and access-key limits"]
   end
   subgraph T2["Trusted for some things"]
-    PV["Provider contracts and roles"]
+    PV["External provider contracts and roles"]
     PB["Provider backend"]
     EV["Allowed Earn vaults"]
     ZO["Zone operator, admin and pause guardians"]
@@ -167,7 +173,8 @@ flowchart LR
   CA["Cardholder account"] -->|"approve, spend"| CS
   CS -->|"direct authorization, vault, pause"| PV["Provider contract"]
   CS -->|"payout"| PT["Bridge clone"]
-  CS -->|"withdrawExact"| EV["Earn vault"]
+  CS -->|"withdrawExact or public direct callback"| EV["Earn vault"]
+  PT -->|"withdrawExact"| EV
   CS -->|"amount"| DS["Destination"]
   RT -->|"encrypted change"| PO["Zone portal"]
   PB["Provider backend"] -.->|"change size, dedupe"| RT
@@ -175,36 +182,37 @@ flowchart LR
 
 A solid arrow is a crossing the covered code checks. The dotted one only the provider's backend checks.
 
-| Boundary                     | What happens                                                                                                                                  | Enforced by                                                                                  | Consequences                                                                           |
-| :--------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------- |
-| Messenger to router          | The messenger delivers a withdrawal and its callback.                                                                                         | `CARDSPEND-ROUTER-MESSENGER-ONLY`, `CARDSPEND-ROUTER-SOURCE-ZONE`                            | A forged callback pays out tokens no Zone sent.                                        |
-| Zone user to router          | Any Zone user picks the spender, `maxInput`, the spend and the change return.                                                                 | `CARDSPEND-ROUTER-LISTED-SPENDER`, `CARDSPEND-PRIVATE-MAX-INPUT`                             | An unlisted spender or uncapped input takes the whole withdrawal.                      |
-| Router to program            | The router transfers `maxInput` and calls `spendFrom`.                                                                                        | `CARDSPEND-PRIVATE-ROUTER-ONLY`, `CARDSPEND-PRIVATE-BASELINE`, `CARDSPEND-PRIVATE-ONE-INPUT` | A caller that is not a router spends the program's seed or claims input it never sent. |
-| Cardholder to program        | The cardholder's account approves and calls `spend`.                                                                                          | `CARDSPEND-PAY-PAYER-FUNDS`, `CARDSPEND-PROGRAM-OWN-SPEND`                                   | A spend draws on funds that are not the caller's.                                      |
-| Program to provider contract | Direct spends ask about destination, vault and pause. Payout spends leave these checks to the target (`src/spend/CardSpender.sol`: `_check`). | `CARDSPEND-PROGRAM-DESTINATION`, `CARDSPEND-PROGRAM-VAULT`, `CARDSPEND-PROGRAM-PAUSE`        | A wrong answer pays a destination the provider never meant.                            |
-| Program to payout target     | The program approves the clone and calls it as the payer.                                                                                     | `CARDSPEND-PAYOUT-EXACT-INPUT`, `CARDSPEND-PAY-EXACT-AMOUNT`                                 | A replaced target keeps input or pays short.                                           |
-| Program to vault             | The program redeems shares with `withdrawExactWithCallback` from a vault that reports it, else with `withdrawExact`, as the TS handler does.  | `CARDSPEND-EARN-MAX-SHARES`, `CARDSPEND-EARN-UNUSED-SHARES`                                  | The payer loses more shares than they allowed.                                         |
-| Router to portal             | The router returns the change as an encrypted deposit.                                                                                        | `CARDSPEND-ROUTER-CHANGE-TO-ZONE`, `CARDSPEND-ROUTER-FEE-CAP`                                | Change leaves the Zone or a raised fee eats it.                                        |
-| Vault to provider backend    | `availableBalance` adds the vault's `previewRedeem` quote (`src/spend/CardSpender.sol`: `availableBalance`).                                  | No code checks the quote                                                                     | An overstated value makes the provider approve spends the funds cannot cover.          |
+| Boundary                     | What happens                                                                                                                                                                                                                        | Enforced by                                                                                  | Consequences                                                                           |
+| :--------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------- |
+| Messenger to router          | The messenger delivers a withdrawal and its callback.                                                                                                                                                                               | `CARDSPEND-ROUTER-MESSENGER-ONLY`, `CARDSPEND-ROUTER-SOURCE-ZONE`                            | A forged callback pays out tokens no Zone sent.                                        |
+| Zone user to router          | Any Zone user picks the spender, `maxInput`, the spend and the change return.                                                                                                                                                       | `CARDSPEND-ROUTER-LISTED-SPENDER`, `CARDSPEND-PRIVATE-MAX-INPUT`                             | An unlisted spender or uncapped input takes the whole withdrawal.                      |
+| Router to program            | The router transfers `maxInput` and calls `spendFrom`.                                                                                                                                                                              | `CARDSPEND-PRIVATE-ROUTER-ONLY`, `CARDSPEND-PRIVATE-BASELINE`, `CARDSPEND-PRIVATE-ONE-INPUT` | A caller that is not a router spends the program's seed or claims input it never sent. |
+| Cardholder to program        | The cardholder's account approves and calls `spend`.                                                                                                                                                                                | `CARDSPEND-PAY-PAYER-FUNDS`, `CARDSPEND-PROGRAM-OWN-SPEND`                                   | A spend draws on funds that are not the caller's.                                      |
+| Program to provider contract | Direct spends ask about destination, vault and pause. Payout spends leave these checks to the target (`src/spend/CardSpender.sol`: `_check`).                                                                                       | `CARDSPEND-PROGRAM-DESTINATION`, `CARDSPEND-PROGRAM-VAULT`, `CARDSPEND-PROGRAM-PAUSE`        | A wrong answer pays a destination the provider never meant.                            |
+| Program to payout target     | The program approves the clone and calls it as the payer.                                                                                                                                                                           | `CARDSPEND-PAYOUT-EXACT-INPUT`, `CARDSPEND-PAY-EXACT-AMOUNT`                                 | A replaced target keeps input or pays short.                                           |
+| Program to vault             | The program uses `withdrawExact` except on a direct public spend from a vault that advertises `withdrawExactWithCallback` (`src/spend/CardSpender.sol`: `_payDirect`, `_hasWithdrawCallback`, `_payDirectWithCallback`, `_redeem`). | `CARDSPEND-EARN-MAX-SHARES`, `CARDSPEND-EARN-UNUSED-SHARES`                                  | The payer loses more shares than they allowed.                                         |
+| Payout target to vault       | The TS handler redeems through `withdrawExact` (`src/spend/providers/bridge/SpenderTempoSpend.sol`: `_withdrawFromEarn`).                                                                                                           | `CARDSPEND-PROGRAM-VAULT`, `CARDSPEND-EARN-MAX-SHARES`                                       | The payout can use an unauthorized vault or take too many shares.                      |
+| Router to portal             | The router returns the change as an encrypted deposit.                                                                                                                                                                              | `CARDSPEND-ROUTER-CHANGE-TO-ZONE`, `CARDSPEND-ROUTER-FEE-CAP`                                | Change leaves the Zone or a raised fee eats it.                                        |
+| Vault to balance view        | The program and TS handler add the vault's `previewRedeem` quote to the balance view (`src/spend/CardSpender.sol`: `availableBalance`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `availableBalance`, `_vaultValue`).      | No independent price check                                                                   | An overstated value makes the provider approve spends the funds cannot cover.          |
 
 ### Some dangerous assumptions
 
-| This observation                             | Does not guarantee                                                                                                                                                                         |
-| :------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A `CardSpent`, `InputSpent` or `Spent` event | That a spend was authorized or is not a duplicate. Anyone can emit one with any `ref`.                                                                                                     |
-| The Zone receipt for a withdrawal            | That the spend settles on the L1. It can still bounce.                                                                                                                                     |
-| A program at a `CardFactory` address         | That its provider is legitimate. Anyone can deploy a program over any provider.                                                                                                            |
-| `BridgeProvider` authorizes a destination    | That it is pooled. It ignores `isPrivate`, so privacy rests on Bridge governance.                                                                                                          |
-| The provider's contracts today               | Their behavior tomorrow. Bridge's factory and Rain's collateral beacon are upgradeable.                                                                                                    |
-| The factory is paused                        | That Bridge governance can remove a destination or disallow a vault. Those calls revert while paused (`vendor/bridge/src/SpenderFactory.sol`: `updateSpenderDestination`, `governorCall`). |
+| This observation                             | Does not guarantee                                                                                                                                                                                                              |
+| :------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A `CardSpent`, `InputSpent` or `Spent` event | That a spend was authorized or is not a duplicate. Anyone can emit one with any `ref`.                                                                                                                                          |
+| The Zone receipt for a withdrawal            | That the spend settles on the L1. It can still bounce.                                                                                                                                                                          |
+| A program at a `CardFactory` address         | That its provider is legitimate. Anyone can deploy a program over any provider.                                                                                                                                                 |
+| `BridgeProvider` authorizes a destination    | That it is pooled. The TS handler checks the same destination list for public and private spends (`src/spend/providers/bridge/BridgeProvider.sol`: `payoutData`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_spend`). |
+| The provider's contracts today               | Their behavior tomorrow. Bridge's factory and Rain's collateral beacon are upgradeable.                                                                                                                                         |
+| The factory is paused                        | That Bridge governance can remove a destination or disallow a vault. Those calls revert while paused (`vendor/bridge/src/SpenderFactory.sol`: `updateSpenderDestination`, `governorCall`).                                      |
 
 ## Security invariants
 
 _What must always be true?_
 
-IDs follow the `<SYSTEM>-<AREA>-<NAME>` scheme as `CARDSPEND-<AREA>-<NAME>`. IDs are stable: tests and
-monitors refer to them, so rename one only with every reference. **Enforced at** names the code that
-enforces each invariant, or where it must. It describes the control, not whether it works.
+IDs follow the `<SYSTEM>-<AREA>-<NAME>` scheme as `CARDSPEND-<AREA>-<NAME>`. Keep them stable.
+**Enforced at** names the code that enforces each invariant, or where it must. It describes the
+control, not whether it works.
 
 | Criticality | Meaning                                                                                            |
 | :---------- | :------------------------------------------------------------------------------------------------- |
@@ -214,17 +222,17 @@ enforces each invariant, or where it must. It describes the control, not whether
 
 ### Program
 
-| ID                                  | Assertion                                                                                              | Crit | Enforced at                                                                                                                                                                                                                                             | Impact                                                                      |
-| :---------------------------------- | :----------------------------------------------------------------------------------------------------- | :--- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------------------- |
-| `CARDSPEND-PROGRAM-OWN-SPEND`       | A program pays only a spend that names it.                                                             | 🟡   | `src/spend/CardSpender.sol`: `_check`                                                                                                                                                                                                                   | One program's signed spend pays through another.                            |
-| `CARDSPEND-PROGRAM-FIXED-PROVIDER`  | A program's provider and router factory never change.                                                  | 🔴   | `src/spend/CardSpender.sol`: `constructor`                                                                                                                                                                                                              | Someone swaps the rules under live cardholder keys.                         |
-| `CARDSPEND-PROGRAM-ADDRESS-COMMITS` | A program's address commits to its ID, provider and router factory.                                    | 🟡   | `src/spend/CardFactory.sol`: `predict`, `deploy`                                                                                                                                                                                                        | A program with another provider takes a known address.                      |
-| `CARDSPEND-PROGRAM-DESTINATION`     | A spend pays only a destination its provider authorizes for that payer, token and path.                | 🔴   | `src/spend/CardSpender.sol`: `_check`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_spend`                                                                                                                                                     | Any caller pays any address.                                                |
-| `CARDSPEND-PROGRAM-PAUSE`           | A spend pays nothing while the provider reports paused.                                                | 🟡   | `src/spend/CardSpender.sol`: `_check`, `paused`, `src/spend/providers/bridge/BridgeProvider.sol`: `paused`, `vendor/bridge/src/SpenderDelegator.sol`: `publicCall`                                                                                      | The provider cannot stop spends in an incident.                             |
-| `CARDSPEND-PROGRAM-VAULT`           | A spend redeems only from a vault the provider allows, and only into that vault's asset.               | 🔴   | `src/spend/CardSpender.sol`: `_check`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_spend`                                                                                                                                                     | A vault of the caller's choice decides where value goes.                    |
-| `CARDSPEND-PROGRAM-NOT-SELF`        | A program never pays itself.                                                                           | 🟢   | `src/spend/CardSpender.sol`: `_check`                                                                                                                                                                                                                   | A spend inflates the baseline it measures input against.                    |
-| `CARDSPEND-PRIVATE-NOT-ROUTER`      | A private spend never pays its calling router, including through a virtual alias.                      | 🟡   | `src/spend/CardSpender.sol`: `_check`                                                                                                                                                                                                                   | Redeemed assets stay outside the router's input-token cleanup.              |
-| `CARDSPEND-PROGRAM-NO-OWNER`        | No account can change, pause or sweep a program, its provider contract, the `CardFactory` or a router. | 🔴   | `src/spend/CardSpender.sol`: `constructor`, `src/spend/CardFactory.sol`: `deploy`, `src/spend/providers/rain/RainProvider.sol`: `constructor`, `src/spend/providers/bridge/BridgeProvider.sol`: `constructor`, `src/zone/ZoneRouter.sol`: `constructor` | One key changes the rules or takes the balance of every program it reaches. |
+| ID                                  | Assertion                                                                                                                                  | Crit | Enforced at                                                                                                                                                                                                                                                                                                               | Impact                                                                      |
+| :---------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------- | :--- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------------------- |
+| `CARDSPEND-PROGRAM-OWN-SPEND`       | A program pays only a spend that names it.                                                                                                 | 🟡   | `src/spend/CardSpender.sol`: `_check`                                                                                                                                                                                                                                                                                     | A spend for one program pays through another.                               |
+| `CARDSPEND-PROGRAM-FIXED-PROVIDER`  | A program's provider and router factory never change.                                                                                      | 🔴   | `src/spend/CardSpender.sol`: `constructor`                                                                                                                                                                                                                                                                                | Someone swaps the rules under live cardholder keys.                         |
+| `CARDSPEND-PROGRAM-ADDRESS-COMMITS` | A program's address commits to its ID, provider and router factory.                                                                        | 🟡   | `src/spend/CardFactory.sol`: `predict`, `deploy`                                                                                                                                                                                                                                                                          | A program with another provider takes a known address.                      |
+| `CARDSPEND-PROGRAM-DESTINATION`     | A spend pays only a destination its provider authorizes for that payer, token and path.                                                    | 🔴   | `src/spend/CardSpender.sol`: `_check`, `_payout`, `src/spend/providers/rain/RainProvider.sol`: `isAuthorizedDestination`, `src/spend/providers/bridge/BridgeProvider.sol`: `payoutData`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_spend`                                                                     | Any caller pays any address.                                                |
+| `CARDSPEND-PROGRAM-PAUSE`           | A spend pays nothing while the provider reports paused.                                                                                    | 🟡   | `src/spend/CardSpender.sol`: `_check`, `paused`, `src/spend/providers/bridge/BridgeProvider.sol`: `paused`, `vendor/bridge/src/SpenderDelegator.sol`: `publicCall`, `vendor/bridge/src/spenders/SpenderBase.sol`: `_getSpenderHandler`, `vendor/bridge/src/SpenderFactory.sol`: `getSpenderHandlerWithCheckedPermissions` | The provider cannot stop spends in an incident.                             |
+| `CARDSPEND-PROGRAM-VAULT`           | A spend redeems only from a vault the provider allows, and only into that vault's asset.                                                   | 🔴   | `src/spend/CardSpender.sol`: `_check`, `_redeem`, `_revertNotCredited`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_spend`                                                                                                                                                                                      | A vault of the caller's choice decides where value goes.                    |
+| `CARDSPEND-PROGRAM-NOT-SELF`        | A program never pays itself.                                                                                                               | 🟢   | `src/spend/CardSpender.sol`: `_check`, `_payee`                                                                                                                                                                                                                                                                           | A spend inflates the baseline it measures input against.                    |
+| `CARDSPEND-PRIVATE-NOT-ROUTER`      | A private spend never pays its calling router, including through a virtual alias.                                                          | 🟡   | `src/spend/CardSpender.sol`: `_check`, `_payee`                                                                                                                                                                                                                                                                           | Redeemed assets stay outside the router's input-token cleanup.              |
+| `CARDSPEND-PROGRAM-NO-OWNER`        | The program, its provider adapter, the `CardFactory` and a router have no administrative entry points to reconfigure, pause or sweep them. | 🔴   | `src/spend/CardSpender.sol`: `constructor`, `src/spend/CardFactory.sol`: `constructor`, `deploy`, `src/spend/providers/rain/RainProvider.sol`: `constructor`, `src/spend/providers/bridge/BridgeProvider.sol`: `constructor`, `src/zone/ZoneRouter.sol`: `constructor`                                                    | One key changes the rules or takes the balance of every program it reaches. |
 
 ### Providers
 
@@ -234,48 +242,48 @@ enforces each invariant, or where it must. It describes the control, not whether
 | `CARDSPEND-BRIDGE-VAULT-GOVERNANCE` | Only Bridge governance allows a vault for TS.                                                       | 🔴   | `src/spend/providers/bridge/SpenderTempoSpend.sol`: `governorCall`, `vendor/bridge/src/spenders/SpenderBase.sol`: `managerCall`, `vendor/bridge/src/SpenderFactory.sol`: `governorCall` | A manager routes redeemed value through any vault.                      |
 | `CARDSPEND-BRIDGE-PIPELINE-OFF`     | TS moves nothing through Bridge's pull pipeline.                                                    | 🟡   | `src/spend/providers/bridge/SpenderTempoSpend.sol`: `transferToDestination`, `transferToDestinationStrict`                                                                              | A debitor pulls without a per-spend approval.                           |
 | `CARDSPEND-BRIDGE-STORAGE-ISOLATED` | The TS handler's storage cannot collide with the clone's storage.                                   | 🟡   | `src/spend/providers/bridge/SpenderTempoSpend.sol`: `SpenderTempoSpendStorageLib`                                                                                                       | A handler write corrupts the clone's beacon or another handler's state. |
-| `CARDSPEND-RAIN-COLLATERAL`         | A Rain spend pays only a collateral contract Rain's factory created.                                | 🔴   | `src/spend/providers/rain/RainProvider.sol`: `isRainCollateral`                                                                                                                         | A spend pays a contract that only looks like collateral.                |
-| `CARDSPEND-RAIN-OWN-COLLATERAL`     | A public Rain spend to a non-pooled collateral pays only one the payer owns and solely administers. | 🟡   | `src/spend/providers/rain/RainProvider.sol`: `isAuthorizedDestination`, `_isSoleAdmin`                                                                                                  | A cardholder funds collateral someone else can withdraw.                |
-| `CARDSPEND-RAIN-PRIVATE-POOLED`     | A private Rain spend pays only the program's pooled collateral.                                     | 🟡   | `src/spend/providers/rain/RainProvider.sol`: `isAuthorizedDestination`                                                                                                                  | A private spend funds, and names, one cardholder's collateral.          |
+| `CARDSPEND-RAIN-COLLATERAL`         | A Rain spend pays only a collateral contract Rain's factory created.                                | 🔴   | `src/spend/providers/rain/RainProvider.sol`: `constructor`, `isAuthorizedDestination`, `isRainCollateral`                                                                               | A spend pays a contract that only looks like collateral.                |
+| `CARDSPEND-RAIN-OWN-COLLATERAL`     | A public Rain spend to a non-pooled collateral pays only one the payer owns and solely administers. | 🟡   | `src/spend/providers/rain/RainProvider.sol`: `isAuthorizedDestination`, `_owner`, `_isSoleAdmin`                                                                                        | A cardholder funds collateral someone else can withdraw.                |
+| `CARDSPEND-RAIN-PRIVATE-POOLED`     | A private Rain spend pays only collateral in the program's pooled set.                              | 🟡   | `src/spend/providers/rain/RainProvider.sol`: `constructor`, `isAuthorizedDestination`, `isProgramCollateral`                                                                            | A private spend funds, and names, one cardholder's collateral.          |
 
 ### Payment
 
-| ID                             | Assertion                                                                                                                                                | Crit | Enforced at                                                                                                               | Impact                                                                            |
-| :----------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- | :--- | :------------------------------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------------------------- |
-| `CARDSPEND-PAY-EXACT-AMOUNT`   | The account a transfer to the destination credits receives exactly the amount.                                                                           | 🔴   | `src/spend/CardSpender.sol`: `spend`, `spendFrom`, `_payee`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_spend` | A short payment looks settled.                                                    |
-| `CARDSPEND-PAY-PAYER-FUNDS`    | A public spend pays only from its caller's tokens and shares.                                                                                            | 🔴   | `src/spend/CardSpender.sol`: `_payDirect`, `_payThroughPublic`                                                            | One cardholder's spend draws on another's funds.                                  |
-| `CARDSPEND-PAYOUT-EXACT-INPUT` | A payout target uses exactly the stablecoin part and at most the share cost the program quoted.                                                          | 🔴   | `src/spend/CardSpender.sol`: `_payThroughPublic`, `spendFrom`                                                             | A replaced target keeps the rest of the input.                                    |
-| `CARDSPEND-EARN-MAX-SHARES`    | A spend from Earn takes no more than `maxShares` from the payer when it is set.                                                                          | 🟡   | `src/spend/CardSpender.sol`: `_payDirect`, `earnWithdrawCallback`, `_payThroughPublic`, `_spendDirect`, `spendFrom`       | A price move costs more shares than allowed.                                      |
-| `CARDSPEND-EARN-UNUSED-SHARES` | Unused shares return to the payer; a public refund must credit the payer exactly or the whole spend reverts.                                             | 🟡   | `src/spend/CardSpender.sol`: `_payDirect`, `_payDirectWithCallback`, `_payThroughPublic`, `_refund`, `spendFrom`          | A receive policy diverts a public refund into custody the program cannot recover. |
-| `CARDSPEND-NO-REENTRY`         | Neither `spend` nor `spendFrom` can be entered again while it runs; `earnWithdrawCallback` answers only the vault of the direct spend in progress, once. | 🟡   | `src/spend/CardSpender.sol`: `nonReentrant`, `earnWithdrawCallback` (`_callbackVault`)                                    | A token or vault callback pays twice from one input.                              |
+| ID                             | Assertion                                                                                                                                                                                  | Crit | Enforced at                                                                                                                                                                                                                                       | Impact                                                                            |
+| :----------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------------------------- |
+| `CARDSPEND-PAY-EXACT-AMOUNT`   | A settled spend increases the payee's balance of the payment token by exactly the spend amount.                                                                                            | 🔴   | `src/spend/CardSpender.sol`: `spend`, `spendFrom`, `_payee`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_spend`, `_payee`                                                                                                               | A short payment looks settled.                                                    |
+| `CARDSPEND-PAY-PAYER-FUNDS`    | A public spend pays only from its caller's tokens and shares.                                                                                                                              | 🔴   | `src/spend/CardSpender.sol`: `_payDirect`, `earnWithdrawCallback`, `_payThroughPublic`                                                                                                                                                            | One cardholder's spend draws on another's funds.                                  |
+| `CARDSPEND-PAYOUT-EXACT-INPUT` | A payout target uses exactly the stablecoin part and at most the share cost the program quoted.                                                                                            | 🔴   | `src/spend/CardSpender.sol`: `_payThroughPublic`, `spendFrom`                                                                                                                                                                                     | A replaced target keeps the rest of the input.                                    |
+| `CARDSPEND-EARN-MAX-SHARES`    | A spend from Earn takes no more than `maxShares` from the payer when it is set.                                                                                                            | 🟡   | `src/spend/CardSpender.sol`: `_payDirect`, `earnWithdrawCallback`, `_payThroughPublic`, `_spendDirect`, `spendFrom`, `src/earn/core/EarnVault.sol`: `_withdrawExactFrom`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_withdrawFromEarn` | A price move costs more shares than allowed.                                      |
+| `CARDSPEND-EARN-UNUSED-SHARES` | Public spends return unused shares to the payer and revert unless the payer receives the exact refund. Private spends return unused shares to the router for its encrypted change deposit. | 🟡   | `src/spend/CardSpender.sol`: `_payDirect`, `_payDirectWithCallback`, `_payThroughPublic`, `_refund`, `spendFrom`, `src/zone/ZoneRouter.sol`: `_handleSpend`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_withdrawFromEarn`, `_refund`   | A receive policy diverts a public refund into custody the program cannot recover. |
+| `CARDSPEND-NO-REENTRY`         | Neither spend entry point can be called again during a spend. Only the vault of a direct public spend can call `earnWithdrawCallback`, once.                                               | 🟡   | `src/spend/CardSpender.sol`: `spend`, `spendFrom`, `nonReentrant`, `_payDirectWithCallback`, `earnWithdrawCallback`                                                                                                                               | A token or vault callback pays twice from one input.                              |
 
 ### Private spend
 
-| ID                              | Assertion                                                                                              | Crit | Enforced at                                                                                     | Impact                                       |
-| :------------------------------ | :----------------------------------------------------------------------------------------------------- | :--- | :---------------------------------------------------------------------------------------------- | :------------------------------------------- |
-| `CARDSPEND-PRIVATE-ROUTER-ONLY` | Only a router the program's router factory deployed, whose mode lists the program, calls `spendFrom`.  | 🔴   | `src/spend/CardSpender.sol`: `spendFrom`, `src/zone/spenders/SpenderAuth.sol`: `isListedRouter` | Anyone claims input they never sent.         |
-| `CARDSPEND-PRIVATE-MAX-INPUT`   | A private spend uses at most `maxInput`.                                                               | 🔴   | `src/zone/ZoneRouter.sol`: `_handleSpend`, `src/spend/CardSpender.sol`: `spendFrom`             | The spender takes the cardholder's change.   |
-| `CARDSPEND-PRIVATE-BASELINE`    | A program ends a private spend holding exactly what it held before the router's transfer.              | 🟡   | `src/spend/CardSpender.sol`: `spendFrom`                                                        | Input stays behind, or the seed is spent.    |
-| `CARDSPEND-PRIVATE-ONE-INPUT`   | `spendFrom` takes one input token: the stablecoin, or the EarnShare of the vault that funds all of it. | 🟢   | `src/spend/CardSpender.sol`: `spendFrom`                                                        | A mismatched token passes through unchecked. |
-| `CARDSPEND-PRIVATE-MUST-SPEND`  | A private spend whose spender consumes nothing, or hands back more than it was sent, does not settle.  | 🟢   | `src/spend/CardSpender.sol`: `spendFrom`, `src/zone/ZoneRouter.sol`: `_handleSpend`             | A spend looks settled when nothing paid.     |
+| ID                              | Assertion                                                                                              | Crit | Enforced at                                                                                                                                                                                                    | Impact                                       |
+| :------------------------------ | :----------------------------------------------------------------------------------------------------- | :--- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------- |
+| `CARDSPEND-PRIVATE-ROUTER-ONLY` | Only a router the program's router factory deployed, whose mode lists the program, calls `spendFrom`.  | 🔴   | `src/spend/CardSpender.sol`: `spendFrom`, `src/zone/spenders/SpenderAuth.sol`: `isListedRouter`, `src/zone/ZoneRouterFactory.sol`: `deploy`, `isRouter`, `src/zone/ZoneRouter.sol`: `constructor`, `isSpender` | Anyone claims input they never sent.         |
+| `CARDSPEND-PRIVATE-MAX-INPUT`   | A private spend uses at most `maxInput`.                                                               | 🔴   | `src/zone/ZoneRouter.sol`: `_handleSpend`, `src/spend/CardSpender.sol`: `spendFrom`                                                                                                                            | The spender takes the cardholder's change.   |
+| `CARDSPEND-PRIVATE-BASELINE`    | A program ends a private spend at its pre-transfer balance of the input token.                         | 🟡   | `src/spend/CardSpender.sol`: `spendFrom`                                                                                                                                                                       | Input stays behind, or the seed is spent.    |
+| `CARDSPEND-PRIVATE-ONE-INPUT`   | `spendFrom` takes one input token: the stablecoin, or the EarnShare of the vault that funds all of it. | 🟢   | `src/spend/CardSpender.sol`: `spendFrom`                                                                                                                                                                       | A mismatched token passes through unchecked. |
+| `CARDSPEND-PRIVATE-MUST-SPEND`  | A private spend whose spender consumes nothing, or hands back more than it was sent, does not settle.  | 🟢   | `src/spend/CardSpender.sol`: `spendFrom`, `src/zone/ZoneRouter.sol`: `_handleSpend`                                                                                                                            | A spend looks settled when nothing paid.     |
 
 ### Router
 
-| ID                                | Assertion                                                                            | Crit | Enforced at                                                                             | Impact                                            |
-| :-------------------------------- | :----------------------------------------------------------------------------------- | :--- | :-------------------------------------------------------------------------------------- | :------------------------------------------------ |
-| `CARDSPEND-ROUTER-MESSENGER-ONLY` | Only the Zone messenger starts a callback.                                           | 🔴   | `src/zone/ZoneRouter.sol`: `_validateWithdrawal`                                        | Anyone forges a withdrawal.                       |
-| `CARDSPEND-ROUTER-SOURCE-ZONE`    | A callback settles only from the router's Zone, through that Zone's portal.          | 🔴   | `src/zone/ZoneRouter.sol`: `constructor`, `onWithdrawalReceived`, `_validateWithdrawal` | Another Zone's users spend through this router.   |
-| `CARDSPEND-ROUTER-LISTED-SPENDER` | A Spend reaches only a spender fixed when the router was deployed.                   | 🔴   | `src/zone/ZoneRouter.sol`: `constructor`, `_handleSpend`                                | A Zone user names a spender that keeps the input. |
-| `CARDSPEND-ROUTER-CHANGE-TO-ZONE` | The change goes back only through the source Zone's portal, as an encrypted deposit. | 🔴   | `src/zone/ZoneRouter.sol`: `_handleSpend`                                               | The change leaves the Zone.                       |
-| `CARDSPEND-ROUTER-FEE-CAP`        | The portal keeps no more deposit fee than `maxDepositFee`.                           | 🟢   | `src/zone/ZoneRouter.sol`: `_checkDepositFee`                                           | A raised fee eats the change.                     |
-| `CARDSPEND-ROUTER-EMPTY`          | The router holds no more input after a callback than before it.                      | 🟡   | `src/zone/ZoneRouter.sol`: `onWithdrawalReceived`, `_requireBalance`                    | Input left in the router is lost.                 |
+| ID                                | Assertion                                                                                           | Crit | Enforced at                                                                                                                                  | Impact                                            |
+| :-------------------------------- | :-------------------------------------------------------------------------------------------------- | :--- | :------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------ |
+| `CARDSPEND-ROUTER-MESSENGER-ONLY` | Only the Zone messenger starts a callback.                                                          | 🔴   | `src/zone/ZoneRouter.sol`: `_validateWithdrawal`                                                                                             | Anyone forges a withdrawal.                       |
+| `CARDSPEND-ROUTER-SOURCE-ZONE`    | A callback settles only from the router's Zone, through that Zone's portal.                         | 🔴   | `src/zone/ZoneRouter.sol`: `constructor`, `onWithdrawalReceived`, `_validateWithdrawal`                                                      | Another Zone's users spend through this router.   |
+| `CARDSPEND-ROUTER-LISTED-SPENDER` | A Spend reaches only a spender fixed when the router was deployed.                                  | 🔴   | `src/zone/ZoneRouter.sol`: `constructor`, `isSpender`, `_handleSpend`                                                                        | A Zone user names a spender that keeps the input. |
+| `CARDSPEND-ROUTER-CHANGE-TO-ZONE` | The change goes back only through the source Zone's portal, as an encrypted deposit.                | 🔴   | `src/zone/ZoneRouter.sol`: `_handleSpend`                                                                                                    | The change leaves the Zone.                       |
+| `CARDSPEND-ROUTER-FEE-CAP`        | The deposit fee on change is at most `maxDepositFee`.                                               | 🟢   | `src/zone/ZoneRouter.sol`: `_handleSpend`, `_checkDepositFee`, `vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `_collectDepositFunds` | A raised fee eats the change.                     |
+| `CARDSPEND-ROUTER-EMPTY`          | After a callback, the router holds exactly the input balance it held before the withdrawal arrived. | 🟡   | `src/zone/ZoneRouter.sol`: `onWithdrawalReceived`, `_handleSpend`, `_requireBalance`                                                         | Input left in the router is lost.                 |
 
 ### Privacy
 
-| ID                                     | Assertion                                                                                   | Crit | Enforced at                                                                                                           | Impact                                        |
-| :------------------------------------- | :------------------------------------------------------------------------------------------ | :--- | :-------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------- |
-| `CARDSPEND-PRIVACY-NO-HOLDER`          | No event or storage write on the private path names the cardholder or the Zone `senderTag`. | 🟡   | `src/spend/CardSpender.sol`: `CardSpent`, `InputSpent`, `src/zone/ZoneRouter.sol`: `Spent`                            | Private spends link to cardholders on the L1. |
-| `CARDSPEND-PRIVACY-POOLED-DESTINATION` | A private spend pays only a destination the program shares across cardholders.              | 🟡   | `src/spend/providers/rain/RainProvider.sol`: `isAuthorizedDestination`, and Bridge governance outside this repository | The destination names the cardholder.         |
+| ID                                     | Assertion                                                                                                                    | Crit | Enforced at                                                                                                                                                                                                                         | Impact                                        |
+| :------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- | :--- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------- |
+| `CARDSPEND-PRIVACY-NO-HOLDER`          | The program, TS handler and router do not record the cardholder as payer or record the Zone `senderTag` for a private spend. | 🟡   | `src/spend/CardSpender.sol`: `spendFrom`, `CardSpent`, `InputSpent`, `src/zone/ZoneRouter.sol`: `onWithdrawalReceived`, `_handleSpend`, `Spent`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_spend`, `TempoSpendExecuted` | Private spends link to cardholders on the L1. |
+| `CARDSPEND-PRIVACY-POOLED-DESTINATION` | A private spend pays only a destination the program shares across cardholders.                                               | 🟡   | `src/spend/providers/rain/RainProvider.sol`: `constructor`, `isAuthorizedDestination`, `isProgramCollateral`. Bridge governance and Rain deployment configuration are outside this repository.                                      | The destination names the cardholder.         |
 
 ## Accepted risks
 
@@ -303,8 +311,10 @@ The design accepts these risks. They are decisions, not gaps.
 - **A leaked public key.** It can spend a cardholder's funds, up to the key's limit, only to the
   program's destinations: its scope names the program's `spend`.
 - **No on-chain idempotency.** The provider removes duplicate spends off chain, by its own reference.
-- **Approval before settlement.** The provider approves a private spend on the Zone receipt. If L1
-  settlement fails, the funds return to the cardholder's Zone balance and the provider's reserve pays.
+- **Approval before settlement.** [Bridge's integration design](../spend/bridge/bridge-integration.md#after-approval-private-settlement)
+  assumes approval on the Zone receipt and a reserve for failed settlement. If the L1 callback fails,
+  the portal queues the full withdrawal for return to the Zone
+  (`vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `_processWithdrawal`, `_enqueueBounceBack`).
   Known ways an approved spend can fail to settle:
   - **Liquidity.** `availableBalance` values shares and reserves nothing. A spend can exceed the vault's
     withdrawable liquidity, or lose it to a redemption the cardholder queues ahead of it in the same Zone,
@@ -315,32 +325,38 @@ The design accepts these risks. They are decisions, not gaps.
     transaction can pin and then move the Accountant rate (`RateChangedWithinTransaction`).
   - **Fees and gas.** A higher L1 base fee raises the bounce-back fee above the change's margin
     (the portal's `DepositTooSmall`), and a venue's gas can rise past the callback's budget.
-  - **Provider governance in flight.** Bridge's pauser pauses the factory; governance disables or replaces
-    the "TS" handler, removes the destination or disallows the vault.
-  - **Zone administration in flight.** The admin disables the return token or pauses deposits, raises the
-    deposit fee or `bouncebackGas`, removes the router's gateway or depositor permissions, or de-admits
-    the program's `refundRecipient`; or the return's encryption key expires.
+  - **Provider governance in flight.** The pauser pauses the factory. Governance disables the "TS"
+    handler, removes the destination or disallows the vault. The admin replaces the handler
+    (`vendor/bridge/src/SpenderFactory.sol`: `pause`, `updateSpenderHandlerStatus`,
+    `updateSpenderDestination`, `setSpenderHandler`, `src/spend/providers/bridge/SpenderTempoSpend.sol`:
+    `governorCall`).
+  - **Zone administration in flight.** The admin pauses deposits for the return token, raises the
+    deposit fee or `bouncebackGas`, or removes an admission the router or refund recipient needs
+    (`vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `pauseDeposits`, `setZoneGasRate`,
+    `setBouncebackGas`, `setGateway`, `setAllowedAccount`, `_deposit`). The return's encryption key
+    can also expire (`vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `isEncryptionKeyValid`).
   - **Policies and venues.** A TIP-403 administrator blocks a participant in the settlement; an Earn venue
     stops servicing withdrawals; the value per share falls past `maxShares` or the input; or the vault's
     engine or fees change between approval and settlement.
-- **Events are not proof of payment.** Anyone can emit a spend event with any `ref`. The provider
-  reconciles by transaction and log index, binding a private spend's `CardSpent` and `InputSpent` to the
-  portal's `WithdrawalProcessed` and the router's `Spent` in the same transaction, and a public spend to
-  its own access key's transaction. A private spend's `ref` is public, so the provider uses one nobody
-  can link to the cardholder, such as `keccak256(pullId, programSecret)`.
+- **A reference does not prove authorization.** The caller chooses the public `ref`
+  (`src/spend/CardSpender.sol`: `spend`, `spendFrom`). A single portal transaction can process
+  multiple callbacks and emits `WithdrawalProcessed` after each one
+  (`vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `processWithdrawals`, `_processWithdrawal`).
+  Bridge's [reconciliation design](../spend/bridge/bridge-integration.md#after-approval-private-settlement)
+  matches events within a callback's log segment, not by transaction or reference alone.
 - **Stray tokens.** Tokens sent to a router outside a callback cannot be recovered. Tokens sent to a
   program outside a spend stay there as its baseline, which no spend touches.
-- **Immutable programs.** A program has no pause of its own and never changes. A new provider contract,
-  clone, token or vault means a new program, a router that lists it and new cardholder keys. Until then
-  the provider's own pause stops spends where it has one (Bridge), and a private spend while paused
-  bounces back into the Zone in full.
-- **Providers are trusted for what they decide.** A provider contract decides every destination, so a
-  provider whose own contracts can be upgraded (Bridge's spender factory and Rain's collateral beacon:
-  `vendor/bridge/src/SpenderFactory.sol`: `_authorizeUpgrade`,
-  `vendor/rain/contracts/RainCollateralBeacon.sol`: `updateImplementation`) is trusted for that. Rain's controller admin can liquidate any collateral. A payout target is
-  trusted to pay the spend it is handed, and the program bounds what it can take.
-- **Bridge privacy rests on governance.** `BridgeProvider` ignores `isPrivate`, so Bridge governance
-  must authorize only settlement wallets every cardholder shares.
+- **Immutable programs.** A program has no pause of its own. Its provider, router factory and any payout
+  target are fixed at deployment (`src/spend/CardSpender.sol`: `constructor`, `paused`). Bridge
+  governance can change the vault allowlist without replacing the program
+  (`src/spend/providers/bridge/SpenderTempoSpend.sol`: `governorCall`).
+- **Provider decisions.** The program relies on provider destination policy (`CARDSPEND-PROGRAM-DESTINATION`).
+  Bridge can upgrade its spender factory and Rain can upgrade its collateral logic
+  (`vendor/bridge/src/SpenderFactory.sol`: `_authorizeUpgrade`,
+  `vendor/rain/contracts/RainCollateralBeacon.sol`: `updateImplementation`). Rain's controller admin
+  can liquidate collateral (`vendor/rain/contracts/RainCollateralController.sol`: `liquidateAsset`).
+- **Bridge privacy rests on governance.** Public and private spends share the same destination list
+  (`CARDSPEND-PRIVACY-POOLED-DESTINATION`).
 - **Rain public spends.** A public spend into a cardholder's own collateral names the cardholder, as any
   public spend does. With `POOLED_ACCEPTS_PUBLIC` set, anyone may fund pooled collateral, which costs
   them and credits nobody until Rain or the partner attributes it off chain.
@@ -367,12 +383,14 @@ Zone user writes callback data
 
 - The user names any listed spender and any `CardSpend`: another program, an unauthorized destination,
   a vault the provider does not allow, or `maxInput` above the amount (`src/zone/ZoneRouter.sol`: `_handleSpend`).
-- The user names `SendSpender` where a router lists it. It pays any address, from the user's own
-  withdrawal (`src/zone/spenders/SendSpender.sol`: `spendFrom`).
-- The user chooses a nonzero `refundRecipient`. The portal checks Zone admission and token recipient
-  policy before accepting change. If the Zone rejects the deposit, the portal refunds that address
-  after any collected bounce-back fee, or records a pending refund if delivery fails
-  (`src/zone/ZoneRouter.sol`: `_handleSpend`,
+- The user names `SendSpender` where a router lists it. It uses the withdrawal to pay a recipient
+  the user chooses, subject to its own recipient checks
+  (`src/zone/spenders/SendSpender.sol`: `spendFrom`, `_spendFrom`).
+- The user chooses a nonzero `refundRecipient`. Before accepting change, the portal checks whether that
+  address passes the Zone's admission and token recipient rules. If the Zone later rejects the queued
+  change deposit, the portal refunds that address after any collected bounce-back fee or records a pending
+  refund if delivery fails (`src/zone/ZoneRouter.sol`: `_handleSpend`,
+  `vendor/tempo-zones/src/runtime/interfaces/IZone.sol`: `enqueueDepositBounceBack`,
   `vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `_deposit`, `_processDepositBounceBack`).
 
 ```mermaid
@@ -412,17 +430,19 @@ cardholder who granted it.
 
 - The Zone key's scope names the outbox, which cannot pin a recipient, so it withdraws to any L1 address
   in an open Zone, or any admitted account in a closed-loop Zone. It never touches the program.
-- The public key's scope names `program.spend`, so it pays only destinations the provider authorizes,
-  up to each key's limit (`src/spend/CardSpender.sol`: `spend`, `_check`).
+- Tempo enforces the public key's `program.spend` scope and limit outside this repository. The spend
+  still checks destination policy (`CARDSPEND-PROGRAM-DESTINATION`).
 - Bridge uses one key per program, so one leak reaches every cardholder of that program.
 
-**What limits it today.** Tempo enforces each key's limit and expiry, and cardholders can revoke keys.
-Public spends pay only provider destinations. Bridge can pause its programs. Rain reports no pause (`src/spend/providers/rain/RainProvider.sol`: `paused`). Its key-revocation
-process is outside this repository.
+**What limits it today.** Tempo enforces key limits, expiry and revocation outside this repository.
+Public spends draw from the caller and check destination policy (`CARDSPEND-PAY-PAYER-FUNDS`,
+`CARDSPEND-PROGRAM-DESTINATION`). Bridge can pause its programs (`CARDSPEND-PROGRAM-PAUSE`).
+Rain reports no pause (`src/spend/providers/rain/RainProvider.sol`: `paused`).
 
 **Key insight.** A leaked Zone key can bypass the program by requesting a plain withdrawal. The portal
 still checks its pause and recipient policy (`vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`:
-`processWithdrawals`, `_processWithdrawal`, `_isAllowed`). A leaked public key remains subject to
+`processWithdrawals`, `whenNotPaused`, `_processWithdrawal`, `_isAllowed`, `_tryTransfer`). A leaked
+public key remains subject to
 provider-authorized destinations (`src/spend/CardSpender.sol`: `_check`,
 `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_spend`).
 
@@ -433,14 +453,18 @@ or where.
 
 **How it can happen**
 
-- **Bridge admin.** Replaces the "TS" handler, or registers another prefix that governance permits for the clone (`vendor/bridge/src/SpenderFactory.sol`: `updateSpenderHandlerStatus`,
-  `updateSpenderHandlerAllowlist`). The new code runs in the clone
-  with the program's standing approval to it (`vendor/bridge/src/SpenderFactory.sol`: `setSpenderHandler`, `src/spend/CardSpender.sol`: `_payout`).
+- **Bridge admin.** Sets the implementation behind a handler prefix. Governance sets its status and
+  which clones can use a gated handler (`vendor/bridge/src/SpenderFactory.sol`: `setSpenderHandler`,
+  `updateSpenderHandlerStatus`, `updateSpenderHandlerAllowlist`). A handler runs in the clone, which
+  holds standing approvals from the program (`vendor/bridge/src/SpenderDelegator.sol`: `_delegate`,
+  `src/spend/CardSpender.sol`: `warm`, `_payout`).
 - **Bridge governance.** Authorizes a destination it controls, or allows a vault whose `withdrawExact`
-  sends value elsewhere (`vendor/bridge/src/SpenderFactory.sol`: `updateSpenderDestination`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `governorCall`).
-- **Bridge manager.** Registers a second spender ID on a live clone, or grants a debitor that pulls
-  through a sibling handler from any account that approved the clone, the program's seed included
-  (`vendor/bridge/src/SpenderFactory.sol`: `createSpenderWithExistingContract`, `vendor/bridge/src/spenders/SpenderTempoEarnWithFallback.sol`: `transferToDestination`).
+  sends value elsewhere (`vendor/bridge/src/SpenderFactory.sol`: `updateSpenderDestination`,
+  `governorCall`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `governorCall`).
+- **Bridge manager.** Registers a second spender ID on a live clone or grants the debitor role.
+  A debitor can use the pull pipeline through a handler that supports it
+  (`vendor/bridge/src/SpenderFactory.sol`: `initialize`, `createSpenderWithExistingContract`,
+  `transferToDestination`, `vendor/bridge/src/spenders/SpenderTempoEarnWithFallback.sol`: `transferToDestination`).
 - **Rain beacon owner.** Replaces collateral logic, including its admin and owner answers
   (`vendor/rain/contracts/RainCollateralBeacon.sol`: `updateImplementation`).
 - **Rain factory owner.** Replaces the controller authorized to withdraw from collateral
@@ -449,9 +473,10 @@ or where.
 
 **What limits it today.** The program checks the outcome of every payout: the destination got exactly
 the amount, and the target used exactly the stablecoin and at most the quoted share cost
-(`src/spend/CardSpender.sol`: `spend`, `spendFrom`, `_payThroughPublic`). TS pays only its clone's own ID, and only Bridge
-governance allows vaults. The program's provider never changes. Who holds each role, and whether a
-timelock guards it, is outside this repository.
+(`CARDSPEND-PAY-EXACT-AMOUNT`, `CARDSPEND-PAYOUT-EXACT-INPUT`). TS pays only its clone's own ID,
+and only Bridge governance allows vaults (`CARDSPEND-BRIDGE-CANONICAL-ID`,
+`CARDSPEND-BRIDGE-VAULT-GOVERNANCE`). The program's provider never changes
+(`CARDSPEND-PROGRAM-FIXED-PROVIDER`). Role assignments and timelocks are outside this repository.
 
 **Key insight.** The program bounds what a provider can take, not where the provider sends it. Bridge
 governance controls its destination list. Rain's factory owner controls which collateral
@@ -468,27 +493,26 @@ a balance.
 **How it can happen**
 
 - The vault quotes a high `previewWithdraw`, so a spend takes more shares (`src/spend/CardSpender.sol`: `_payDirect`).
-- The vault misreports what it burned. On a direct public spend and in the TS handler, the report is
-  ignored: the refund is the shares still held above the pre-spend balance, and a vault that took more
-  than the quote reverts the spend (`ShareCostExceeded`; `src/spend/CardSpender.sol`: `_payDirect`,
-  `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_withdrawFromEarn`). A direct private spend
-  passes the lower of `maxInput` and a nonzero `maxShares` to the vault as its cap, but the program itself
-  enforces only `maxInput`, by balance: a vault that ignores the cap can burn up to `maxInput`, and the
-  rest goes back to the Zone (`src/spend/CardSpender.sol`: `_spendDirect`, `spendFrom`).
+- The vault misreports what it burned. Direct public spends and the TS handler measure unspent shares
+  by balance instead of reading the vault's report (`src/spend/CardSpender.sol`: `_payDirect`,
+  `_payDirectWithCallback`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_withdrawFromEarn`).
 - The vault overstates `previewRedeem`, so `availableBalance` overstates what a cardholder can spend
   (`src/spend/CardSpender.sol`: `availableBalance`).
 
-**What limits it today.** Public spends check the share quote against a nonzero `maxShares`
-(`src/spend/CardSpender.sol`: `_payDirect`, `_payThroughPublic`). Direct private spends pass the
-lower of `maxInput` and a nonzero `maxShares` to the vault (`src/spend/CardSpender.sol`:
-`_spendDirect`, `_redeem`). The destination balance check requires exact payment, and private spends
-measure input consumed by balance (`src/spend/CardSpender.sol`: `spend`, `spendFrom`). Bridge's
-deploy script checks that the vault's engine advertises exact withdrawals and redeem previews
+**What limits it today.** Public spends check the share quote or callback request against a nonzero
+`maxShares` (`src/spend/CardSpender.sol`: `_payDirect`, `_payThroughPublic`, `earnWithdrawCallback`).
+Direct private spends pass the lower of `maxInput` and a nonzero `maxShares` to the vault
+(`src/spend/CardSpender.sol`: `_spendDirect`, `_redeem`). The `EarnVault` implementation enforces
+that cap (`src/earn/core/EarnVault.sol`: `_withdrawExactFrom`). The destination balance check requires
+exact payment. Private spends measure input consumed by balance (`src/spend/CardSpender.sol`: `spend`,
+`spendFrom`). Bridge's deploy script checks that the vault's engine advertises exact withdrawals and redeem previews
 (`script/spend/bridge/deploy/ProgramCalls.s.sol`: `calls`,
 `script/spend/bridge/deploy/ProgramChecks.sol`: `supportsEarnSpend`).
 
-**Key insight.** The covered code bounds what the destination gets by balance. On the public path it bounds
-what the payer loses by the vault's own quote, and measures the refund by balance.
+**Key insight.** The program checks the destination's balance, not the vault's report. On the public
+path it bounds what the payer loses by the quote or callback request and measures the refund by balance
+(`src/spend/CardSpender.sol`: `spend`, `_payDirect`, `_payDirectWithCallback`,
+`earnWithdrawCallback`, `_payThroughPublic`).
 
 ### 5. The Zone operator withholds or bounces settlement
 
@@ -500,17 +524,21 @@ operator delays batches or withdrawal processing, or the admin raises fees or pa
 **How it can happen**
 
 - The admin, a sequencer or a pause guardian pauses the portal. This stops deposits and withdrawal
-  processing, including zero-change spends and queued bounce-backs
-  (`vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `pause`, `areDepositsActive`,
-  `processWithdrawals`). Each pause expires after 30 days, or the admin resumes earlier. Effective
+  processing, including zero-change spends and queued deposit bounce-backs
+  (`vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `pause`, `whenNotPaused`, `depositEncrypted`,
+  `processWithdrawals`, `_processDepositBounceBack`). The pause expires after 30 days unless the admin resumes earlier. Effective
   abdication of the pause capability prevents new pauses
-  (`vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `pause`, `paused`, `resume`,
-  `_requireCapabilityActive`).
+  (`vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `PAUSE_DURATION`, `pause`, `paused`,
+  `resume`, `abdicate`, `_requireCapabilityActive`).
 - When a spend leaves nonzero change, a deposit fee above `maxDepositFee` reverts the callback in the
   router, and deposits turned off, a paused portal, or change below the fee plus the bounce-back
-  reserve revert it in the portal's `depositEncrypted` (`src/zone/ZoneRouter.sol`: `_handleSpend`,
-  `_checkDepositFee`; `vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `_deposit`,
-  `_collectDepositFunds`).
+  reserve revert it in the portal (`src/zone/ZoneRouter.sol`: `_handleSpend`, `_checkDepositFee`,
+  `vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `depositEncrypted`, `_deposit`,
+  `_validateDepositsActive`, `_collectDepositFunds`).
+- With account allowlist enforcement on, a callback must append a deposit to the source portal's
+  queue. The portal rejects a Spend with zero change because it appends none
+  (`vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `deliverWithdrawal`,
+  `src/zone/ZoneRouter.sol`: `_handleSpend`).
 
 **What limits it today.** The router accepts only its Zone's portal, caps the deposit fee on nonzero
 change and returns change through that portal (`src/zone/ZoneRouter.sol`:
@@ -545,11 +573,14 @@ and portal (`src/zone/ZoneRouter.sol`: `constructor`,
 `onWithdrawalReceived`, `_validateWithdrawal`). Bridge's deploy scripts check the router factory's
 runtime against the expected build (`script/spend/bridge/deploy/RouterFactoryChecks.sol`: `check`,
 `matches`, `script/spend/bridge/deploy/DeployBridgeProgram.s.sol`: `deploy`,
-`script/spend/bridge/deploy/DeployZoneRouter.s.sol`: `deploy`). Which routers a Zone admits is outside
-this repository.
+`script/spend/bridge/deploy/DeployZoneRouter.s.sol`: `deploy`,
+`script/spend/bridge/lifecycle/DeployBridgeCards.s.sol`: `run`). Which routers a Zone admits is
+outside this repository.
 
-**Key insight.** The factories prove provenance, not legitimacy. The Zone admin's check of each router's
-spenders, and of each program's provider, is the gate.
+**Key insight.** The factories prove provenance, not legitimacy. A Zone checks callback target
+registration only when gateway enforcement is on (`vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`:
+`setGatewayMode`, `deliverWithdrawal`). The admin chooses which targets to admit on a gated Zone
+(`vendor/tempo-zones/src/runtime/tempo/ZonePortal.sol`: `setGateway`).
 
 ### 7. A private spend reveals the cardholder
 
@@ -557,8 +588,9 @@ spenders, and of each program's provider, is the gate.
 
 **How it can happen**
 
-- A provider authorizes a cardholder-specific destination for a private spend. `BridgeProvider` ignores
-  `isPrivate` (`src/spend/providers/bridge/BridgeProvider.sol`: `isAuthorizedDestination`).
+- A provider authorizes a cardholder-specific destination for a private spend. The TS handler checks
+  the same Bridge destination list for both paths (`src/spend/providers/bridge/BridgeProvider.sol`:
+  `payoutData`, `src/spend/providers/bridge/SpenderTempoSpend.sol`: `_spend`).
 - The callback's `refundRecipient` and the spend's `ref` are public on the L1
   (`src/zone/ZoneRouter.sol`: `SpendReturn`, `_handleSpend`,
   `src/spend/CardSpender.sol`: `spendFrom`).
@@ -566,9 +598,12 @@ spenders, and of each program's provider, is the gate.
 
 **What limits it today.** The router ignores its `senderTag` argument (`src/zone/ZoneRouter.sol`:
 `onWithdrawalReceived`). The program records the router as `payer` and passes zero as the direct
-provider's payer (`src/spend/CardSpender.sol`: `spendFrom`). Rain allows only factory-created
+provider's payer (`src/spend/CardSpender.sol`: `spendFrom`). The TS handler records the program as
+`from` (`src/spend/providers/bridge/SpenderTempoSpend.sol`: `_spend`, `TempoSpendExecuted`).
+Rain allows only factory-created
 destinations in its fixed pooled-collateral set for private spends (`src/spend/providers/rain/RainProvider.sol`:
-`constructor`, `isAuthorizedDestination`, `isRainCollateral`). Change returns through `depositEncrypted`
+`constructor`, `isAuthorizedDestination`, `isProgramCollateral`, `isRainCollateral`). Change returns
+through `depositEncrypted`
 (`src/zone/ZoneRouter.sol`: `_handleSpend`).
 
 **Key insight.** Privacy concerns L1 observers, not the sequencer that decrypts change recipients
@@ -587,13 +622,17 @@ Check these. This model assumes them and does not verify them.
   debitor.
 - Bridge governance authorizes only settlement wallets every cardholder shares.
 - Rain's factory and beacon owners are who Rain says they are.
+- Rain's deployer configures only shared collateral as pooled
+  (`src/spend/providers/rain/RainProvider.sol`: `constructor`).
 - A Zone admits only routers from the released `ZoneRouterFactory` whose spenders are programs from the
   released `CardFactory`, over the expected provider.
 - The provider removes duplicates, sizes change for portal fees, uses unlinkable references and its own
   refund recipient for private spends, and keeps a reserve.
 - The Zone messenger is the only caller of `onWithdrawalReceived` and passes the true source Zone and
   portal.
-- An allowed vault's `withdrawExact` burns at most the shares asked and sends exactly the assets asked.
+- An allowed vault's `withdrawExact` respects the share cap and sends exactly the assets requested.
+  `withdrawExactWithCallback` sends the requested assets and returns any unburned shares
+  (`src/spend/CardSpender.sol`: `_redeem`, `_payDirectWithCallback`, `earnWithdrawCallback`).
 - Bridge's spender factory authorizes destinations per program, pauses every clone, and routes
   `publicCall` to a handler by its 2-byte prefix.
 - TIP-20 tokens revert on failure, and a transfer debits the sender exactly.
