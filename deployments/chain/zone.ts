@@ -268,7 +268,7 @@ export async function missingZoneTokens(
   l1Client: Pick<PublicClient, 'readContract'>,
   portal: Address,
   tokens: readonly (readonly [label: string, token: Address])[],
-  options: { depositsActive?: boolean } = {},
+  options: { blockNumber?: bigint; depositsActive?: boolean } = {},
 ) {
   const ready = await Promise.all(
     tokens.map(([, token]) =>
@@ -277,6 +277,7 @@ export async function missingZoneTokens(
         abi: zonePortalAbi,
         functionName: options.depositsActive ? 'areDepositsActive' : 'isTokenEnabled',
         args: [token],
+        blockNumber: options.blockNumber,
       }),
     ),
   )
