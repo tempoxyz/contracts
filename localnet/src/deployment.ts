@@ -18,14 +18,15 @@ import {
   discoverOutputs,
   preflightEarnDeployment,
   prepareLifecycleStep,
+  raiseReadFloor,
   reconcileEarnProfileActions,
   recordAuthorityAction,
+  rpcTransport,
   verifyEarnDeploymentState,
 } from '@tempoxyz/contracts/deployments/node'
 import {
   encodeFunctionData,
   getAddress,
-  http,
   isAddressEqual,
   keccak256,
   stringToHex,
@@ -289,6 +290,7 @@ export async function create(options: create.Options): Promise<Result> {
       ),
     },
   )
+  if (zoneAdministration) raiseReadFloor(options.rpcUrl, zoneAdministration.blockNumber)
   await validateFixtures(client, base.engineKind, base, options.account)
   for (const deployment of deployments) {
     await verifyReady(deployment, options.rpcUrl)
@@ -537,7 +539,7 @@ function tempoClient(options: Pick<create.Options, 'chainId' | 'rpcUrl'>, privat
   return createTempoClient({
     account: privateKeyToAccount(privateKey),
     chain: Network.chain(options.chainId, options.rpcUrl),
-    transport: http(options.rpcUrl, { timeout: 60_000 }),
+    transport: rpcTransport(options.rpcUrl, { timeout: 60_000 }),
   })
 }
 
@@ -596,10 +598,13 @@ export async function administerZonePortal(
     timeout: 180_000,
   })
   if (receipt.status !== 'success') throw new Error('Zone fixture administration reverted')
+  // A load-balanced node may lag the receipt, so pin these reads to its block.
+  const { blockNumber } = receipt
   const stillMissing = await missingZoneTokens(
     zoneAdministrator,
     portal,
     options.tokens.map((token) => [token, token] as const),
+    { blockNumber },
   )
   if (stillMissing.length > 0) throw new Error('Zone fixture tokens were not enabled')
   for (const gateway of gateways) {
@@ -608,6 +613,7 @@ export async function administerZonePortal(
       abi: zonePortalAbi,
       functionName: 'hasRole',
       args: [gateway, zonePortalRole[role]],
+      blockNumber,
     })
     if (!registered)
       throw new Error('Zone fixture gateway was not registered for the current Portal mode')

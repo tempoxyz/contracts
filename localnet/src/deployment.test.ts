@@ -11,14 +11,16 @@ const address = (n: number) => getAddress(`0x${n.toString(16).padStart(40, '0')}
 describe('administerZonePortal', () => {
   function administrator(status = 'success', readback = true) {
     let mined = false
-    const readContract = vi.fn(async ({ functionName }: { functionName: string }) =>
-      functionName === 'isAccessEnforced' || functionName === 'isGatewayOpen'
-        ? false
-        : mined && readback,
+    // Reads not pinned to the receipt block hit a node that has not imported it.
+    const readContract = vi.fn(
+      async ({ functionName, blockNumber }: { functionName: string; blockNumber?: bigint }) =>
+        functionName === 'isAccessEnforced' || functionName === 'isGatewayOpen'
+          ? false
+          : mined && readback && blockNumber === 7n,
     )
     const sendTransactionSync = vi.fn(async (_request: Record<string, unknown>) => {
       mined = true
-      return { status, transactionHash: `0x${'ab'.repeat(32)}` }
+      return { status, blockNumber: 7n, transactionHash: `0x${'ab'.repeat(32)}` }
     })
     return {
       readContract,
