@@ -1,0 +1,15 @@
+{
+  "l1": {
+    "image": "ghcr.io/tempoxyz/tempo@sha256:5238bc3e02cce36c2ac84727e8cc7243806c4f2675cfcb95b074e1d7e1944d2e",
+    "revision": "23e414869b36fb9fb416ad6fdee7cd2e56a249e7"
+  },
+  "zone": {
+    "image": "ghcr.io/tempoxyz/tempo-zone@sha256:f183cfaa6ac55f368d2b8f452c8ca432d0a952d6fbfc989e273e38f0b5dbf0c9",
+    "revision": "217668d65298f1c140dc9ac7ef874f594261a0ee"
+  },
+  "sha256": {
+    "Portal": "907dc6d1d18ea70443e35fcc6bc6f0b17dcd963fc438171f8a68c9dc908c32e5",
+    "Messenger": "bd9dacbb7a366354e7f99891c94de791453c82e51b61869b15da3c6f7674eabe",
+    "Verifier": "20d7cdf8d786a8e7ff51a4546175a4875b2b0a25993f231e36ca41b15ff2b6c4"
+  }
+}

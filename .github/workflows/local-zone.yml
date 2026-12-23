@@ -62,6 +62,13 @@ jobs:
         if: ${{ steps.scope.outputs.run == 'true' }}
         run: pnpm e2e:local -- --variant ${{ matrix.variant }} --all --shard ${{ matrix.shard }}
 
+      # Keep the T14 shards. Once per engine, run the full suite with the T15 bindings.
+      - name: Run all cases with shared Zone endpoints
+        if: steps.scope.outputs.run == 'true' && matrix.shard == '1/2'
+        env:
+          LOCALNET_T15: '1'
+        run: pnpm e2e:local -- --variant ${{ matrix.variant }} --all
+
   warm-cache:
     name: Warm Forge cache
     if: ${{ github.event_name == 'push' }}

@@ -5,6 +5,8 @@ shared profile lifecycle, and hands the running environment to a consumer: local
 API and the constraints behind it; [`localnet/package.json`](../../localnet/package.json) has the
 commands. Exact image and
 protocol versions are owned by `localnet/src/config.ts` and `localnet/fixtures/runtime-lock.json`.
+The [shared endpoint tests](../zone/endpoints.md#run-locally) select a separate, pinned T15 pair
+with `LOCALNET_T15=1`. Both the L1 and Zone must report T15. The default pair is unchanged.
 Deploying onto an existing devnet instead is documented in
 [existing devnet chains](../deployment/e2e-environments.md#existing-devnet-chains).
 

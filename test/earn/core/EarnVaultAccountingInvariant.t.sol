@@ -849,6 +849,20 @@ contract VedaEngineAccountingInvariantTest is EarnAccountingInvariantBase {
         _target(vedaHandler, true, extra);
     }
 
+    function test_contributionInitializesPendingBaselineWithoutFees() public {
+        handler.lose(99);
+        handler.deposit(2, 1);
+        assertEq(core.totalEarnShares(), 1);
+        assertEq(core.totalAssets(), 0);
+        assertTrue(fees.feeBaselinesPending());
+
+        handler.contribute(1, 5);
+        assertFalse(fees.feeBaselinesPending());
+        assertEq(core.totalEarnShares(), 1);
+        assertEq(fees.totalClaimableEarnShares(), 0);
+        invariant_actionsMatchTheAccountingModel();
+    }
+
     /// @dev Open requests stay backed: the queue holds exactly the venue shares they queued.
     function invariant_queueHoldsOpenRequestShares() public view {
         assertEq(venue.balanceOf(address(queue)), vedaHandler.queuedVenueShares());

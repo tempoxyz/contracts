@@ -5,6 +5,7 @@ import {
   getAbiItem,
   keccak256,
   parseEventLogs,
+  parseAbiItem,
   zeroAddress,
   zeroHash,
   type Address,
@@ -27,13 +28,25 @@ type Refund = {
 type MinedLog = Log<bigint, number, false>
 const withdrawalFunction = getAbiItem({ abi: Abis.zonePortal, name: 'processWithdrawals' })
 const withdrawalParameter = { ...withdrawalFunction.inputs[0], type: 'tuple' } as const
+// T15 appends senderOrg to calldata; a zero org still uses the original queue commitment.
+const orgWithdrawalParameter = {
+  ...withdrawalParameter,
+  components: [...withdrawalParameter.components, { name: 'senderOrg', type: 'uint64' }],
+} as const
+export const orgProcess = {
+  ...withdrawalFunction,
+  inputs: [{ ...orgWithdrawalParameter, type: 'tuple[]' }, withdrawalFunction.inputs[1]],
+} as const
+const disclosure = parseAbiItem(
+  'event WithdrawalSenderOrg(uint64 indexed withdrawalIndex,uint64 senderOrg)',
+)
 // Native Withdrawal::sender_tag preserves the 52-byte zero-sender bounce tag, without the user nonce suffix.
 const bounceSenderTag = keccak256(encodePacked(['address', 'bytes32'], [zeroAddress, zeroHash]))
 
-/** Waits for a deposit-specific, delivered public refund; pending refunds never count as delivery. */
+/** Matches the exact refund outcome. A parked amount still needs a separate claim. */
 export async function waitForRecipientRefund(
   context: E2eZoneContext,
-  options: Refund & { zoneFromBlock: bigint; l1FromBlock: bigint },
+  options: Refund & { zoneFromBlock: bigint; l1FromBlock: bigint; expectParked?: boolean },
 ): Promise<bigint> {
   assert(options.l1FromBlock > 0n, 'Refund correlation needs a preceding L1 block')
   const portal = context.deployment.network.zone.portal
@@ -96,6 +109,7 @@ export async function waitForRecipientRefund(
         }),
       )
       return recipientRefundAmount(batch, {
+        expectParked: options.expectParked ?? false,
         executions,
         initialQueueHead,
         logs,
@@ -184,7 +198,11 @@ export function recipientRefundBatch(logs: readonly MinedLog[], options: Refund)
       !same(batch.args.withdrawalQueueHash, zeroHash),
     'Zone batch finalization does not cover the bounce withdrawal',
   )
-  return { options, index, withdrawals, finalized: batch }
+  const orgs = parseEventLogs({
+    abi: [disclosure],
+    logs: ordered.filter((log) => same(log.address, Addresses.zoneOutbox)),
+  })
+  return { options, index, withdrawals, finalized: batch, orgs }
 }
 
 type Batch = ReturnType<typeof recipientRefundBatch>
@@ -205,7 +223,7 @@ type Execution = {
   }
 }
 
-/** Verifies ABI evidence and queue order, returning only a fully correlated delivered refund. */
+/** Requires a correlated delivery unless the caller explicitly tests the pending outcome. */
 export function recipientRefundAmount(
   batch: Batch,
   options: {
@@ -213,6 +231,7 @@ export function recipientRefundAmount(
     logs: readonly MinedLog[]
     executions: readonly Execution[]
     initialQueueHead: bigint
+    expectParked?: boolean
     queueHead: bigint
   },
 ): bigint | undefined {
@@ -262,7 +281,7 @@ export function recipientRefundAmount(
       call !== undefined && same(call.to, options.portal) && call.data !== undefined,
       'Refund correlation requires a direct, single-call processWithdrawals transaction',
     )
-    const decoded = decodeFunctionData({ abi: Abis.zonePortal, data: call.data })
+    const decoded = decodeFunctionData({ abi: [...Abis.zonePortal, orgProcess], data: call.data })
     assert(
       decoded.functionName === 'processWithdrawals',
       'Withdrawal events came from an unsupported wrapped call',
@@ -296,7 +315,9 @@ export function recipientRefundAmount(
       let hash = remainingQueue
       for (const withdrawal of [...withdrawals].reverse())
         hash = keccak256(
-          encodeAbiParameters([withdrawalParameter, { type: 'bytes32' }], [withdrawal, hash]),
+          'senderOrg' in withdrawal && withdrawal.senderOrg !== 0n
+            ? encodeAbiParameters([orgWithdrawalParameter, { type: 'bytes32' }], [withdrawal, hash])
+            : encodeAbiParameters([withdrawalParameter, { type: 'bytes32' }], [withdrawal, hash]),
         )
       assert(
         same(hash, suffix),
@@ -306,6 +327,17 @@ export function recipientRefundAmount(
         const requested = batch.withdrawals[offset + i]
         assert(requested !== undefined, 'Zone withdrawal evidence is incomplete or redacted')
         const expected = requested.args
+        const orgs = batch.orgs.filter(
+          (log) =>
+            log.args.withdrawalIndex === expected.withdrawalIndex &&
+            log.transactionHash === requested.transactionHash,
+        )
+        assert(
+          orgs.length <= 1 &&
+            (orgs[0]?.args.senderOrg ?? 0n) ===
+              ('senderOrg' in withdrawal ? withdrawal.senderOrg : 0n),
+          'Withdrawal org does not match the Zone receipt',
+        )
         const senderTag =
           same(expected.sender, zeroAddress) && expected.fallbackNonce === 0n
             ? bounceSenderTag
@@ -341,10 +373,13 @@ export function recipientRefundAmount(
             'Portal bounce amount and actual fee do not match the authenticated withdrawal',
           )
           if (offset + i === batch.index) {
-            assert(
-              event.eventName === 'DepositBounceBack',
-              'Deposit refund is pending, not delivered',
-            )
+            if (options.expectParked)
+              assert(event.eventName === 'DepositBounceBackPending', 'Expected a parked refund')
+            else
+              assert(
+                event.eventName === 'DepositBounceBack',
+                'Deposit refund is pending, not delivered',
+              )
             refund = event.args.amount
           }
         } else {

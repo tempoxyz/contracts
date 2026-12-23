@@ -24,6 +24,10 @@ SETUPS = OrderedDict(
         ("Tempo_Private_Earn", "Tempo TS, private<br>Earn"),
         ("Tempo_PrivateClosedLoop_Stablecoin", "Tempo TS, private closed loop<br>stablecoin"),
         ("Tempo_PrivateClosedLoop_Earn", "Tempo TS, private closed loop<br>Earn"),
+        ("Endpoint_Private_Stablecoin", "Endpoint, private<br>stablecoin"),
+        ("Endpoint_Private_Earn", "Endpoint, private<br>Earn"),
+        ("Endpoint_PrivateClosedLoop_Stablecoin", "Endpoint, private closed loop<br>stablecoin"),
+        ("Endpoint_PrivateClosedLoop_Earn", "Endpoint, private closed loop<br>Earn"),
     ]
 )
 

@@ -12,9 +12,17 @@ const resolved = new WeakMap<object, Promise<ZoneRefundRecipients | undefined>>(
 
 /**
  * Each acting account's verified Tempo refund recipient on a hosted Zone stack, resolved on first
- * use so runs without router returns skip the role reads. Local Zones refund every actor to itself.
+ * use. Local endpoints identify a fixed recovery wallet per route; legacy local routers refund to self.
  */
 export function zoneRefundRecipients(context: E2eContext) {
+  const { endpoints } = context.deployment
+  if (endpoints)
+    return Promise.resolve(
+      new Map([
+        [getAddress(context.user.address), getAddress(endpoints.userRecovery)],
+        [getAddress(context.operator.address), getAddress(context.operator.address)],
+      ]),
+    )
   const zone = context.deployment.network.zone
   if (context.provider !== 'hosted' || !zone || !context.contracts.earnRouter) {
     return Promise.resolve(undefined)

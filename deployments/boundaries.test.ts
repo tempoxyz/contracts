@@ -257,7 +257,9 @@ test('routers, spenders and card programs are immutable: no owner, setter, pause
         .map(([, list]) => file + ' is ' + list!.trim())
       return [...functions, ...bases]
     })
-  expect(declared).toEqual([])
+  const reviewed: string[] = []
+  expect(declared.filter((entry) => !reviewed.includes(entry))).toEqual([])
+  expect(reviewed.filter((entry) => !declared.includes(entry))).toEqual([])
 })
 
 test('the EarnVault proxy implementation has no upgrade entrypoint', () => {
