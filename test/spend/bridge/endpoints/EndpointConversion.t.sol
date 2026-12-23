@@ -287,9 +287,9 @@ contract EndpointConversionTest is EndpointFixture {
         cards.registerConvertedProgram(
             r, SPENDER_ID, settlement, address(usd), vault, IPropAMMVenue(address(0)), 0, "new"
         );
-        IPropAMMVenue fake = IPropAMMVenue(address(new ParityPool(address(usd), checker)));
+        IPropAMMVenue fake = IPropAMMVenue(address(new ParityPool(address(usd), stray)));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerConvertedProgram(r, SPENDER_ID, settlement, checker, vault, fake, "account", 0);
+        cards.registerConvertedProgram(r, SPENDER_ID, settlement, stray, vault, fake, "account", 0);
     }
 
     function test_noImplicitPairOrCustomerAndNoOracleReplacement() public {
@@ -307,7 +307,7 @@ contract EndpointConversionTest is EndpointFixture {
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         earn.registerVault(r, IEarnVault(address(earnVault)), wrong, "account", true, 0);
         Instruction memory ins = _instruction(_install(pool, true), 0);
-        vm.mockCall(address(pool), abi.encodeCall(pool.oracle, ()), abi.encode(checker));
+        vm.mockCall(address(pool), abi.encodeCall(pool.oracle, ()), abi.encode(stray));
         vm.expectCall(address(pool), abi.encodeWithSelector(pool.swapExactInput.selector), 0);
         _rejected();
         _deliver(first, address(earn), address(unit), AMOUNT, ins);

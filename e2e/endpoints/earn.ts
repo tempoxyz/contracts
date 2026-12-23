@@ -94,7 +94,6 @@ const bindingAbi = parseAbi([
   'function route(bytes32) view returns (Route)',
   'function position(bytes32) view returns (Position)',
   'function disabled(bytes32) view returns (bool)',
-  'function checker(address portal, address token) view returns (address)',
 ])
 
 export async function prepareEarn(
@@ -121,17 +120,11 @@ export async function prepareEarn(
   const binding = { address: to, abi: bindingAbi, args: [id] } as const
   const portal = { address: portalAddress, abi: zonePortalAbi } as const
   const output = input.deposit ? context.contracts.earnShare : context.assets.alternate
-  const [terms, position, disabled, checker, fromBlock, encrypted, feeCap, reserve, admitted] =
+  const [terms, position, disabled, fromBlock, encrypted, feeCap, reserve, admitted] =
     await Promise.all([
       context.l1Public.readContract({ ...binding, functionName: 'route' }),
       context.l1Public.readContract({ ...binding, functionName: 'position' }),
       context.l1Public.readContract({ ...binding, functionName: 'disabled' }),
-      context.l1Public.readContract({
-        address: to,
-        abi: bindingAbi,
-        functionName: 'checker',
-        args: [portalAddress, output],
-      }),
       context.l1Public.getBlockNumber({ cacheTime: 0 }),
       Actions.zone.encryptedDeposit.prepareRecipient(context.l1Public, {
         portalAddress,
@@ -165,7 +158,6 @@ export async function prepareEarn(
       isAddressEqual(terms.input, token) &&
       isAddressEqual(terms.output, output) &&
       terms.maxInput >= input.amount &&
-      isAddressEqual(checker, context.operator.address) &&
       isAddressEqual(terms.recovery, common.tempoRefundRecipient) &&
       position.deposit === input.deposit &&
       isAddressEqual(position.vault.target, common.vault) &&
@@ -189,16 +181,10 @@ export async function prepareEarn(
     : preview > assetFloor
       ? preview
       : assetFloor
-  // The fixture's checker is the operator. It signs only after the checks above, before the withdrawal.
-  const data = await encodeInstruction(
+  // Encrypt the return for the holder's own account; the endpoint does not check the recipient.
+  const data = encodeInstruction(
     { route: id, ref: actionId, payment: 0n, minNet, feeCap },
     encrypted,
-    {
-      checker: context.operator,
-      chainId: context.deployment.network.chainId,
-      endpoint: to,
-      amount: input.amount,
-    },
   )
   return {
     actionId,

@@ -34,12 +34,9 @@ contract BridgeCardEndpointTest is EndpointFixture {
         _cardError(ins, AMOUNT, ZoneEndpoint.IncorrectAmount.selector);
     }
 
-    function test_noUnknownProgramsOrUncheckedCardRoutes() public {
+    function test_noUnknownProgramsOrUnauthorizedDestinations() public {
         Route memory r = _route(first, address(usd), address(usd));
         IEarnVault none = IEarnVault(address(0));
-        BridgeCardEndpoint fresh = new BridgeCardEndpoint(address(this), IBridgeSpenderFactory(address(bridgeFactory)));
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        fresh.registerProgram(r, SPENDER_ID, settlement, address(usd), none, 0);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         cards.registerProgram(r, SPENDER_ID, recovery, address(usd), none, 0);
         bytes32 aliasId = keccak256("alias");
@@ -53,24 +50,16 @@ contract BridgeCardEndpointTest is EndpointFixture {
         cards.registerProgram(r, SPENDER_ID, settlement, address(usd), IEarnVault(address(earnVault)), 0);
     }
 
-    function test_signatureBoundToAmountRouteAndCiphertextAndUsedOnce() public {
+    function test_routeMustMatchTheInputAndTheReferenceIsUsedOnce() public {
         Instruction memory ins = _instruction(stable, PAYMENT);
-        bytes memory signed = _signed(address(cards), ins, AMOUNT);
+        bytes memory data = _data(ins);
+        // Another input token is another route's business.
         _rejected();
-        first.relay(address(cards), address(usd), AMOUNT + 1, ORG, TAG, signed);
-        (, bytes memory signature) = abi.decode(signed, (Instruction, bytes));
-        ins.encrypted.tag = bytes16("other recipient");
+        first.relay(address(cards), address(earnShare), AMOUNT, ORG, TAG, data);
+        // The instruction, not the withdrawal tag, identifies the payment. Its reference makes it single use.
+        first.relay(address(cards), address(usd), AMOUNT, ORG, "any withdrawal", data);
         _rejected();
-        first.relay(address(cards), address(usd), AMOUNT, ORG, TAG, abi.encode(ins, signature));
-        ins.encrypted.tag = 0;
-        ins.route = _program(first, false, "v2");
-        _rejected();
-        first.relay(address(cards), address(usd), AMOUNT, ORG, TAG, abi.encode(ins, signature));
-        ins.route = stable;
-        // The instruction, not the withdrawal tag, is authorized. Its reference makes it single use.
-        first.relay(address(cards), address(usd), AMOUNT, ORG, "any withdrawal", signed);
-        _rejected();
-        first.relay(address(cards), address(usd), AMOUNT, ORG, TAG, signed);
+        first.relay(address(cards), address(usd), AMOUNT, ORG, TAG, data);
         assertEq(usd.balanceOf(settlement), PAYMENT);
         assertEq(first.net(), AMOUNT - PAYMENT - FEE);
         assertEq(usd.allowance(address(cards), spender), 0);
@@ -174,10 +163,10 @@ contract BridgeCardEndpointTest is EndpointFixture {
 
     function _cardError(Instruction memory ins, uint128 amount, bytes4 reason) private {
         address token = ins.route == stable ? address(usd) : address(earnShare);
-        _expectReceiverError(address(cards), token, amount, _signed(address(cards), ins, amount), reason);
+        _expectReceiverError(address(cards), token, amount, _data(ins), reason);
     }
 
-    function test_signedCapCannotGrowWhenLiveReturnFeeDrops() public {
+    function test_capCannotGrowWhenLiveReturnFeeDrops() public {
         uint128 cost = uint128(earnVault.previewWithdraw(PAYMENT));
         Instruction memory ins = _instruction(shares, PAYMENT);
         ins.minNet = AMOUNT - cost - FEE;

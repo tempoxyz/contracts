@@ -3,7 +3,6 @@ import {
   encodeAbiParameters,
   encodeFunctionData,
   erc20Abi,
-  keccak256,
   parseAbi,
   parseAbiParameters,
   zeroHash,
@@ -17,10 +16,7 @@ export const orgWithdrawal =
   'requestWithdrawal(address,address,uint128,bytes32,uint64,address,bytes,bytes,bool)'
 const outbox = parseAbi([`function ${orgWithdrawal}`])
 const callback = parseAbiParameters(
-  '(bytes32 route, bytes32 ref, uint64 expiry, uint128 minNet, uint128 feeCap, uint128 payment, uint256 keyIndex, (bytes32 ephemeralPubkeyX, uint8 ephemeralPubkeyYParity, bytes ciphertext, bytes12 nonce, bytes16 tag) encrypted), bytes signature',
-)
-const digest = parseAbiParameters(
-  'uint256 chainId, address endpoint, uint128 amount, (bytes32 route, bytes32 ref, uint64 expiry, uint128 minNet, uint128 feeCap, uint128 payment, uint256 keyIndex, (bytes32 ephemeralPubkeyX, uint8 ephemeralPubkeyYParity, bytes ciphertext, bytes12 nonce, bytes16 tag) encrypted)',
+  '(bytes32 route, bytes32 ref, uint64 expiry, uint128 minNet, uint128 feeCap, uint128 payment, uint256 keyIndex, (bytes32 ephemeralPubkeyX, uint8 ephemeralPubkeyYParity, bytes ciphertext, bytes12 nonce, bytes16 tag) encrypted)',
 )
 
 export const randomId = () => bytesToHex(crypto.getRandomValues(new Uint8Array(32)))
@@ -30,18 +26,14 @@ export type Recipient = Pick<
   'keyIndex' | 'encrypted'
 >
 
-/** The return path's signer: a local key here, a service that verified the holder and org in production. */
-export type Checker = { sign: (parameters: { hash: Hex }) => Promise<Hex> }
-
 /**
- * Callback data for an endpoint: the instruction and the checker's signature over it and the exact
- * withdrawal amount, as ZoneEndpoint.instructionDigest computes. Signed before the withdrawal.
- * payment is the exact card payment and zero for Earn; minNet must be positive.
+ * Callback data for an endpoint: the instruction alone. The withdrawal fixes the input amount.
+ * payment is the exact card payment and zero for Earn; minNet must be positive. The endpoint does
+ * not authenticate the encrypted recipient, so encrypt for the holder's own account.
  */
-export async function encodeInstruction(
+export function encodeInstruction(
   terms: { route: Hex; ref: Hex; payment: bigint; minNet: bigint; feeCap: bigint },
   recipient: Recipient,
-  signed: { checker: Checker; chainId: number; endpoint: Address; amount: bigint },
 ) {
   const instruction = {
     ...terms,
@@ -49,15 +41,7 @@ export async function encodeInstruction(
     keyIndex: recipient.keyIndex,
     encrypted: recipient.encrypted,
   }
-  const hash = keccak256(
-    encodeAbiParameters(digest, [
-      BigInt(signed.chainId),
-      signed.endpoint,
-      signed.amount,
-      instruction,
-    ]),
-  )
-  return encodeAbiParameters(callback, [instruction, await signed.checker.sign({ hash })])
+  return encodeAbiParameters(callback, [instruction])
 }
 
 export function withdrawalCalls(

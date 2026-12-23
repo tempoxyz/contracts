@@ -201,7 +201,7 @@ export async function routerFlows(
       refundRecipient,
     }
   }
-  // amount is the withdrawal amount the endpoint's checker signs, in the input token.
+  // amount is the withdrawal amount, in the input token.
   // A redemption returns its vault assets at par, so its asset floor is a net floor after the fee.
   const netFloor = (op: number, minVaultAssets: bigint, minOutputAmount: bigint) => {
     const output = minOutputAmount || 1n
@@ -220,8 +220,6 @@ export async function routerFlows(
       ? {
           to: t.endpoints.extra.gateway,
           data: await t.endpoints.encode(
-            t.endpoints.extra.gateway,
-            amount,
             {
               route: op === OP_DEPOSIT ? t.endpoints.extra.deposit : t.endpoints.extra.redeem,
               ref: ref(label),

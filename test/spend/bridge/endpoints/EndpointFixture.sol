@@ -100,8 +100,7 @@ abstract contract EndpointFixture is TempoEnv {
     uint128 internal constant PAYMENT = 10e6;
     uint128 internal constant FEE = 10_000;
     uint64 internal constant ORG = 7;
-    uint256 internal checkerKey = uint256(keccak256("checker"));
-    address internal checker = vm.addr(checkerKey);
+    address internal stray = makeAddr("stray");
     address internal recovery = makeAddr("recovery");
     Delivery internal first;
     Delivery internal second;
@@ -130,16 +129,13 @@ abstract contract EndpointFixture is TempoEnv {
 
         unit = _createToken("Inventory", "INV");
         transport = new TransportHarness(address(this));
-        _checkPaths(address(transport));
         market = new InventoryMarket(address(transport), address(usd), address(unit));
         unit.mint(address(market), 1_000e6);
         buy = transport.registerMarket(_route(first, address(usd), address(unit)), market, 0);
         earn = new EarnEndpoint(address(this));
-        _checkPaths(address(earn));
         entry = _position(first, true, 0);
         exit = _position(first, false, 0);
         cards = new BridgeCardEndpoint(address(this), IBridgeSpenderFactory(address(bridgeFactory)));
-        _checkPaths(address(cards));
         stable = _program(first, false, 0);
         shares = _program(first, true, 0);
     }
@@ -151,15 +147,6 @@ abstract contract EndpointFixture is TempoEnv {
         info.zoneId = id;
         vm.mockCall(ZONE_FACTORY_ADDRESS, abi.encodeCall(IZoneFactory.zones, (id)), abi.encode(info));
         vm.mockCall(ZONE_FACTORY_ADDRESS, abi.encodeCall(IZoneFactory.isZonePortal, (address(p))), abi.encode(true));
-    }
-
-    /// @dev One checker for every return path of an endpoint in this fixture.
-    function _checkPaths(address endpoint) internal {
-        address[3] memory tokens = [address(usd), address(unit), address(earnShare)];
-        for (uint256 i; i < tokens.length; ++i) {
-            ZoneEndpoint(endpoint).setChecker(address(first), tokens[i], checker);
-            ZoneEndpoint(endpoint).setChecker(address(second), tokens[i], checker);
-        }
     }
 
     function _route(Delivery p, address input, address output) internal view returns (Route memory) {
@@ -201,24 +188,13 @@ abstract contract EndpointFixture is TempoEnv {
         ins.encrypted.ciphertext = new bytes(64);
     }
 
-    /// @dev Callback data with the checker's signature over this instruction and input amount.
-    function _signed(address endpoint, Instruction memory ins, uint128 amount) internal view returns (bytes memory) {
-        return _signedBy(checkerKey, endpoint, ins, amount);
-    }
-
-    function _signedBy(uint256 key, address endpoint, Instruction memory ins, uint128 amount)
-        internal
-        view
-        returns (bytes memory)
-    {
-        // Computed here, not by calling the endpoint, so an expected revert still applies to the relay.
-        bytes32 digest = keccak256(abi.encode(block.chainid, endpoint, amount, ins));
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
-        return abi.encode(ins, abi.encodePacked(r, s, v));
+    /// @dev Callback data: the instruction alone.
+    function _data(Instruction memory ins) internal pure returns (bytes memory) {
+        return abi.encode(ins);
     }
 
     function _deliver(Delivery p, address endpoint, address token, uint128 amount, Instruction memory ins) internal {
-        p.relay(endpoint, token, amount, ORG, TAG, _signed(endpoint, ins, amount));
+        p.relay(endpoint, token, amount, ORG, TAG, _data(ins));
     }
 
     /// @dev Inspect the receiver's precise rejection, which relayMessage otherwise wraps in CallbackRejected.

@@ -136,17 +136,6 @@ export function localEndpoints(
   function route(org: bigint, input: Address, output: Address, recovery: Address) {
     return { portal, org, input, output, recovery, maxInput: maxUint128 }
   }
-  /** Every route needs a signer for the token it returns to this Portal. The fixture uses the operator. */
-  async function check(name: Name, endpoint: Address, tokens: readonly Address[]) {
-    for (const token of tokens)
-      await wallet.writeContractSync({
-        address: endpoint,
-        abi: artifacts[name].abi,
-        functionName: 'setChecker',
-        args: [portal, token, operator.address],
-        throwOnReceiptRevert: true,
-      })
-  }
   async function enable(token: Address) {
     await portalAdmin.writeContractSync({
       address: portal,
@@ -242,7 +231,6 @@ export function localEndpoints(
     orgId: bigint,
     recovery: Address,
   ) {
-    await check('EarnEndpoint', endpoint, [cash, share])
     const bind = (deposit: boolean) =>
       configure('EarnEndpoint', endpoint, 'registerVault', [
         route(orgId, deposit ? cash : share, deposit ? share : cash, recovery),

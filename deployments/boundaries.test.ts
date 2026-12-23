@@ -257,8 +257,7 @@ test('routers, spenders and card programs are immutable: no owner, setter, pause
         .map(([, list]) => file + ' is ' + list!.trim())
       return [...functions, ...bases]
     })
-  // Reviewed: rotates a shared endpoint's return-path signer. It cannot change routes, terms or funds.
-  const reviewed = ['src/zone/endpoints/ZoneEndpoint.sol setChecker']
+  const reviewed: string[] = []
   expect(declared.filter((entry) => !reviewed.includes(entry))).toEqual([])
   expect(reviewed.filter((entry) => !declared.includes(entry))).toEqual([])
 })

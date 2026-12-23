@@ -28,8 +28,7 @@ Swaps are not part of this proposal. A venue that settles later needs its own de
 1. The Portal admin enables the TIP-20s and, where enforced, admits the endpoint as a callback
    gateway. The org admin uses `setL1Target` for the input (withdraw to) and output (deposit from).
    An open direction does not require a target. The policy covers future members too.
-2. The product operator sets a checker for the Portal and output token, then registers an immutable
-   [route](../../src/interfaces/zone/IZoneEndpoint.sol). A route cannot be registered without one.
+2. The product operator registers an immutable [route](../../src/interfaces/zone/IZoneEndpoint.sol).
    Its ID commits to the chain, endpoint, terms, product binding and version. There is no route
    setter or global pause. The operator can permanently retire individual IDs, including requests
    still in flight. Replacing any term needs a new ID and a new signed instruction.
@@ -46,8 +45,6 @@ Swaps are not part of this proposal. A venue that settles later needs its own de
 For example, for a vault with no conversion:
 
 ```solidity
-earn.setChecker(portal, share, checker);
-earn.setChecker(portal, asset, checker);
 Route memory r = Route(portal, org, asset, share, recovery, cap);
 bytes32 entry = earn.registerVault(r, vault, IPropAMMVenue(address(0)), 0, true, version);
 // The inverse route has its own input cap and can outlive entry.
@@ -55,31 +52,22 @@ Route memory back = Route(portal, org, share, asset, recovery, shareCap);
 bytes32 exit = earn.registerVault(back, vault, IPropAMMVenue(address(0)), 0, false, version);
 ```
 
-**One checker per return path.** A receiving org sees the endpoint and token, not the route, so
-every route that returns a token to a Portal shares that path's checker. It is never zero. The
-operator can rotate it at any time. Rotation applies to every route on the path at once, and
-instructions the old checker signed bounce. Never reassign a retired checker: its unexpired,
-unused instructions would work again. For a signer set, make the checker an ERC-1271 contract
-and rotate members behind it. The operator role moves in two steps (`transferOperator`, then
+The operator role moves in two steps (`transferOperator`, then
 `acceptOperator`); deploy with a multisig or transfer to one before registering production routes.
 Disabling the last route does not erase a receiving org's deposit permissions.
 
 ## What the wallet signs
 
 Approve the Outbox for input plus withdrawal fee. Request a callback to the selected endpoint
-with a self fallback, `revealOrg = true` and `abi.encode(instruction, signature)` (704 bytes with
-the normal encrypted payload and one ECDSA signature). The [encoder](../../e2e/endpoints/interface.ts) uses the org-revealing
+with a self fallback, `revealOrg = true` and `abi.encode(instruction)` (544 bytes with the normal
+encrypted payload). The [encoder](../../e2e/endpoints/interface.ts) uses the org-revealing
 overload; an existing grant for the older selector or a different token does not cover it.
-
-- The checker signs `instructionDigest(instruction, amount)` before the withdrawal: raw ECDSA
-  over the 32-byte digest for an account, ERC-1271 for a contract. The digest covers the chain,
-  endpoint, exact input amount and every instruction field, including the ciphertext. Nothing is
-  written on L1 before delivery.
 
 - The withdrawal fixes the input amount. The instruction fixes the route, unique reference,
   expiry, minimum **net** return, maximum deposit fee, card payment and encrypted recipient.
-  Encrypt with the endpoint as the deposit sender. Use an opaque reference, not an account
-  identifier.
+  Encrypt for the holder's own account with the endpoint as the deposit sender. Use an opaque,
+  unpredictable reference, not an account identifier: anyone in the route's org who knows a
+  reference can consume it first.
 - Every callback returns something to the source Zone, so `minNet` is always positive and must
   cover the bounce reserve.
 - For Earn, subtract the current deposit fee from the gross preview **before** applying slippage.
@@ -108,17 +96,15 @@ checking the engine, pair, oracle, handler and beacon does not attest to arbitra
 Vault, pool, clone and Portal calls still use exact pulls. Approve those implementations and their
 upgrade governance for the entire shared address, not just for the org requesting a route.
 
-**Org is not identity.** L1 sees the org, instruction, amounts and timing, not which wallet or key signed.
-It cannot tell who receives an encrypted deposit. Without a checker, a holder could send the return
-to anyone in another org that accepts this endpoint, bypassing their own org's outbound rules.
-So every instruction needs the checker's signature. Before signing, the checker authenticates the holder
-and their org, constructs the ciphertext for a recipient that org may pay, and for cards approves
-the payment. The endpoint verifies the signature in the callback, so there is no confirmation to
-race the relay and the checker needs no Zone reads. The reference makes an instruction single use.
-The signature does not bind the withdrawal: anyone in the route's org who obtained the instruction
-could deliver it once with the exact amount, which only pays its encrypted recipient. Hand
-instructions only to the requesting holder. The [local checker](../../e2e/spend/bridge/src/endpoints.ts) is a test
-key, not a live service.
+**Accepted risk: the return recipient is not authenticated.** L1 sees the org, instruction,
+amounts and timing, not which wallet signed, and it cannot read the encrypted recipient. T15 checks
+a return deposit from the endpoint to the recipient's org, never against the withdrawing org. So a
+member can direct a return to any account whose org accepts deposits from this endpoint, bypassing
+their own org's outbound rules. It moves only that member's own funds. `ZoneRouter` and
+`SingleZoneEarnRouter` have the same property. Limit a shared endpoint to orgs that accept this, or
+to Portals where every org that accepts the endpoint may receive from every other. Closing it
+needs protocol support for returning a callback's output to the withdrawal's own fallback
+recipient. The reference makes an instruction single use.
 
 ## Settlement and cutover
 
@@ -130,12 +116,11 @@ key, not a live service.
   before expanding permissions or removing membership. Org zero is not a spending restriction.
 - **One path per authorization.** Persist the program, reference, route, amount and payer before
   submission. Drain pending authorizations, callbacks and refunds on their original path. Verify
-  the new payer, program admission, checker and return path. Remove old card targets before
+  the new payer, program admission and return path. Remove old card targets before
   enabling the new one; a router retained for sends should list only the send integration.
   A program reference is unique within this endpoint, not across deployments or legacy callers.
   Roll back by stopping new submissions and reconciling first, never by resubmitting elsewhere.
-- **Execution.** A Zone receipt does not prove payment, and an instruction whose checker was
-  rotated bounces. Reconcile the withdrawal by Portal and sender tag. Within its log interval match
+- **Execution.** A Zone receipt does not prove payment. Reconcile the withdrawal by Portal and sender tag. Within its log interval match
   `Settled` (input and change), the clone's execution, currency, amount, reference, destination
   and actual payer. Do not promise rapid approval before settlement
   without an accepted policy for late or failed settlement. An unknown result stays pending.

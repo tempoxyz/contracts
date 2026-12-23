@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
-import { SignatureChecker } from "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
 import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 import { ITIP403Registry } from "tempo-std/interfaces/ITIP403Registry.sol";
 import { StdPrecompiles } from "tempo-std/StdPrecompiles.sol";
@@ -23,20 +22,17 @@ interface IOrgPortal is IZonePortal, IZonePortalFees {
 }
 
 /// @notice Shared transport for one product. No arbitrary calls, payer addresses or cross-Portal returns.
-/// @dev Only an authenticated, checker-signed callback can spend its input. There is no sweep or executor
-///      role. Every route is checked: an open return would let a holder credit any org that accepts us.
+/// @dev Only an authenticated callback from the route's Portal and org can spend its input. There is no
+///      sweep or executor role. The return recipient is the holder's ciphertext and is not checked here.
 abstract contract ZoneEndpoint is IZoneEndpoint {
     IZoneFactory internal constant FACTORY = IZoneFactory(ZONE_FACTORY_ADDRESS);
-    /// @notice Registers new terms, sets checkers and can retire an ID permanently. Cannot rewrite or
+    /// @notice Registers new terms and can retire an ID permanently. Cannot rewrite or
     ///         reactivate one. Transfer is two-step so a multisig can take over or rotate.
     address public operator;
     address public pendingOperator;
     uint64 private immutable _messengerOnly;
     bool private transient _busy;
 
-    /// @notice One signer authority per return path. A receiving org can allow only this address, not a
-    ///         route, so every route returning this token to this Portal shares it. Never zero once set.
-    mapping(address portal => mapping(address token => address)) public checker;
     mapping(bytes32 id => Route) private _routes;
     mapping(bytes32 id => bool) public disabled;
     mapping(bytes32 scope => mapping(bytes32 ref => bool)) private _settled;
@@ -45,7 +41,6 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     error InvalidRoute();
     error InvalidSource();
     error InvalidInstruction();
-    error InvalidSignature();
     error AlreadySettled();
     error IncorrectAmount();
     error UnexpectedAllowance();
@@ -97,17 +92,6 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         emit PendingOperatorSet(address(0));
     }
 
-    /// @notice Rotates the signer for every route on this return path. Instructions it signed before stop working.
-    /// @dev Use a contract (ERC-1271) for a signer set. There is no unchecked return path.
-    function setChecker(address portal, address token, address checker_) external onlyOperator {
-        if (checker_ == address(0) || !FACTORY.isZonePortal(portal) || !StdPrecompiles.TIP20_FACTORY.isTIP20(token)) {
-            revert InvalidRoute();
-        }
-        checker[portal][token] = checker_;
-        emit CheckerSet(portal, token, checker_);
-    }
-
-    /// @notice Never reassign a retired checker: instructions it signed that are unexpired and unused would work again.
     /// @dev Replacing any term, including the product binding, creates a different signed route.
     function _install(Route calldata r, bytes32 binding, bytes32 version) internal returns (bytes32 id) {
         if (
@@ -115,7 +99,7 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
                 || !StdPrecompiles.TIP20_FACTORY.isTIP20(r.input) || !StdPrecompiles.TIP20_FACTORY.isTIP20(r.output)
         ) revert InvalidRoute();
         id = keccak256(abi.encode(block.chainid, address(this), r, binding, version));
-        if (_routes[id].portal != address(0) || checker[r.portal][r.output] == address(0)) revert InvalidRoute();
+        if (_routes[id].portal != address(0)) revert InvalidRoute();
         _routes[id] = r;
         emit Configured(id, r.portal, r.org);
     }
@@ -125,11 +109,6 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         if (_routes[id].portal == address(0) || disabled[id]) revert InvalidRoute();
         disabled[id] = true;
         emit Disabled(id);
-    }
-
-    /// @inheritdoc IZoneEndpoint
-    function instructionDigest(Instruction memory i, uint128 amount) public view returns (bytes32) {
-        return keccak256(abi.encode(block.chainid, address(this), amount, i));
     }
 
     /// @inheritdoc IWithdrawalReceiver
@@ -144,7 +123,7 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         if (msg.sender != ZONE_MESSENGER_ADDRESS || FACTORY.zones(zoneId).portal != portal) {
             revert InvalidSource();
         }
-        (Instruction memory i, bytes memory signature) = abi.decode(data, (Instruction, bytes));
+        Instruction memory i = abi.decode(data, (Instruction));
         Route memory r = route(i.route);
         if (r.portal != portal || r.input != input || disabled[i.route]) revert InvalidRoute();
         if (!IOrgPortal(portal).isIdentityEnforced() || IOrgPortal(portal).callbackSenderOrg() != r.org) {
@@ -158,10 +137,6 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
 
         bytes32 scope = _scope(i.route);
         if (_settled[scope][i.ref]) revert AlreadySettled();
-        // Signed before the withdrawal, so nothing races the relay. The reference makes it single use.
-        if (!SignatureChecker.isValidSignatureNow(checker[portal][r.output], instructionDigest(i, amount), signature)) {
-            revert InvalidSignature();
-        }
         _settled[scope][i.ref] = true;
         _settle(r, amount, i);
         return IWithdrawalReceiver.onWithdrawalReceived.selector;

@@ -19,18 +19,18 @@ contract EndpointConfigTest is EndpointFixture {
 
     function test_requiresAFactory() public {
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        new BridgeCardEndpoint(address(this), IBridgeSpenderFactory(checker));
+        new BridgeCardEndpoint(address(this), IBridgeSpenderFactory(stray));
     }
 
     function test_rejectUnregisteredPortalInvalidTokensAndEmptyBudget() public {
         Route memory r = _route(first, address(usd), address(unit));
-        r.portal = checker;
+        r.portal = stray;
         _invalidMarket(r, market);
         r.portal = address(first);
-        r.input = checker;
+        r.input = stray;
         _invalidMarket(r, market);
         r.input = address(usd);
-        r.output = checker;
+        r.output = stray;
         _invalidMarket(r, market);
         r.output = address(unit);
         r.maxInput = 0;
@@ -63,7 +63,7 @@ contract EndpointConfigTest is EndpointFixture {
 
     function test_rejectEmptySelfPortalOrSameTokenMarket() public {
         Route memory r = _route(first, address(usd), address(unit));
-        _invalidMarket(r, IExactInputMarket(checker));
+        _invalidMarket(r, IExactInputMarket(stray));
         _invalidMarket(r, IExactInputMarket(address(transport)));
         _invalidMarket(r, IExactInputMarket(address(first)));
         r.output = r.input;
@@ -91,11 +91,11 @@ contract EndpointConfigTest is EndpointFixture {
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         earn.registerVault(r, v, none, 0, false, 0);
         r.input = address(usd);
-        vm.mockCall(address(v), abi.encodeCall(v.asset, ()), abi.encode(checker));
+        vm.mockCall(address(v), abi.encodeCall(v.asset, ()), abi.encode(stray));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         earn.registerVault(r, v, none, 0, true, "invalid asset");
         vm.mockCall(address(v), abi.encodeCall(v.asset, ()), abi.encode(address(usd)));
-        vm.mockCall(address(v), abi.encodeCall(v.engine, ()), abi.encode(checker));
+        vm.mockCall(address(v), abi.encodeCall(v.engine, ()), abi.encode(stray));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         earn.registerVault(r, v, none, 0, true, "no engine");
     }
@@ -145,7 +145,7 @@ contract EndpointConfigTest is EndpointFixture {
     }
 
     function test_handlerAndDelegatorMustBeContracts() public {
-        vm.mockCall(address(bridgeFactory), abi.encodeCall(bridgeFactory.implementation, ()), abi.encode(checker));
+        vm.mockCall(address(bridgeFactory), abi.encodeCall(bridgeFactory.implementation, ()), abi.encode(stray));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         _program(first, false, "v2");
         vm.mockCall(
@@ -156,7 +156,7 @@ contract EndpointConfigTest is EndpointFixture {
         vm.mockCall(
             address(bridgeFactory),
             abi.encodeCall(bridgeFactory.getSpenderHandlerWithCheckedPermissions, ("TS", spender)),
-            abi.encode(checker)
+            abi.encode(stray)
         );
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         _program(first, false, "v2");

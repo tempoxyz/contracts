@@ -15,7 +15,6 @@ import { TempoPrivateRail } from "./TempoRails.sol";
 ///      The local T15 suite exercises the org-revealing selector and the actual Portal instead.
 abstract contract EndpointRail is TempoPrivateRail {
     bytes32 private _routeId;
-    uint256 private constant _CHECKER_KEY = uint256(keccak256("endpoint rail checker"));
 
     function _railName() internal pure override returns (string memory) {
         return "endpoint.ts-private";
@@ -34,7 +33,6 @@ abstract contract EndpointRail is TempoPrivateRail {
             deployCode("BridgeCardEndpoint.sol:BridgeCardEndpoint", abi.encode(address(this), address(bridgeFactory)));
         Route memory r =
             Route(address(portal), 1, _inputToken(), _inputToken(), programRefundRecipient, type(uint128).max);
-        BridgeCardEndpoint(endpoint).setChecker(address(portal), _inputToken(), vm.addr(_CHECKER_KEY));
         _routeId = BridgeCardEndpoint(endpoint)
             .registerProgram(r, SPENDER_ID, settlement, address(usd), IEarnVault(_vaultFor()), 0);
         return endpoint;
@@ -45,8 +43,8 @@ abstract contract EndpointRail is TempoPrivateRail {
         return _changeReserve();
     }
 
-    /// @dev The checker signs the instruction and the exact withdrawal amount before the request.
-    function _callback(address user, uint256 amount, bytes32 actionId, uint256 maxShares)
+    /// @dev The instruction alone: the withdrawal fixes the input amount.
+    function _callback(address user, uint256 amount, bytes32 actionId, uint256)
         internal
         override
         returns (bytes memory)
@@ -64,10 +62,7 @@ abstract contract EndpointRail is TempoPrivateRail {
             back.keyIndex,
             back.encrypted
         );
-        uint128 input = uint128((_funding() == Funding.Earn ? maxShares : amount) + change);
-        (uint8 v, bytes32 r, bytes32 s) =
-            vm.sign(_CHECKER_KEY, BridgeCardEndpoint(gateway).instructionDigest(ins, input));
-        return abi.encode(ins, abi.encodePacked(r, s, v));
+        return abi.encode(ins);
     }
 
     function _railDeclineError(Decline reason) internal pure override returns (bytes4) {

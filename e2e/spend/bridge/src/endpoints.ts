@@ -30,7 +30,6 @@ export const settledAbi = () => artifact('BridgeCardEndpoint').abi
 
 export const paidAbi = parseAbi([
   'function disabled(bytes32 id) view returns (bool)',
-  'function checker(address portal, address token) view returns (address)',
   'function route(bytes32 id) view returns ((address portal,uint64 org,address input,address output,address recovery,uint128 maxInput))',
   'function program(bytes32 id) view returns ((bytes32 id,address destination,address token,address clone,address handler,address delegator,(address target,address asset,address engine) vault,(address pool,bytes32 customerId,address oracle,uint256 par) conversion))',
 ])
@@ -61,12 +60,6 @@ export async function setupCards(
   const local = localEndpoints(network, zone, operator, admin)
   const card = await local.deploy('BridgeCardEndpoint', operator.address, program.factory)
   const route = (input: Address) => local.route(1n, input, input, recovery)
-  // The fixture operator is also the payment authority that signs each instruction.
-  await local.check('BridgeCardEndpoint', card, [
-    pathUsd,
-    ...(vault ? [vault.earnShare] : []),
-    ...(flows ? [flows.privateAsset] : []),
-  ])
   const bind = (input: Address, token: Address, earn: Address = zeroAddress) =>
     local.configure('BridgeCardEndpoint', card, 'registerProgram', [
       route(input),
@@ -158,17 +151,11 @@ export async function setupCards(
   assert(enforced && !open && admitted && !legacy && member === 1n, 'Unexpected card admission')
   async function check(id: Hex, token: Address, currency: Address, target: Address = zeroAddress) {
     const binding = { address: card, abi: paidAbi, args: [id] } as const
-    const [terms, payment, disabled, signer, policy, edge, peerEdge, [deposit, withdraw]] =
+    const [terms, payment, disabled, policy, edge, peerEdge, [deposit, withdraw]] =
       await Promise.all([
         local.wallet.readContract({ ...binding, functionName: 'route' }),
         local.wallet.readContract({ ...binding, functionName: 'program' }),
         local.wallet.readContract({ ...binding, functionName: 'disabled' }),
-        local.wallet.readContract({
-          address: card,
-          abi: paidAbi,
-          functionName: 'checker',
-          args: [zone.portal, token],
-        }),
         local.registrar.readContract({ ...org, functionName: 'l1Policy', args: [1n, token] }),
         local.registrar.readContract({ ...org, functionName: 'edge', args: [1n, 1n, token] }),
         local.registrar.readContract({ ...org, functionName: 'edge', args: [1n, 2n, token] }),
@@ -183,7 +170,6 @@ export async function setupCards(
         withdraw &&
         terms.org === 1n &&
         isAddressEqual(terms.portal, zone.portal) &&
-        isAddressEqual(signer, operator.address) &&
         isAddressEqual(terms.recovery, recovery) &&
         isAddressEqual(terms.input, token) &&
         isAddressEqual(terms.output, token) &&
@@ -238,20 +224,9 @@ export async function setupCards(
     for (const key of keys) await requireRevoked(client, holder, key)
   }
 
-  // The operator signs instructions here as the fixture's payment authority, before each withdrawal.
-  const sign = (endpoint: Address, amount: bigint) => ({
-    checker: operator,
-    chainId: network.chainId,
-    endpoint,
-    amount,
-  })
-  /** A signed instruction for another endpoint of this fixture, such as the Earn gateway. */
-  const encode = (
-    endpoint: Address,
-    amount: bigint,
-    terms: Parameters<typeof encodeInstruction>[0],
-    recipient: Recipient,
-  ) => encodeInstruction(terms, recipient, sign(endpoint, amount))
+  /** An instruction for another endpoint of this fixture, such as the Earn gateway. */
+  const encode = (terms: Parameters<typeof encodeInstruction>[0], recipient: Recipient) =>
+    encodeInstruction(terms, recipient)
   type Funding = {
     id: Hex
     input: Address
@@ -270,8 +245,8 @@ export async function setupCards(
     change: bigint
     destination?: Address
     converted?: boolean
-    /** Sign with a key that is not the checker. The endpoint must refuse the instruction. */
-    forged?: boolean
+    /** Name a route this endpoint never registered. The endpoint must refuse the instruction. */
+    misrouted?: boolean
   }) {
     const {
       input,
@@ -282,7 +257,7 @@ export async function setupCards(
       change,
       destination = program.settlement,
       converted,
-      forged,
+      misrouted,
     } = terms
     const id = converted
       ? extra?.converted
@@ -294,27 +269,24 @@ export async function setupCards(
     assert(id !== undefined, 'Missing funding route')
     // No payee field exists. A different destination needs a different, unconfigured route.
     const allowed = isAddressEqual(destination, program.settlement)
-    // The checker constructs the ciphertext itself. A payer cannot supply an opaque redirect.
+    // Encrypt the return for the holder. The endpoint does not authenticate the recipient.
     const recipient = await Actions.zone.encryptedDeposit.prepareRecipient(local.wallet, {
       recipient: holder,
       sender: card,
       portalAddress: zone.portal,
       zoneId: zone.id,
     })
-    const data = await encodeInstruction(
+    const data = encodeInstruction(
       {
-        route: allowed ? id : keccak256(destination),
+        route: allowed && !misrouted ? id : keccak256(destination),
         ref,
         payment,
         feeCap,
         minNet: change - feeCap,
       },
       recipient,
-      forged
-        ? { ...sign(card, amount), checker: privateKeyToAccount(generatePrivateKey()) }
-        : sign(card, amount),
     )
-    if (allowed) {
+    if (allowed && !misrouted) {
       // Keep the route and payment fixed even if a bounced attempt needs a new ciphertext.
       const prior = authorized.get(ref)
       const funding = { id, input, amount, payment, feeCap, change }

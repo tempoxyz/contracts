@@ -14,7 +14,7 @@
 // transactions can use Earn or sends after the fixture revokes both Outbox keys.
 //
 // A Zone receipt proves a request, not payment. Measure submission and L1 execution separately,
-// then account for private change. The local T15 tests cover duplicate and forged instructions and
+// then account for private change. The local T15 tests cover duplicate and misrouted instructions and
 // check each refused withdrawal against its actual policy error. Keep the open T14 control.
 //
 // --earn also exercises deposit, redemption, sends, program refunds, pool pause and a closed
@@ -629,8 +629,8 @@ async function privateSpend(t: Prepared, run: string) {
         withdrawalFee,
       )
 
-    // A second signed request is not a transaction replay. The checker signs it again with the same
-    // payment ref; the endpoint must still refuse it.
+    // A second request is not a transaction replay. It carries the same payment ref; the endpoint
+    // must still refuse it.
     const before = await balance()
     const duplicate = await requestSpend(await callback(spendRef, program.settlement))
     assert(duplicate.status === 'success', 'Duplicate did not reach the endpoint')
@@ -650,11 +650,11 @@ async function privateSpend(t: Prepared, run: string) {
       'Repeated authorization paid twice',
     )
 
-    // An instruction not signed by the checker is not a payment. Reconcile both the failed delivery and
-    // the private bounce before retrying the same payment ref with a genuine signature.
+    // An instruction for an unregistered route is not a payment. Reconcile both the failed delivery and
+    // the private bounce before retrying the same payment ref on the configured route.
     const delayed = ref('late')
     const payment = 4_000_000n
-    const submit = async (forged: boolean) =>
+    const submit = async (misrouted: boolean) =>
       requestWithdrawal(
         card,
         payment + change,
@@ -665,19 +665,19 @@ async function privateSpend(t: Prepared, run: string) {
           ref: delayed,
           feeCap: depositFee,
           change,
-          forged,
+          misrouted,
         }),
       )
     const opening = await balance()
     const late = await submit(true)
-    assert(late.status === 'success', 'Expected a well-formed forged request')
+    assert(late.status === 'success', 'Expected a well-formed misrouted request')
     await withdrawalSettlement(l1Public, t.zone.portal, late, fromBlock, false)
     const fees =
       withdrawalFee + (await zoneTransactionFeeFromChain(bridgeZone, late, cardholder.address))
-    await waitFor('forged input returned', balance, (v) => v === opening - fees)
+    await waitFor('misrouted input returned', balance, (v) => v === opening - fees)
     assert(
       !(await settledEvents(delayed, fromBlock)).length,
-      'A forged instruction recorded a payment',
+      'A misrouted instruction recorded a payment',
     )
     const retry = await submit(false)
     assert(retry.status === 'success', 'Expected retry after the bounce')
@@ -719,7 +719,7 @@ async function privateSpend(t: Prepared, run: string) {
     await retireKey(userZoneReceipts, cardholder.address, bridgeKey.address)
     step(
       12,
-      'Direct exit, alternate fallback and legacy payment denied; duplicate and forged instructions bounced, signed retry paid once, key revoked',
+      'Direct exit, alternate fallback and legacy payment denied; duplicate and misrouted instructions bounced, retry paid once, key revoked',
     )
   } else if (t.disposable) {
     const outsider = privateKeyToAccount(generatePrivateKey()).address
@@ -1080,10 +1080,8 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
       portalAddress: t.zone.portal,
       zoneId: t.zone.id,
     })
-    // Correctly signed: the Zone, not the endpoint, must refuse this redirect to another org.
+    // Well-formed: the Zone, not the endpoint, must refuse this redirect to another org.
     const data = await t.endpoints.encode(
-      extra.gateway,
-      base.amount,
       {
         route: extra.redeem,
         ref: keccak256(toHex(run)),
