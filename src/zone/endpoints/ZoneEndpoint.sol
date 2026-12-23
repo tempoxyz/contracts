@@ -17,13 +17,20 @@ import { IZonePortalFees } from "../../interfaces/zone/IZonePortalFees.sol";
 
 /// @dev T15 additions. An undisclosed org and an unassigned sender both read as zero.
 interface IOrgPortal is IZonePortal, IZonePortalFees {
+    /// @dev TIP-1167: the only error a return outside a callback raises, whatever its arguments.
+    error NoActiveCallback();
+
     function callbackSenderOrg() external view returns (uint64);
     function isIdentityEnforced() external view returns (bool);
+    /// @dev TIP-1167: credits the fallback recipient of the withdrawal being delivered, which the Outbox
+    ///      requires to be its sender. Not on any Portal until a later hardfork.
+    function returnToZone(address token, uint128 amount) external returns (bytes32);
 }
 
 /// @notice Shared transport for one product. No arbitrary calls, payer addresses or cross-Portal returns.
 /// @dev Only an authenticated callback from the route's Portal and org can spend its input. There is no
-///      sweep or executor role. The return recipient is the holder's ciphertext and is not checked here.
+///      sweep or executor role. Until a Portal's returns are activated, the return recipient is the holder's
+///      ciphertext and is not checked here; afterwards the Portal returns to the withdrawal's sender.
 abstract contract ZoneEndpoint is IZoneEndpoint {
     IZoneFactory internal constant FACTORY = IZoneFactory(ZONE_FACTORY_ADDRESS);
     /// @notice Registers new terms and can retire an ID permanently. Cannot rewrite or
@@ -36,6 +43,8 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     mapping(bytes32 id => Route) private _routes;
     mapping(bytes32 id => bool) public disabled;
     mapping(bytes32 scope => mapping(bytes32 ref => bool)) private _settled;
+    /// @inheritdoc IZoneEndpoint
+    mapping(address portal => bool) public returnsActive;
 
     error Unauthorized();
     error InvalidRoute();
@@ -44,6 +53,7 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     error AlreadySettled();
     error IncorrectAmount();
     error UnexpectedAllowance();
+    error ReturnsUnavailable();
 
     constructor(address operator_) {
         if (operator_ == address(0)) revert Unauthorized();
@@ -111,6 +121,23 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         emit Disabled(id);
     }
 
+    /// @inheritdoc IZoneEndpoint
+    /// @dev Only a Portal with TIP-1167 rejects this probe with NoActiveCallback; an older Portal has no such
+    ///      function, and inside a callback the zero token fails differently. No owner and no way back.
+    // The Factory registers no zero Portal.
+    // forge-lint: disable-next-line(missing-zero-check)
+    function activateReturns(address portal) external {
+        if (returnsActive[portal] || !FACTORY.isZonePortal(portal)) revert ReturnsUnavailable();
+        // The probe moves nothing, and setting the flag again is idempotent.
+        // forge-lint: disable-next-line(reentrancy-no-eth)
+        (bool ok, bytes memory reason) = portal.call(abi.encodeCall(IOrgPortal.returnToZone, (address(0), 0)));
+        if (ok || keccak256(reason) != keccak256(abi.encodePacked(IOrgPortal.NoActiveCallback.selector))) {
+            revert ReturnsUnavailable();
+        }
+        returnsActive[portal] = true;
+        emit ReturnsActivated(portal);
+    }
+
     /// @inheritdoc IWithdrawalReceiver
     function onWithdrawalReceived(
         uint32 zoneId,
@@ -157,9 +184,12 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
 
         uint256 beforePortal = ITIP20(r.output).balanceOf(r.portal);
         _approve(r.output, r.portal, gross);
-        // The Portal also requires the net deposit to cover its live bounce-back reserve.
         // forge-lint: disable-next-line(unsafe-typecast)
-        bytes32 hash = portal.depositEncrypted(r.output, uint128(gross), i.keyIndex, i.encrypted, r.recovery);
+        uint128 out = uint128(gross);
+        // An encrypted deposit's net must also cover the Portal's live bounce-back reserve.
+        bytes32 hash = returnsActive[r.portal]
+            ? portal.returnToZone(r.output, out)
+            : portal.depositEncrypted(r.output, out, i.keyIndex, i.encrypted, r.recovery);
         _spent(r.output, r.portal);
         if (
             hash == 0 || _balance(r.input) != inputBase || _balance(r.output) != outputBase

@@ -28,13 +28,15 @@ struct Instruction {
 }
 
 /// @notice A shared withdrawal receiver. A route admits one Portal and disclosed org.
-/// @dev The encrypted return recipient is not authenticated: a member can direct a return to any account
-///      whose org accepts deposits from this endpoint. See docs/zone/endpoints.md.
+/// @dev Until a Portal's returns are activated (TIP-1167), the encrypted return recipient is not
+///      authenticated: a member can direct a return to any account whose org accepts deposits from this
+///      endpoint. See docs/zone/endpoints.md.
 interface IZoneEndpoint is IWithdrawalReceiver {
     event Configured(bytes32 indexed id, address indexed portal, uint64 indexed org);
     event Disabled(bytes32 indexed id);
     event PendingOperatorSet(address indexed pendingOperator);
     event OperatorTransferred(address indexed previous, address indexed operator);
+    event ReturnsActivated(address indexed portal);
     /// @notice One per successful callback. Join the deposit hash to the Portal's deposit or bounce to
     ///         reconcile private credit or the route's recovery.
     event Settled(
@@ -45,5 +47,10 @@ interface IZoneEndpoint is IWithdrawalReceiver {
     function disabled(bytes32 id) external view returns (bool);
     /// @notice Whether a reference was used on this route's scope: the route itself, or for cards the program.
     function isSettled(bytes32 route, bytes32 ref) external view returns (bool);
+    /// @notice Whether this Portal's returns use TIP-1167 returnToZone, which credits the withdrawal's
+    ///         sender and ignores the encrypted recipient and recovery account.
+    function returnsActive(address portal) external view returns (bool);
     function disable(bytes32 id) external;
+    /// @notice Anyone can switch a Portal to returnToZone once it supports TIP-1167. One-way.
+    function activateReturns(address portal) external;
 }

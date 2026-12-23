@@ -102,9 +102,19 @@ a return deposit from the endpoint to the recipient's org, never against the wit
 member can direct a return to any account whose org accepts deposits from this endpoint, bypassing
 their own org's outbound rules. It moves only that member's own funds. `ZoneRouter` and
 `SingleZoneEarnRouter` have the same property. Limit a shared endpoint to orgs that accept this, or
-to Portals where every org that accepts the endpoint may receive from every other. Closing it
-needs protocol support for returning a callback's output to the withdrawal's own fallback
-recipient. The reference makes an instruction single use.
+to Portals where every org that accepts the endpoint may receive from every other. The reference
+makes an instruction single use.
+
+**TIP-1167 switch.** TIP-1167 adds `ZonePortal.returnToZone(token, amount)`, which credits the
+fallback recipient of the withdrawal being delivered, and requires a callback withdrawal to name
+its sender as that recipient. Once a Portal has it, anyone can call `activateReturns(portal)` on
+each endpoint. It probes `returnToZone` outside a callback and sets `returnsActive(portal)` only if
+the Portal rejects it with `NoActiveCallback`. The switch is per Portal and endpoint, has no owner
+and cannot be undone. From then on, returns and card change on that Portal go through
+`returnToZone`: they credit the withdrawer, and the encrypted recipient, key index and recovery
+account are ignored. A failed credit stays in the Zone's refund registry. Until then nothing
+changes, and if TIP-1167 ships with a different interface the switch never sets. Wallets and card
+keys should already set `zoneFallbackRecipient` to the sender so the switch needs no client change.
 
 ## Settlement and cutover
 

@@ -37,6 +37,10 @@ contract Delivery {
     address public recovery;
     bool public shortCredit;
     bool public missingHash;
+    bool public supportsReturns;
+    bool public returned;
+
+    error NoActiveCallback();
 
     constructor(uint32 id) {
         zone = id;
@@ -52,6 +56,11 @@ contract Delivery {
 
     function setShortCredit() external {
         shortCredit = true;
+    }
+
+    /// @dev Models a TIP-1167 Portal. Without it, returnToZone reverts like a missing function.
+    function setSupportsReturns() external {
+        supportsReturns = true;
     }
 
     function relay(address target, address token, uint128 amount, uint64 org, bytes32 tag, bytes calldata data)
@@ -77,6 +86,17 @@ contract Delivery {
         net = amount - calculateDepositFee;
         recovery = refund;
         return missingHash ? bytes32(0) : keccak256(abi.encode(token, amount, refund));
+    }
+
+    function returnToZone(address token, uint128 amount) external returns (bytes32) {
+        require(supportsReturns);
+        if (msg.sender != _target) revert NoActiveCallback();
+        _target = address(0);
+        require(ITIP20(token).transferFrom(msg.sender, address(this), amount));
+        require(ITIP20(token).transfer(address(0xfee), calculateDepositFee));
+        net = amount - calculateDepositFee;
+        returned = true;
+        return keccak256(abi.encode(token, amount, msg.sender));
     }
 }
 
