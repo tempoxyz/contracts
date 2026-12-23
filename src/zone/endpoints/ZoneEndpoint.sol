@@ -122,11 +122,12 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     }
 
     /// @inheritdoc IZoneEndpoint
-    /// @dev Only a Portal with TIP-1167 rejects this probe with NoActiveCallback; an older Portal has no such
-    ///      function, and inside a callback the zero token fails differently. No owner and no way back.
+    /// @dev The operator picks the moment, after withdrawals requested before the fork have drained. Only a
+    ///      Portal with TIP-1167 rejects this probe with NoActiveCallback; an older Portal has no such function,
+    ///      so a mistaken activation cannot strand every callback on that Portal. No way back.
     // The Factory registers no zero Portal.
     // forge-lint: disable-next-line(missing-zero-check)
-    function activateReturns(address portal) external {
+    function activateReturns(address portal) external onlyOperator {
         if (returnsActive[portal] || !FACTORY.isZonePortal(portal)) revert ReturnsUnavailable();
         // The probe moves nothing, and setting the flag again is idempotent.
         // forge-lint: disable-next-line(reentrancy-no-eth)

@@ -51,6 +51,6 @@ interface IZoneEndpoint is IWithdrawalReceiver {
     ///         sender and ignores the encrypted recipient and recovery account.
     function returnsActive(address portal) external view returns (bool);
     function disable(bytes32 id) external;
-    /// @notice Anyone can switch a Portal to returnToZone once it supports TIP-1167. One-way.
+    /// @notice The operator switches a Portal to returnToZone once it supports TIP-1167. One-way.
     function activateReturns(address portal) external;
 }

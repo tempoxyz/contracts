@@ -7,7 +7,7 @@ import { IOrgPortal, ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEnd
 import { IExactInputMarket } from "../../../zone/endpoints/TransportHarness.sol";
 import { Delivery, EndpointFixture } from "./EndpointFixture.sol";
 
-/// @dev TIP-1167 switch: returns move from the encrypted deposit to returnToZone, per Portal, once.
+/// @dev TIP-1167 switch: the operator moves returns from the encrypted deposit to returnToZone, per Portal, once.
 contract EndpointReturnsTest is EndpointFixture, IExactInputMarket {
     function test_returnsStayEncryptedUntilThePortalHasReturnToZone() public {
         vm.expectRevert(ZoneEndpoint.ReturnsUnavailable.selector);
@@ -18,12 +18,14 @@ contract EndpointReturnsTest is EndpointFixture, IExactInputMarket {
         assertEq(first.recovery(), recovery);
     }
 
-    function test_anyoneActivatesAPortalOnceAndOnlyThatPortal() public {
+    function test_operatorActivatesAPortalOnceAndOnlyThatPortal() public {
         first.setSupportsReturns();
         second.setSupportsReturns();
+        vm.prank(stray);
+        vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
+        earn.activateReturns(address(first));
         vm.expectEmit(address(earn));
         emit IZoneEndpoint.ReturnsActivated(address(first));
-        vm.prank(stray);
         earn.activateReturns(address(first));
         assertTrue(earn.returnsActive(address(first)));
         assertFalse(earn.returnsActive(address(second)));
@@ -87,7 +89,7 @@ contract EndpointReturnsTest is EndpointFixture, IExactInputMarket {
     function exactInputPrepaid(address, address output, uint128 amount, uint128, bytes32) external returns (uint128) {
         (bool ok, bytes memory reason) =
             address(transport).call(abi.encodeCall(transport.activateReturns, (address(first))));
-        require(!ok && bytes4(reason) == ZoneEndpoint.ReturnsUnavailable.selector);
+        require(!ok && bytes4(reason) == ZoneEndpoint.Unauthorized.selector);
         require(ITIP20(output).transfer(msg.sender, amount));
         return amount;
     }

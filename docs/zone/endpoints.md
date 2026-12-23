@@ -107,14 +107,42 @@ makes an instruction single use.
 
 **TIP-1167 switch.** TIP-1167 adds `ZonePortal.returnToZone(token, amount)`, which credits the
 fallback recipient of the withdrawal being delivered, and requires a callback withdrawal to name
-its sender as that recipient. Once a Portal has it, anyone can call `activateReturns(portal)` on
-each endpoint. It probes `returnToZone` outside a callback and sets `returnsActive(portal)` only if
-the Portal rejects it with `NoActiveCallback`. The switch is per Portal and endpoint, has no owner
-and cannot be undone. From then on, returns and card change on that Portal go through
+its sender as that recipient. Once a Portal has it, the operator calls `activateReturns(portal)` on
+each endpoint, after withdrawals requested before the fork have drained: a return to one of those
+credits whatever fallback recipient it named. It probes `returnToZone` outside a callback and sets
+`returnsActive(portal)` only if the Portal rejects it with `NoActiveCallback`, so it cannot be set
+on a Portal without the function. The switch is per Portal and endpoint and cannot be undone. From then on, returns and card change on that Portal go through
 `returnToZone`: they credit the withdrawer, and the encrypted recipient, key index and recovery
 account are ignored. A failed credit stays in the Zone's refund registry. Until then nothing
 changes, and if TIP-1167 ships with a different interface the switch never sets. Wallets and card
 keys should already set `zoneFallbackRecipient` to the sender so the switch needs no client change.
+
+## Deployment
+
+[DeployEndpointsScript](../../script/zone/deploy/DeployEndpoints.s.sol) deploys one `EarnEndpoint` and,
+given Bridge's spender factory, one `BridgeCardEndpoint`. It registers the first routes as the deployer,
+checks each stored route against its input, nominates the operator and writes the addresses and route
+IDs to `.latestOutputs` of the output file. Encode its typed input with `deployEndpointsScriptAbi`
+from `@tempoxyz/contracts`:
+
+```sh
+CALLDATA=0x... # encodeFunctionData({ abi: deployEndpointsScriptAbi, functionName: 'run', args: [input] })
+DEPLOYER_PRIVATE_KEY=... forge script script/zone/deploy/DeployEndpoints.s.sol:DeployEndpointsScript \
+  --sig "$CALLDATA" --rpc-url "$TEMPO_RPC_URL" --broadcast
+```
+
+Then, in order:
+
+1. **Operator.** The multisig calls `acceptOperator()` on each endpoint. Read back `operator()` and
+   `pendingOperator() == 0`. Later routes are registered by the multisig.
+2. **Zone.** The Portal administrator admits each endpoint as a callback gateway. Each org admin sets
+   the endpoints as L1 targets for the route's tokens, and allows deposits from the endpoints.
+3. **Card program.** Bridge admits the card endpoint as the program's payer.
+4. **Check.** Run one small Earn deposit, redemption and card payment per route, and reconcile each
+   by `Settled` as in [Settlement and cutover](#settlement-and-cutover).
+5. **T16.** Once the Portal runs T16 and withdrawals requested before the fork have settled, the
+   multisig calls `activateReturns(portal)` on each endpoint for each Portal. Read back
+   `returnsActive(portal)`.
 
 ## Settlement and cutover
 
