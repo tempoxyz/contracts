@@ -246,7 +246,6 @@ export function localEndpoints(
     deploy,
     configure,
     route,
-    check,
     setupIdentity,
     enable,
     identityCall,
