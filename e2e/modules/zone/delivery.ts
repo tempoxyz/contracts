@@ -31,6 +31,13 @@ export const zoneDepositAbi = [
   { ...getAbiItem({ abi: Abis.zoneInbox, name: 'DepositFailed' }), name: 'EncryptedDepositFailed' },
 ] as const
 
+// T15 adds a WithdrawalBounceBackProcessed overload with the withdrawal's fallbackNonce.
+const bounceBackEvents = Abis.zoneInbox.filter(
+  (item) =>
+    item.type === 'event' &&
+    (item.name === 'WithdrawalBounceBackProcessed' || item.name === 'WithdrawalBounceBackPending'),
+)
+
 /** The exact queued deposit and its fee from the transaction that created it. */
 export function portalDeposit(
   logs: readonly Log[],
@@ -275,6 +282,10 @@ export function processedCallbackBounce(options: {
         outcome.args.amount === options.amount,
       'Inbox bounced to a different recipient or amount',
     )
+    assert(
+      !('fallbackNonce' in outcome.args) || outcome.args.fallbackNonce === options.fallbackNonce,
+      'Inbox bounce names a different withdrawal',
+    )
     return true
   }
   return false
@@ -298,10 +309,7 @@ export async function waitForCallbackBounce(
     async () => {
       const logs = await client.getLogs({
         address: Addresses.zoneInbox,
-        events: [
-          getAbiItem({ abi: Abis.zoneInbox, name: 'WithdrawalBounceBackProcessed' }),
-          getAbiItem({ abi: Abis.zoneInbox, name: 'WithdrawalBounceBackPending' }),
-        ],
+        events: bounceBackEvents,
         fromBlock: options.fromBlock,
         toBlock: 'latest',
         strict: true,

@@ -215,6 +215,24 @@ describe('processedCallbackBounce', () => {
       'different recipient',
     )
   })
+  it('matches the fallback nonce of a T15 bounce', () => {
+    const t15 = (fallbackNonce: bigint) =>
+      event(
+        Abis.zoneInbox.filter(
+          (item) =>
+            item.type === 'event' &&
+            item.name === 'WithdrawalBounceBackProcessed' &&
+            item.inputs.length === 4,
+        ),
+        'WithdrawalBounceBackProcessed',
+        Addresses.zoneInbox,
+        { zoneFallbackRecipient: recipient, fallbackNonce, token, amount: 100n },
+      )
+    expect(processedCallbackBounce({ ...options, logs: [t15(8n)] })).toBe(true)
+    expect(() => processedCallbackBounce({ ...options, logs: [t15(9n)] })).toThrow(
+      'different withdrawal',
+    )
+  })
   it('keeps dynamic deposit offsets when a regular deposit precedes the callback bounce', () => {
     const regular = parseAbiParameters(
       '(address token, address sender, uint128 amount, address tempoRefundRecipient, uint256 keyIndex, (bytes32 ephemeralPubkeyX, uint8 ephemeralPubkeyYParity, bytes ciphertext, bytes12 nonce, bytes16 tag) encrypted)',

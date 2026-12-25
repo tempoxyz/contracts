@@ -15,7 +15,7 @@ import {
   type TransactionReceipt,
 } from 'viem'
 import { mainnet } from 'viem/chains'
-import { Abis, Actions, ExecutionError, TempoExecutionError } from 'viem/tempo'
+import { Abis, Addresses, Actions, ExecutionError, TempoExecutionError } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
 
 import type { E2eContext } from '../context.js'
@@ -220,7 +220,11 @@ describe('expectContractRevert', () => {
 
   it('rejects a different decoded Tempo error', async () => {
     const decoded = ExecutionError.from(
-      encodeErrorResult({ abi: Abis.tip20, errorName: 'InsufficientBalance' }),
+      encodeErrorResult({
+        abi: Abis.tip20,
+        errorName: 'InsufficientBalance',
+        args: [1n, 2n, Addresses.pathUsd],
+      }),
     )
     if (decoded.errorName === 'unknown') throw new Error('fixture error did not decode')
     const error = new TempoExecutionError({
