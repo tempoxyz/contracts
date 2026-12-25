@@ -2,8 +2,8 @@ import {
   decodeFunctionData,
   encodeAbiParameters,
   encodePacked,
-  getAbiItem,
   keccak256,
+  parseAbiParameters,
   parseEventLogs,
   zeroAddress,
   zeroHash,
@@ -25,8 +25,13 @@ type Refund = {
 }
 
 type MinedLog = Log<bigint, number, false>
-const withdrawalFunction = getAbiItem({ abi: Abis.zonePortal, name: 'processWithdrawals' })
-const withdrawalParameter = { ...withdrawalFunction.inputs[0], type: 'tuple' } as const
+// T15 adds senderOrg to withdrawals, but one in org 0 keeps the encoding without it in the queue hash.
+const withdrawalParameters = parseAbiParameters(
+  '(address token, bytes32 senderTag, address to, uint128 amount, bytes32 memo, uint64 gasLimit, uint64 fallbackNonce, bytes callbackData, bytes encryptedSender), bytes32',
+)
+const orgWithdrawalParameters = parseAbiParameters(
+  '(address token, bytes32 senderTag, address to, uint128 amount, bytes32 memo, uint64 gasLimit, uint64 fallbackNonce, bytes callbackData, bytes encryptedSender, uint64 senderOrg), bytes32',
+)
 // Native Withdrawal::sender_tag preserves the 52-byte zero-sender bounce tag, without the user nonce suffix.
 const bounceSenderTag = keccak256(encodePacked(['address', 'bytes32'], [zeroAddress, zeroHash]))
 
@@ -296,7 +301,9 @@ export function recipientRefundAmount(
       let hash = remainingQueue
       for (const withdrawal of [...withdrawals].reverse())
         hash = keccak256(
-          encodeAbiParameters([withdrawalParameter, { type: 'bytes32' }], [withdrawal, hash]),
+          'senderOrg' in withdrawal && withdrawal.senderOrg !== 0n
+            ? encodeAbiParameters(orgWithdrawalParameters, [withdrawal, hash])
+            : encodeAbiParameters(withdrawalParameters, [withdrawal, hash]),
         )
       assert(
         same(hash, suffix),

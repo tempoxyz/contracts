@@ -4,8 +4,8 @@ import {
   encodeEventTopics,
   encodeFunctionData,
   encodePacked,
-  getAbiItem,
   keccak256,
+  parseAbiParameters,
   zeroAddress,
   zeroHash,
   type Abi,
@@ -25,8 +25,12 @@ const token: Address = '0x20c0000000000000000000000000000000000001'
 const sender: Address = '0x0000000000000000000000000000000000000002'
 const recipient: Address = '0x0000000000000000000000000000000000000003'
 const options = { depositHash: hash(1), token, sender, recipient, netAmount: 100n }
-const process = getAbiItem({ abi: Abis.zonePortal, name: 'processWithdrawals' })
-const parameter = { ...process.inputs[0], type: 'tuple' } as const
+const [parameter] = parseAbiParameters(
+  '(address token, bytes32 senderTag, address to, uint128 amount, bytes32 memo, uint64 gasLimit, uint64 fallbackNonce, bytes callbackData, bytes encryptedSender)',
+)
+const [orgParameter] = parseAbiParameters(
+  '(address token, bytes32 senderTag, address to, uint128 amount, bytes32 memo, uint64 gasLimit, uint64 fallbackNonce, bytes callbackData, bytes encryptedSender, uint64 senderOrg)',
+)
 const withdrawal = {
   token,
   senderTag: keccak256(encodePacked(['address', 'bytes32'], [zeroAddress, zeroHash])),
@@ -148,6 +152,43 @@ describe('recipientRefundAmount', () => {
       recipientRefundAmount(batch, { ...evidence(), executions: [first], queueHead: 7n }),
     ).toBeUndefined()
     expect(recipientRefundAmount(batch, { ...evidence(), executions: [second, first] })).toBe(80n)
+  })
+
+  it('authenticates T15 withdrawals in org 0 against the hash without the org', () => {
+    const t15 = { ...withdrawal, senderOrg: 0n }
+    const data = evidence()
+    data.executions = [execution([t15, t15], zeroHash, [90n, 80n], 31n)]
+    expect(data.executions[0]!.transaction.input.slice(0, 10)).toBe('0xaf3e2f45')
+    expect(recipientRefundAmount(recipientRefundBatch(zoneLogs(), options), data)).toBe(80n)
+  })
+
+  it('commits a T15 withdrawal org other than 0 in the queue hash', () => {
+    const org = { ...withdrawal, senderOrg: 7n }
+    const none = { ...withdrawal, senderOrg: 0n }
+    const orgRoot = keccak256(
+      encodeAbiParameters([orgParameter, { type: 'bytes32' }], [org, suffix]),
+    )
+    const logs = zoneLogs()
+    logs[4] = log(
+      Abis.zoneOutbox,
+      'BatchFinalized',
+      { withdrawalQueueHash: orgRoot, withdrawalBatchIndex: 20n },
+      logs[4],
+    )
+    const batch = recipientRefundBatch(logs, options)
+    const data = { ...evidence(), logs: [submission(orgRoot)] }
+    expect(
+      recipientRefundAmount(batch, {
+        ...data,
+        executions: [execution([org, none], zeroHash, [90n, 80n], 31n)],
+      }),
+    ).toBe(80n)
+    expect(() =>
+      recipientRefundAmount(batch, {
+        ...data,
+        executions: [execution([none, none], zeroHash, [90n, 80n], 31n)],
+      }),
+    ).toThrow('authenticate the expected queue suffix')
   })
 
   it('does not confuse an earlier identical batch with the target batch', () => {
@@ -476,6 +517,7 @@ describe('recipientRefundAmount', () => {
 })
 
 type Withdrawal = AbiParameterToPrimitiveType<typeof parameter>
+type OrgWithdrawal = AbiParameterToPrimitiveType<typeof orgParameter>
 
 function hash(byte: number): Hex {
   return `0x${byte.toString(16).padStart(2, '0').repeat(32)}`
@@ -581,7 +623,7 @@ function submission(withdrawalQueueHash: Hex = root) {
 }
 
 function execution(
-  withdrawals: readonly Withdrawal[],
+  withdrawals: readonly Withdrawal[] | readonly OrgWithdrawal[],
   remainingQueue: Hex,
   amounts: readonly bigint[],
   blockNumber: bigint,
