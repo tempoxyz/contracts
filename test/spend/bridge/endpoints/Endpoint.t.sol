@@ -86,31 +86,20 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         bytes32 id = transport.registerMarket(_route(first, address(usd), address(unit)), this, 0);
         unit.mint(address(this), AMOUNT);
         uint256 before = usd.balanceOf(address(this));
+        transport.transferOperator(address(this));
         _deliver(first, address(transport), address(usd), AMOUNT, _instruction(id, 0));
         assertEq(usd.balanceOf(address(this)), before + AMOUNT);
         assertEq(first.net(), AMOUNT - FEE);
         assertFalse(transport.disabled(buy));
         assertEq(usd.allowance(address(transport), address(this)), 0);
+        // Outside the callback the nominee can accept.
+        assertEq(transport.pendingOperator(), address(this));
+        transport.acceptOperator();
     }
 
     function test_earnInstructionsCarryNoPayment() public {
         Instruction memory ins = _instruction(entry, 1);
         _expectReceiverError(address(earn), address(usd), AMOUNT, _data(ins), ZoneEndpoint.InvalidInstruction.selector);
-    }
-
-    function test_aVaultMustConsumeItsEntireAllowance() public {
-        // The vault delivers the right amount, but the token still reports spending authority.
-        vm.mockCall(
-            address(usd), abi.encodeCall(ITIP20.allowance, (address(earn), address(earnVault))), abi.encode(uint256(1))
-        );
-        _expectReceiverError(
-            address(earn),
-            address(usd),
-            AMOUNT,
-            _data(_instruction(entry, 0)),
-            ZoneEndpoint.UnexpectedAllowance.selector
-        );
-        assertFalse(earn.isSettled(entry, REF));
     }
 
     function test_marketMustReceiveTheFullTransferBeforeItCanFill() public {
@@ -134,8 +123,10 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         require(ITIP20(input).allowance(msg.sender, address(this)) == 0);
         (bool pulled,) = input.call(abi.encodeCall(ITIP20.transferFrom, (msg.sender, address(second), amount)));
         require(!pulled);
-        // The configured operator is also the venue in this test.
+        // The configured operator and nominee is also the venue in this test.
         (bool ok, bytes memory reason) = address(transport).call(abi.encodeCall(transport.disable, (buy)));
+        require(!ok && bytes4(reason) == ZoneEndpoint.Unauthorized.selector);
+        (ok, reason) = address(transport).call(abi.encodeCall(transport.acceptOperator, ()));
         require(!ok && bytes4(reason) == ZoneEndpoint.Unauthorized.selector);
         (ok, reason) = address(transport)
             .call(abi.encodeCall(transport.onWithdrawalReceived, (1, address(first), TAG, address(usd), AMOUNT, "")));

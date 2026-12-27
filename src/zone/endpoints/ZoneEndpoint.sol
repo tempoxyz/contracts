@@ -35,6 +35,8 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     IZoneFactory internal constant FACTORY = IZoneFactory(ZONE_FACTORY_ADDRESS);
     /// @dev Every Portal, including one not created yet, is this prefix followed by its Zone ID.
     bytes12 private constant _PORTAL_PREFIX = 0x5Ad000000000000000000000;
+    /// @dev Every TIP-20, including one not created yet. TIP-20 transfers to any of these addresses revert.
+    bytes12 private constant _TIP20_PREFIX = 0x20C000000000000000000000;
     /// @notice Registers new terms and can retire an ID permanently. Cannot rewrite or
     ///         reactivate one. Transfer is two-step so a multisig can take over or rotate.
     address public operator;
@@ -204,13 +206,13 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         emit Settled(i.route, i.ref, hash, amount, gross);
     }
 
-    /// @dev Portals, TIP-1022 aliases, TIP-1094 deposit addresses, low-numbered precompiles and system
-    ///      precompiles (a short prefix followed by zeros, at most a final 1) are not literal L1 recipients.
+    /// @dev Portals, TIP-20 addresses, TIP-1022 aliases, TIP-1094 deposit addresses, low-numbered precompiles
+    ///      and system precompiles (a short prefix followed by zeros, at most a final 1) are not literal L1
+    ///      recipients.
     function _literalRecipient(address account) internal view returns (bool) {
         return uint160(account) > type(uint16).max && account != address(this) && account != ZONE_MESSENGER_ADDRESS
             && bytes12(bytes20(account)) != _PORTAL_PREFIX && !FACTORY.isZonePortal(account)
-            && !StdPrecompiles.TIP20_FACTORY.isTIP20(account)
-            && !StdPrecompiles.ADDRESS_REGISTRY.isVirtualAddress(account)
+            && bytes12(bytes20(account)) != _TIP20_PREFIX && !StdPrecompiles.ADDRESS_REGISTRY.isVirtualAddress(account)
             && bytes9(bytes20(account) << 32) != bytes9(0xfcfcfcfcfcfcfcfcfc)
             && uint160(account) & type(uint120).max > 1;
     }

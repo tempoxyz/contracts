@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
+import { ERC165Checker } from "@openzeppelin/contracts/utils/introspection/ERC165Checker.sol";
+
+import { IEarnEngineRedeem } from "../../interfaces/earn/engines/IEarnEngineRedeem.sol";
 import { IEarnVault } from "../../interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../interfaces/external/propamm/IPropAMMVenue.sol";
 import { Instruction, Route } from "../../interfaces/zone/IZoneEndpoint.sol";
@@ -55,6 +58,10 @@ contract EarnEndpoint is VaultEndpoint {
     ) external onlyOperator returns (bytes32 id) {
         if (r.input == r.output) revert InvalidRoute();
         Vault memory v = _vault(target, deposit ? r.output : r.input);
+        // Not every engine redeems at once. The route pins the engine, so checking once is enough.
+        if (!deposit && !ERC165Checker.supportsInterface(v.engine, type(IEarnEngineRedeem).interfaceId)) {
+            revert InvalidRoute();
+        }
         address cash = deposit ? r.input : r.output;
         Conversion memory c = _conversion(v.asset, cash, pool, customerId);
         _bindCustomer(c, r.portal, r.org);

@@ -210,17 +210,20 @@ async function session(t: Prepared) {
 }
 type Session = Awaited<ReturnType<typeof session>>
 
-/** docs/zone/endpoints.md: 12 in, exactly 10 paid, 0.01 fee cap, at least 1.99 back. */
+/** docs/zone/endpoints.md: 12 in, exactly 10 paid, 0.1 fee cap, at least 1.9 back. */
 async function workedExample(t: Prepared, s: Session, ref: (label: string) => Hex) {
   const { setDepositRate } = t.endpoints!
-  const guide = { payment: 10_000_000n, change: 2_000_000n, feeCap: 10_000n }
+  const guide = { payment: 10_000_000n, change: 2_000_000n, feeCap: 100_000n }
   const fee = await s.depositFee()
   const reserve = await bounceReserve(t.l1Public, t.zone.portal)
-  assert(fee > guide.feeCap && reserve > 0n, 'Expected deposit and bounce-back fees')
-  await s.bounced(await s.submit({ ...guide, ref: ref('capped') }), 'IncorrectAmount')
+  assert(
+    fee === guide.feeCap && reserve > 0n,
+    "Expected the guide's deposit fee and a bounce reserve",
+  )
+  const capped = { ...guide, feeCap: fee - 1n, ref: ref('capped') }
+  await s.bounced(await s.submit(capped), 'IncorrectAmount')
 
-  // At the live fee the holder signs that cap instead. The payment is unchanged.
-  const priced = await s.submit({ ...guide, ref: ref('priced'), feeCap: fee })
+  const priced = await s.submit({ ...guide, ref: ref('priced') })
   const pricedReturn = await s.paid(priced)
   assert(
     pricedReturn.fee === fee && pricedReturn.netAmount === guide.change - fee,
@@ -228,22 +231,23 @@ async function workedExample(t: Prepared, s: Session, ref: (label: string) => He
   )
   await waitFor('priced change', s.balance, (v) => v === priced.rest + pricedReturn.netAmount, 250)
 
-  // The Portal prices deposits in steps of 0.1, so only an unpriced deposit fits the guide's cap.
+  // The same terms while the Portal charges nothing.
   await setDepositRate(0n)
+  let freeReturn: Awaited<ReturnType<Session['paid']>>
   try {
-    const exact = await s.submit({ ...guide, ref: ref('guide') })
-    const { netAmount } = await s.paid(exact)
+    const free = await s.submit({ ...guide, ref: ref('guide') })
+    freeReturn = await s.paid(free)
     assert(
-      netAmount === guide.change && netAmount >= 1_990_000n,
+      freeReturn.fee === 0n && freeReturn.netAmount === guide.change,
       'a lower fee returned as change, not as a larger payment',
     )
-    await waitFor('unpriced change', s.balance, (v) => v === exact.rest + netAmount, 250)
+    await waitFor('unpriced change', s.balance, (v) => v === free.rest + guide.change, 250)
   } finally {
     await setDepositRate()
   }
   step(
     12,
-    `12 pathUSD in pays exactly 10: ${usd(pricedReturn.netAmount)} back at a ${usd(fee)} deposit fee, 2 back without one, and a private bounce when the fee is above its 0.01 cap`,
+    `12 pathUSD in pays exactly 10 under a ${usd(guide.feeCap)} fee cap: ${usd(pricedReturn.netAmount)} back at a ${usd(fee)} deposit fee, ${usd(freeReturn.netAmount)} back without one, and a private bounce when the cap is below the fee`,
   )
 }
 

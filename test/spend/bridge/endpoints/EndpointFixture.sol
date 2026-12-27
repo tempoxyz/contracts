@@ -41,6 +41,7 @@ contract Delivery {
     bool public shortCredit;
     bool public missingHash;
     bool public supportsReturns;
+    /// @dev Whether the last deposit came through returnToZone.
     bool public returned;
     uint256 public deposits;
     uint64 public requests;
@@ -133,6 +134,7 @@ contract Delivery {
         // The sequencer credits whoever the payload names. This one carries the account in plain text.
         _credit(token, amount, abi.decode(encrypted.ciphertext, (address)));
         recovery = refund;
+        returned = false;
         return missingHash ? bytes32(0) : keccak256(abi.encode(token, amount, refund));
     }
 

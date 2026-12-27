@@ -26,6 +26,7 @@ import {
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts'
 import { Actions } from 'viem/tempo'
 import { bounceReserve, withdrawalCalls } from '../../../endpoints/interface.js'
+import { callbackOutput } from '../../../modules/zone/delivery.js'
 import { endpointPaid, paymentTarget, privatePayment } from './endpoints.js'
 
 import {
@@ -44,6 +45,7 @@ import {
   spendDataType,
   step,
   waitFor,
+  withdrawalRequested,
   withdrawalSettlement,
   type CallFrame,
 } from './support.js'
@@ -92,6 +94,13 @@ const portalAdminAbi = parseAbi([
   'error AccountNotAllowed(address account)',
 ])
 
+const onWithdrawal = toFunctionSelector(
+  'onWithdrawalReceived(uint32,address,bytes32,address,uint128,bytes)',
+)
+const deliverWithdrawal = toFunctionSelector(
+  'deliverWithdrawal(address,address,uint128,bytes32,uint64,bytes)',
+)
+
 /** Bridge quotes an Earn spend at the live share cost plus this tolerance. */
 const SHARE_TOLERANCE_BPS = 50n
 const usd = (amount: bigint) => formatUnits(amount, 6)
@@ -104,6 +113,8 @@ type Settlement = {
   fee: bigint
   logs: Log[]
   callbackGas?: bigint
+  /** What a failed callback reverted with: the gateway or, once the gateway accepted, the Portal. */
+  refusal?: string
 }
 
 /** Steps 18 to 28, 25 to 27 only with the admin keys. Returns each flow's callback gas for the report. */
@@ -349,17 +360,21 @@ export async function routerFlows(
       'observe',
     )
     const settlement: Settlement = { gateway, ok, fee, logs }
-    if (t.l1.tracesCalls && settlement.ok) {
+    if (t.l1.tracesCalls) {
       const trace = (await l1Public.request({
         method: 'debug_traceTransaction',
         params: [receipt.transactionHash, { tracer: 'callTracer' }],
       } as never)) as CallFrame
-      const frame = findCall(
-        trace,
-        gateway,
-        toFunctionSelector('onWithdrawalReceived(uint32,address,bytes32,address,uint128,bytes)'),
-      )
-      if (frame?.gasUsed) settlement.callbackGas = BigInt(frame.gasUsed)
+      if (ok) {
+        const frame = findCall(trace, gateway, onWithdrawal)
+        if (frame?.gasUsed) settlement.callbackGas = BigInt(frame.gasUsed)
+      } else {
+        const { senderTag } = withdrawalRequested(request)
+        const output = callbackOutput(trace, { receiver: gateway, senderTag })
+        settlement.refusal = output?.startsWith(onWithdrawal)
+          ? findCall(trace, t.zone.portal, deliverWithdrawal)?.output
+          : output
+      }
     }
     gas[flow] = settlement.callbackGas ?? null
     assert(
@@ -400,6 +415,12 @@ export async function routerFlows(
     assert(events.length === 1, `one router ${eventName} event in the settlement`)
     return (events[0] as unknown as { args: Record<string, bigint | Address> }).args
   }
+  /** The callback failed with exactly this error, not out of gas or for another reason. */
+  const requireRefusal = (s: Settlement, error: string, flow: string) =>
+    assert(
+      !s.ok && s.refusal === toFunctionSelector(error),
+      `${flow}: expected ${error}, got ${s.ok ? 'a settlement' : (s.refusal ?? 'no callback')}`,
+    )
   const gasNote = (s: Settlement) => (s.callbackGas ? `, callback ${s.callbackGas} gas` : '')
   /** Waits for the cardholder's Zone balance of token to reach expected, once any return lands. */
   const zoneSettles = (token: Address, expected: bigint, label: string) =>
@@ -790,7 +811,7 @@ export async function routerFlows(
         await earnData(OP_DEPOSIT, amount, amount, 0n, 'paused'),
         'Earn deposit, pool paused',
       )
-      assert(!bounced.ok, 'paused pool: the Earn deposit callback failed')
+      requireRefusal(bounced, 'Paused()', 'paused pool')
       await zoneSettles(
         r.privateAsset,
         // A failed callback bounces the whole amount back, so only the withdrawal fee is spent.
@@ -839,7 +860,12 @@ export async function routerFlows(
         await cardData(r.privateAsset, spend, zeroAddress, 0n, 'closed.no-change', true),
         'Card spend without change, closed loop',
       )
-      assert(!exact.ok, 'closed loop: a spend that returns nothing bounces')
+      // The endpoint refuses an instruction without change. The router pays, then the Portal refuses.
+      requireRefusal(
+        exact,
+        t.endpoints ? 'InvalidInstruction()' : 'CallbackDidNotReturnToZone()',
+        'closed loop',
+      )
       await zoneSettles(
         r.privateAsset,
         before - exact.fee,

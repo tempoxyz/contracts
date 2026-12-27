@@ -22,9 +22,10 @@ abstract contract VaultEndpoint is ZoneEndpoint {
         uint256 par;
     }
 
-    /// @notice On this endpoint a pool customer's credit and limits belong to one org on one Portal:
+    /// @notice On this endpoint a pool customer's rounding credit belongs to one org on one Portal:
     ///         keccak256(portal, org). Org numbers are local to a Zone, so the Portal is part of the owner.
-    ///         Other endpoints and routers keep their own bindings, so an ID must be unique across them too.
+    ///         The pool keeps credit per taker and customer ID, and the endpoint is the taker, so an ID need not
+    ///         be unique across endpoints or routers.
     mapping(address pool => mapping(bytes32 customerId => bytes32 owner)) public customerOwner;
 
     event CustomerBound(address indexed pool, bytes32 indexed customerId, address indexed portal, uint64 org);

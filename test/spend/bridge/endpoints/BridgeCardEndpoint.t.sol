@@ -27,12 +27,64 @@ contract PayFromStock {
     }
 }
 
+/// @dev Takes the quoted shares and pays the exact amount from its own issuance. Can also take one share more than
+///      was approved, or leave a unit of the payment token with the payer.
+contract PayFromShares {
+    enum Fault {
+        None,
+        ExtraShare,
+        CashLeft
+    }
+
+    Vm private constant _VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+    Fault private immutable _fault;
+
+    constructor(Fault fault) {
+        _fault = fault;
+    }
+
+    function publicGetCall(bytes calldata) external pure returns (bytes memory) {
+        return abi.encode(true);
+    }
+
+    function publicCall(bytes calldata data) external {
+        Spend memory s = abi.decode(data[4:], (Spend));
+        ITIP20 share = ITIP20(IEarnVault(s.vault).earnShare());
+        require(share.transferFrom(msg.sender, address(0xbad), s.maxShares));
+        ITIP20Token(s.token).mint(s.destination, s.amount);
+        if (_fault == Fault.CashLeft) ITIP20Token(s.token).mint(msg.sender, 1);
+        if (_fault == Fault.ExtraShare) {
+            _VM.prank(msg.sender);
+            require(share.transfer(address(0xbad), 1));
+        }
+    }
+}
+
 contract BridgeCardEndpointTest is EndpointFixture {
     function test_cloneCannotKeepTheDebit() public {
         Instruction memory ins = _instruction(stable, PAYMENT);
         usd.grantRole(ISSUER_ROLE, spender);
         vm.etch(spender, type(PayFromStock).runtimeCode);
         _cardError(ins, AMOUNT, ZoneEndpoint.IncorrectAmount.selector);
+    }
+
+    function test_sharePaymentCostsAtMostItsQuoteAndLeavesNoCash() public {
+        Instruction memory ins = _instruction(shares, PAYMENT);
+        uint256 cost = earnVault.previewWithdraw(PAYMENT);
+        usd.grantRole(ISSUER_ROLE, spender);
+        _etchShareClone(PayFromShares.Fault.ExtraShare);
+        _cardError(ins, AMOUNT, ZoneEndpoint.IncorrectAmount.selector);
+        _etchShareClone(PayFromShares.Fault.CashLeft);
+        _cardError(ins, AMOUNT, ZoneEndpoint.IncorrectAmount.selector);
+        _etchShareClone(PayFromShares.Fault.None);
+        _deliver(first, address(cards), address(earnShare), AMOUNT, ins);
+        assertEq(first.net(), AMOUNT - cost - FEE);
+        assertEq(usd.balanceOf(settlement), PAYMENT);
+        _assertEmpty(address(cards));
+    }
+
+    function _etchShareClone(PayFromShares.Fault fault) private {
+        vm.etch(spender, address(new PayFromShares(fault)).code);
     }
 
     function test_noUnknownProgramsOrUnauthorizedDestinations() public {
@@ -143,6 +195,17 @@ contract BridgeCardEndpointTest is EndpointFixture {
         );
         _cardError(ins, AMOUNT, ZoneEndpoint.InvalidRoute.selector);
         assertEq(usd.balanceOf(settlement), 0);
+    }
+
+    function test_theProgramIdMustStillNameItsClone() public {
+        vm.mockCall(
+            address(bridgeFactory),
+            abi.encodeCall(bridgeFactory.getSpenderAddress, (SPENDER_ID)),
+            abi.encode(address(this))
+        );
+        _cardError(_instruction(stable, PAYMENT), AMOUNT, ZoneEndpoint.InvalidRoute.selector);
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        _program(first, false, "v2");
     }
 
     function test_correctPaymentCannotMaskAnIncorrectDebit() public {

@@ -70,6 +70,7 @@ export function artifact(name: string) {
 export type CallFrame = {
   to?: string
   input?: string
+  output?: string
   gas?: Hex
   gasUsed?: Hex
   calls?: CallFrame[]

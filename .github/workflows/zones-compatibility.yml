@@ -13,6 +13,7 @@ on:
       - 'foundry.*'
       - 'solar*'
       - 'scripts/solidity-deps.sh'
+      - 'scripts/t15-runtime.sh'
       - 'localnet/fixtures/t15-runtime.json'
       - '.github/workflows/zones-compatibility.yml'
       - '.github/actions/publish-remediation-event/**'
@@ -138,7 +139,7 @@ jobs:
             -E 'test(/^earn_zone_e2e::/)'
 
   # The T15 E2E lanes run pinned images. Once a network activates T15, its Zone contracts are the
-  # released runtime, and the pins must match them.
+  # released runtime, and the pins must match them. Live state repeats this check daily.
   t15-runtime:
     name: T15 runtime pins
     runs-on: ubuntu-latest
@@ -148,47 +149,22 @@ jobs:
       contents: read
     steps:
       - name: Secure runner
-        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+        uses: tempoxyz/gh-actions/actions/secure-runner@950044104088d130ec45d773d3fab41f9f0240b5 # 2026-12-24T10-00-34Z-95004410
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: localnet/fixtures
+          sparse-checkout: |
+            localnet/fixtures
+            scripts
 
       - name: Compare the pinned runtimes with the released ones
-        run: |
-          set -euo pipefail
-          rpc() {
-            curl -sS --fail --retry 3 --max-time 30 "$1" -H 'content-type: application/json' \
-              -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$2\",\"params\":$3}" | jq -ce '.result'
-          }
-          status=0
-          for network in moderato=https://rpc.moderato.tempo.xyz mainnet=https://rpc.tempo.xyz; do
-            name=${network%%=*} url=${network#*=}
-            active=$(rpc "$url" tempo_forkSchedule '[]' | jq -re '.active')
-            # Later forks replace the Portal again, so only a chain on T15 itself is comparable.
-            if [[ "$active" != T15 ]]; then
-              echo "::notice::$name runs $active, not T15; nothing to compare"
-              continue
-            fi
-            for contract in Portal=0x5AD1 Messenger=0x5A4d Verifier=0x5A56; do
-              key=${contract%%=*} address="${contract#*=}$(printf '0%.0s' {1..36})"
-              pinned=$(jq -re --arg key "$key" '.sha256[$key]' localnet/fixtures/t15-runtime.json)
-              code=$(rpc "$url" eth_getCode "[\"$address\",\"latest\"]" | jq -r .)
-              live=$(xxd -r -p <<< "${code#0x}" | sha256sum | cut -d ' ' -f 1)
-              if [[ "$live" == "$pinned" ]]; then
-                echo "$name $key matches $pinned"
-              else
-                echo "::error file=localnet/fixtures/t15-runtime.json::$name runs $key $live, not the pinned $pinned; re-pin both T15 images and rerun the T15 E2E lanes"
-                status=1
-              fi
-            done
-          done
-          exit "$status"
+        run: scripts/t15-runtime.sh
 
   publish-remediation-event:
     name: Publish remediation event
-    needs: [zones-compatibility, t15-runtime]
+    # Not t15-runtime: a moved pin or an RPC outage is no incompatibility between the two repositories.
+    needs: zones-compatibility
     # Only main has merged code to remediate; a dispatched branch run must not alert.
     if: ${{ failure() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest

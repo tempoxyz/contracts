@@ -17,6 +17,7 @@ import {
     EarnVaultControls,
     EngineMigrationMode
 } from "../../../../src/interfaces/earn/EarnVaultTypes.sol";
+import { IEarnEngineRedeem } from "../../../../src/interfaces/earn/engines/IEarnEngineRedeem.sol";
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
 import { Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
@@ -105,6 +106,18 @@ contract EndpointDependenciesTest is DirectPoolFixture {
         // Earn only deposits and redeems, so the same vault works there.
         r.output = address(usd);
         assertNotEq(earn.registerVault(r, vault, IPropAMMVenue(address(0)), 0, false, 0), 0);
+    }
+
+    /// @dev The converse: an engine that only withdraws exactly takes deposits and funds cards.
+    function test_redemptionRoutesNeedAnEngineThatRedeems() public {
+        bytes memory query = abi.encodeCall(engine.supportsInterface, (type(IEarnEngineRedeem).interfaceId));
+        vm.mockCall(address(engine), query, abi.encode(false));
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        _position(first, false, "v2");
+        assertNotEq(_position(first, true, "v2"), 0);
+        assertNotEq(_program(first, true, "v2"), 0);
+        vm.mockCall(address(engine), query, abi.encode(true));
+        assertNotEq(_position(first, false, "v2"), 0);
     }
 
     function _migrateEngine() private {

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
+import { SpenderStatus } from "bridge-spender/src/ISpenderHandler.sol";
+import { SpenderFactoryErrorsAndEvents } from "bridge-spender/src/SpenderFactoryErrorsAndEvents.sol";
+
 import { DeployEndpointsScript } from "../../../../script/zone/deploy/DeployEndpoints.s.sol";
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
@@ -12,15 +15,23 @@ import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
 import { ParityPool } from "./EndpointConversion.t.sol";
 import { EndpointFixture } from "./EndpointFixture.sol";
 
+uint256 constant DEPLOYER_PK = uint256(keccak256("tempo.endpoint.deployer"));
+
+/// @dev Suites run in parallel and share the environment, so the key does not come from it.
+contract KeyedDeployEndpoints is DeployEndpointsScript {
+    function _deployerKey() internal pure override returns (uint256) {
+        return DEPLOYER_PK;
+    }
+}
+
 /// @dev Forge reports a script context only to a script run, so this one always writes its output.
-contract BroadcastingDeployEndpoints is DeployEndpointsScript {
+contract BroadcastingDeployEndpoints is KeyedDeployEndpoints {
     function _broadcasting() internal pure override returns (bool) {
         return true;
     }
 }
 
 contract DeployEndpointsTest is EndpointFixture {
-    uint256 internal constant DEPLOYER_PK = uint256(keccak256("tempo.endpoint.deployer"));
     bytes32 internal constant CUSTOMER = "account";
     address internal deployer = vm.addr(DEPLOYER_PK);
     address internal multisig = makeAddr("multisig");
@@ -28,9 +39,8 @@ contract DeployEndpointsTest is EndpointFixture {
     DeployEndpointsScript internal script;
 
     function _setUpScript() internal {
-        vm.setEnv("DEPLOYER_PRIVATE_KEY", vm.toString(DEPLOYER_PK));
         pool = IPropAMMVenue(address(new ParityPool(address(usd), address(unit))));
-        script = new DeployEndpointsScript();
+        script = new KeyedDeployEndpoints();
     }
 
     function test_anotherOperatorGetsTheExactCallsAndNothingIsRegistered() public {
@@ -235,6 +245,97 @@ contract DeployEndpointsTest is EndpointFixture {
         script.verify(input, out);
     }
 
+    function test_verifyChecksThatEachCardProgramSettles() public {
+        _setUpScript();
+        DeployEndpointsScript.Input memory input = _input(deployer);
+        (DeployEndpointsScript.Output memory out,) = script.run(input);
+
+        vm.prank(bridgeGovernor);
+        bridgeFactory.updateSpenderDestination(SPENDER_ID, settlement, false);
+        _expectNotSettling(address(out.cards), out.cardRoutes[0]);
+        script.verify(input, out);
+        vm.prank(bridgeGovernor);
+        bridgeFactory.updateSpenderDestination(SPENDER_ID, settlement, true);
+
+        // The stablecoin card settles without the vault, so the first share-funded card is the one refused.
+        _bridgeGovernorCall(abi.encodePacked("TSUV", uint8(0), address(earnVault)));
+        _expectNotSettling(address(out.cards), out.cardRoutes[1]);
+        script.verify(input, out);
+        _bridgeGovernorCall(abi.encodePacked("TSUV", uint8(1), address(earnVault)));
+        script.verify(input, out);
+
+        uint256 state = vm.snapshotState();
+        vm.prank(bridgePauser);
+        bridgeFactory.pause();
+        _expectNotSettling(address(out.cards), out.cardRoutes[0]);
+        script.verify(input, out);
+        require(vm.revertToStateAndDelete(state));
+
+        // Bridge's own error: the factory names no handler while TS is off.
+        vm.prank(bridgeGovernor);
+        bridgeFactory.updateSpenderHandlerStatus("TS", SpenderStatus.Disabled);
+        vm.expectRevert(SpenderFactoryErrorsAndEvents.SpenderHandlerDisabled.selector);
+        script.verify(input, out);
+    }
+
+    function test_plansRoutesOnExistingEndpoints() public {
+        _setUpScript();
+        DeployEndpointsScript.Input memory input = _input(multisig);
+        (DeployEndpointsScript.Output memory live, DeployEndpointsScript.Registrations memory pending) =
+            script.run(input);
+        _submit(address(live.earn), pending.earn, live.earnRoutes);
+        _submit(address(live.cards), pending.cards, live.cardRoutes);
+
+        // Registered already.
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        script.plan(input, live.earn, live.cards);
+
+        // A replaced engine stops every route but the stablecoin card. The rest register again under new IDs.
+        address replaced = makeAddr("engine");
+        vm.etch(replaced, address(engine).code);
+        vm.mockCall(address(earnVault), abi.encodeCall(earnVault.engine, ()), abi.encode(replaced));
+        _expectMismatch(address(live.earn), live.earnRoutes[0]);
+        script.verify(input, live);
+
+        DeployEndpointsScript.CardRoute[] memory funded = new DeployEndpointsScript.CardRoute[](2);
+        (funded[0], funded[1]) = (input.cards[1], input.cards[2]);
+        input.cards = funded;
+        DeployEndpointsScript.Output memory out;
+        (out, pending) = script.plan(input, live.earn, live.cards);
+        assertEq(address(out.earn), address(live.earn));
+        assertEq(address(out.cards), address(live.cards));
+        assertEq(pending.earn.length, 3);
+        assertEq(pending.cards.length, 2);
+        for (uint256 n; n < 3; ++n) {
+            assertEq(pending.earn[n], _earnCall(input.earn[n]));
+            assertNotEq(out.earnRoutes[n], live.earnRoutes[n]);
+            assertEq(out.earn.route(out.earnRoutes[n]).portal, address(0));
+        }
+        assertEq(pending.cards[0], _programCall(input.cards[0]));
+        assertEq(pending.cards[1], _convertedCall(input.cards[1]));
+        assertEq(out.cards.route(out.cardRoutes[0]).portal, address(0));
+        assertEq(out.cards.route(out.cardRoutes[1]).portal, address(0));
+
+        _submit(address(out.earn), pending.earn, out.earnRoutes);
+        _submit(address(out.cards), pending.cards, out.cardRoutes);
+        script.verify(input, out);
+    }
+
+    function test_planRefusesAnotherOperatorOrFactory() public {
+        _setUpScript();
+        DeployEndpointsScript.Input memory input = _input(multisig);
+        (DeployEndpointsScript.Output memory out,) = script.run(input);
+
+        input.operator = deployer;
+        vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
+        script.plan(input, out.earn, out.cards);
+
+        input = _input(multisig);
+        vm.mockCall(address(out.cards), abi.encodeCall(out.cards.factory, ()), abi.encode(stray));
+        vm.expectRevert(DeployEndpointsScript.BindingFailed.selector);
+        script.plan(input, out.earn, out.cards);
+    }
+
     function test_aRegistrationTheOperatorCouldNotSubmitFailsTheRun() public {
         _setUpScript();
         DeployEndpointsScript.Input memory input = _input(multisig);
@@ -251,8 +352,20 @@ contract DeployEndpointsTest is EndpointFixture {
         script.run(input);
 
         input = _input(multisig);
+        input.earn[0].customerId = CUSTOMER;
+        _expectIncompleteConversion(address(0), CUSTOMER);
+        script.run(input);
+        input = _input(multisig);
+        input.earn[2].customerId = 0;
+        _expectIncompleteConversion(address(pool), 0);
+        script.run(input);
+        input = _input(multisig);
         input.cards[1].customerId = CUSTOMER;
-        vm.expectRevert(abi.encodeWithSelector(DeployEndpointsScript.CustomerWithoutPool.selector, 1));
+        _expectIncompleteConversion(address(0), CUSTOMER);
+        script.run(input);
+        input = _input(multisig);
+        input.cards[2].customerId = 0;
+        _expectIncompleteConversion(address(pool), 0);
         script.run(input);
 
         input = _input(address(0));
@@ -336,6 +449,14 @@ contract DeployEndpointsTest is EndpointFixture {
 
     function _expectMismatch(address endpoint, bytes32 id) private {
         vm.expectRevert(abi.encodeWithSelector(DeployEndpointsScript.RouteMismatch.selector, endpoint, id));
+    }
+
+    function _expectNotSettling(address endpoint, bytes32 id) private {
+        vm.expectRevert(abi.encodeWithSelector(DeployEndpointsScript.NotSettling.selector, endpoint, id));
+    }
+
+    function _expectIncompleteConversion(address pool_, bytes32 customerId) private {
+        vm.expectRevert(abi.encodeWithSelector(DeployEndpointsScript.IncompleteConversion.selector, pool_, customerId));
     }
 
     function _expectOperatorMismatch(address endpoint, address operator, address pendingOperator) private {

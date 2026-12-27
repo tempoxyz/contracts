@@ -32,21 +32,25 @@ Swaps are not part of this proposal. A venue that settles later needs its own de
 2. The product operator registers an immutable [route](../../src/interfaces/zone/IZoneEndpoint.sol).
    Its ID commits to the chain, endpoint, terms, product binding and version. There is no route
    setter or global pause. The operator can permanently retire individual IDs, including requests
-   still in flight. Replacing any term needs a new ID and a new signed instruction.
+   still in flight. Replacing any term needs a new ID and a new signed instruction. A redemption
+   route needs an engine that redeems at once (`IEarnEngineRedeem`), and a share-funded card route
+   one that withdraws an exact amount (`IEarnEngineExactWithdraw`). Registration refuses others.
 3. Admit the actual token recipients and the pool taker separately. For cards, program governance
    must authorize the literal destination, clone, TS handler and any vault used. An org permission
    cannot replace these checks, account eligibility, or a wallet's authorization. Admit the
    recovery account for the output token and ensure someone can reconcile refunds to holders.
-   Use a literal L1 recipient, not a TIP-1022 alias, TIP-1094 deposit address or system contract.
+   Registration refuses a recovery or settlement account that is not a literal L1 recipient: a
+   Portal, a TIP-1022 alias, a TIP-1094 deposit address, a system contract, the endpoint, the
+   Messenger or any address under the reserved TIP-20 prefix. It cannot tell whether an account is
+   able to claim, so do not use a vault, engine, program clone or the other endpoint for recovery.
    Verify current Portal admission, token eligibility and the ability to claim each output token.
    [Deployment](#deployment) names each call and its readback.
-4. Allocate pool customer IDs. On one endpoint an ID belongs to the first Portal and org that
-   register it, recorded by `CustomerBound`, so another org cannot use up its pool credit there. Org
-   numbers are local to a Zone, so the same number on another Portal is another org and needs its own
-   ID. **The binding is per endpoint.** The pool sees only the ID, so the same one registered on
-   `EarnEndpoint` for one org and on `BridgeCardEndpoint` for another, or already set in a router,
-   shares one credit. Keep one list of IDs for each pool across every endpoint and router, and give
-   each org its own.
+4. For a converted route, choose the org's pool customer ID. A pool keeps rounding credit per taker
+   and customer ID. The endpoint is the taker for every org, so each org gets its own ID there: an ID
+   belongs to the first Portal and org that register it, recorded by `CustomerBound`, and registration
+   refuses it for another. Org numbers are local to a Zone, so the same number on another Portal is
+   another org and needs its own ID. Another endpoint or router is another taker, so it can reuse an
+   ID. A conversion at par leaves no credit.
 
 For example, for a vault with no conversion:
 
@@ -84,10 +88,18 @@ overload; an existing grant for the older selector or a different token does not
   exactly at par, so a redemption's vault-asset floor is `minNet` plus the fee. `payment` is zero.
 - For cards, `payment` is the exact amount the program pays. The input budget is
   `amount - minNet - feeCap`; the rest comes back as change.
+- A share-funded payment uses at most the shares the vault quotes for it, and reverts if it changes
+  the endpoint's balance of the payment token.
 - A share-funded TS payment settles in the vault asset. A converted route instead withdraws
   exactly, converts at par and submits a **stablecoin** TS payment. It still checks vault admission.
   The endpoint is the payer observed by the clone, not the original account or a CardSpender.
   Confirm program acceptance of the payer, currency and reporting before changing paths.
+- A Portal can limit how fast each token leaves it (TIP-1150). A callback bounces when its amount is
+  above the `available` that `withdrawalLimit(token)` returns, unless `maxAmount` is zero, which means
+  no limit. It also bounces, whatever its amount, while `queuedWithdrawals(token)` returns a `head`
+  below its `tail`: any org's queued withdrawal of that token blocks every callback for it. **Card
+  services read both for the input token before approving a card.** The answer can change before
+  delivery, so an approved payment can still bounce.
 
 The Portal's deposit fee is 100,000 gas times its whole-number `zoneGasRate`, so for a six-decimal
 token it is a multiple of 0.1. For example, a stablecoin withdrawal of 12 can pay 10 with a fee cap of
@@ -121,16 +133,22 @@ with margin:
 
 | Flow                       | Used         | Request | Fit in a 10M batch |
 | -------------------------- | ------------ | ------- | ------------------ |
-| Card, stablecoin           | 0.94 – 1.19M | 1.4M    | 3                  |
-| Card, from Earn            | 1.31 – 1.56M | 2.1M    | 2                  |
+| Card, stablecoin           | 0.94 – 1.20M | 1.5M    | 2                  |
+| Card, from Earn            | 1.31 – 1.57M | 2.1M    | 2                  |
 | Card, from Earn converted  | 2.15M        | 2.9M    | 2                  |
-| Earn deposit, converted    | 2.07M        | 2.8M    | 2                  |
-| Earn redemption, converted | 1.81M        | 2.4M    | 2                  |
+| Earn deposit, converted    | 2.08M        | 2.8M    | 2                  |
+| Earn redemption, converted | 1.82M        | 2.4M    | 2                  |
 
 The last column follows the [batch packing](../spend/bridge/design.md#callback-gas) of the Zone
 sequencer: 0.5M per transaction, then 1.75M plus the requested gas per callback. Above 3M only one
 callback fits, so requesting the outbox's maximum delays every withdrawal behind it. Without
 conversion both Earn flows use about 0.6M less.
+
+Each request leaves room for a deposit-queue checkpoint (TIP-1171). The Portal writes one every 230
+entries, so any return can be the one that pays for it: about 260k when the Portal has no storage
+credits. This is why the stablecoin card requests 1.5M, although 1.4M would fit three in a batch. The
+first entry after the Portal upgrade that adds checkpoints creates up to three slots, which these
+limits do not cover, so make that entry an ordinary deposit, not an endpoint callback.
 
 These figures are several times a [prepared router's](../spend/bridge/deploy.md#6-prepare-the-program-for-low-callback-gas)
 and cannot be prepared down: each callback writes a new reference slot and creates its balance and
@@ -143,13 +161,14 @@ launch, and again after an upgrade.
 
 [ZoneEndpoint](../../src/zone/endpoints/ZoneEndpoint.sol) authenticates the Messenger, Factory
 registration, current identity enforcement, nonzero disclosed org and input token. It consumes the
-reference, grants exact allowances and checks balance changes. Only the Messenger is admitted at
-rest; the receive policy opens only while the product runs, and exact balance checks decide what
-counts. An existing balance cannot stand in for the output. The operator controls new routes and
-availability, not a sweep or an update to an existing ID. Trust the approved dependencies and their
-administrators: checking the engine, pair, oracle, handler and beacon does not attest to arbitrary proxy internals.
-Vault, pool, clone and Portal calls still use exact pulls. Approve those implementations and their
-upgrade governance for the entire shared address, not just for the org requesting a route.
+reference, approves at most the amount quoted, clears any remainder and checks balance changes. Only
+the Messenger is admitted at rest; the receive policy opens only while the product runs, and exact
+balance checks decide what counts. An existing balance cannot stand in for the output. The operator
+controls new routes and availability, not a sweep or an update to an existing ID. Trust the approved
+dependencies and their administrators: checking the engine, pair, oracle, handler and beacon does not
+attest to arbitrary proxy internals. Vault, pool, clone and Portal calls can pull only what was
+approved. Approve those implementations and their upgrade governance for the entire shared address,
+not just for the org requesting a route.
 
 **Accepted risk: the return recipient is not authenticated.** L1 sees the org, instruction,
 amounts and timing, not which wallet or key signed, and it cannot read the encrypted recipient. T15
@@ -179,9 +198,10 @@ its sender as that recipient. The operator turns it on with `activateReturns(por
 `NoActiveCallback`, so it cannot be set on a Portal without the function. The switch is per Portal and
 endpoint and cannot be undone. From then on, returns and card change on that Portal go through
 `returnToZone`: they credit the withdrawer, and the encrypted recipient, key index and recovery
-account are ignored. A failed credit stays in the Zone's refund registry. Until then nothing
-changes, and if TIP-1167 ships with a different interface the switch never sets. Wallets and card
-keys should already set `zoneFallbackRecipient` to the sender so the switch needs no client change.
+account are ignored. A failed credit stays in the Zone's refund registry for the withdrawer. Until
+then nothing changes, and if TIP-1167 ships with a different interface the switch never sets. Wallets
+and card keys should already set `zoneFallbackRecipient` to the sender so the switch needs no client
+change.
 
 ## Deployment
 
@@ -194,20 +214,22 @@ multisig. Only a deployer that is also the operator, as on a local chain, regist
 ### Before the script
 
 Registration, which the script tries and the multisig repeats, refuses a card route unless the last
-three items are true. **Nothing checks the others**, so read them back: a route registers without them
-and its callbacks bounce, or two orgs share one pool credit.
+three items are true, and any route whose pool customer ID belongs to another org. **Nothing checks the
+others**, so read them back: a route registers without them and its callbacks bounce.
 
-| Item                                | Call, and who makes it                                                                                                                  | Readback                                                                                                      |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| The chain runs T15                  | None                                                                                                                                    | `tempo_forkSchedule` reports T15 or later as `active`                                                         |
-| The tested runtime is the live one  | Run [Zones Compatibility](../../.github/workflows/zones-compatibility.yml) on `main`                                                    | Its `T15 runtime pins` job compares this network and passes; a "nothing to compare" notice is not a pass      |
-| Identity is enforced                | Portal admin: `setIdentityConfig(registrar, true)`                                                                                      | `portal.isIdentityEnforced()`                                                                                 |
-| The org exists, with its members    | Registrar: `createOrg(admin)`. Org admin: `addMembers(org, accounts)`                                                                   | `OrgCreated` gives the ID for the route; `orgOf(account)` for each holder                                     |
-| Input and output tokens are enabled | Portal admin: `enableToken(token)`                                                                                                      | `isTokenEnabled(token)` and `areDepositsActive(token)`                                                        |
-| Pool customer ID is unused          | Operator: allocate it from the pool's list                                                                                              | `customerOwner(pool, id)` is zero on every existing endpoint, and no router or spender `customerId()` uses it |
-| TS runs for the program             | Bridge admin: `setSpenderHandler("TS", handler)`. Governance, while TS is gated: `updateSpenderHandlerAllowlist("TS", spenderId, true)` | `factory.getSpenderHandlerWithCheckedPermissions("TS", clone)` returns the handler; `paused()` is false       |
-| Settlement account is authorized    | Bridge governance: `updateSpenderDestination(spenderId, destination, true)`                                                             | `factory.isAuthorizedDestination(spenderId, destination)`                                                     |
-| Vault is allowed, for share funding | Bridge governance: `governorCall(spenderId, "TS" "UV" 0x01 vault)`                                                                      | `clone.publicGetCall("TS" "GV" vault)` decodes to true. The engine must support exact withdrawals             |
+| Item                                       | Call, and who makes it                                                                                                                                           | Readback                                                                                                                                                                          |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The chain runs T15                         | None                                                                                                                                                             | `tempo_forkSchedule` reports T15 or later as `active`                                                                                                                             |
+| The tested runtime is the live one, on T15 | Run [Zones Compatibility](../../.github/workflows/zones-compatibility.yml) on `main`                                                                             | Its `T15 runtime pins` job compares this network and passes; a "nothing to compare" notice is not a pass                                                                          |
+| The same, on a later fork                  | Re-pin both [images](#run-locally) to that network's release, and move the lane's fork check with them. The T15 job no longer applies                            | The endpoint E2E lane passes on the new pins. The small flows of [Try each route](#after-the-script) are the live evidence                                                        |
+| Identity is enforced                       | Portal admin: `setIdentityConfig(registrar, true)`                                                                                                               | `portal.isIdentityEnforced()`                                                                                                                                                     |
+| The org exists, with its members           | Registrar: `createOrg(admin)`. Org admin: `addMembers(org, accounts)`                                                                                            | `OrgCreated` gives the ID for the route; `orgOf(account)` for each holder                                                                                                         |
+| Input and output tokens are enabled        | Portal admin: `enableToken(token)`                                                                                                                               | `isTokenEnabled(token)` and `areDepositsActive(token)`                                                                                                                            |
+| Outflow limits are agreed (TIP-1150)       | Portal admin: says whether it uses `setWithdrawalLimit(token, maxAmount, period)`. Operator: with a limit, keeps each route's `maxInput` at or below `maxAmount` | For each input token, `withdrawalLimit(token)` returns `(maxAmount, period, available)`, all zero without a limit, and `queuedWithdrawals(token)` returns equal `head` and `tail` |
+| Pool customer ID is the org's own          | Operator: choose one for each org on the endpoint                                                                                                                | `customerOwner(pool, id)` on this endpoint is zero, or `keccak256(abi.encode(portal, org))` for this org                                                                          |
+| TS runs for the program                    | Bridge admin: `setSpenderHandler("TS", handler)`. Governance, while TS is gated: `updateSpenderHandlerAllowlist("TS", spenderId, true)`                          | `factory.getSpenderHandlerWithCheckedPermissions("TS", clone)` returns the handler; `paused()` is false                                                                           |
+| Settlement account is authorized           | Bridge governance: `updateSpenderDestination(spenderId, destination, true)`                                                                                      | `factory.isAuthorizedDestination(spenderId, destination)`                                                                                                                         |
+| Vault is allowed, for share funding        | Bridge governance: `governorCall(spenderId, "TS" "UV" 0x01 vault)`                                                                                               | `clone.publicGetCall("TS" "GV" vault)` decodes to true. The engine must support exact withdrawals                                                                                 |
 
 The Bridge calls are those of steps [1](../spend/bridge/deploy.md#1-deploy-the-handler-once) and
 [3](../spend/bridge/deploy.md#3-turn-it-on-for-a-program) of its deployment, which write their calldata.
@@ -230,10 +252,32 @@ DEPLOYER_PRIVATE_KEY=... forge script script/zone/deploy/DeployEndpoints.s.sol:D
 `.latestOutputs` then holds `zoneEarnEndpoint`, `zoneCardEndpoint`, the route IDs in input order
 (`zoneEarnEndpointRoutes`, `zoneCardEndpointRoutes`) and the multisig's calldata
 (`zoneEarnEndpointRegistrations`, `zoneCardEndpointRegistrations`). Card keys are absent without a card
-endpoint, and registration keys when no call is left to submit. Forge writes them before the
-deployment confirms, so confirm both receipts, then
-[source-verify](../deployment/deployment.md#releases) both endpoints. The multisig relies on that check:
-an address and its `operator()` do not prove which code runs there.
+endpoint, and registration keys when no call is left to submit.
+
+The script writes this file before anything confirms, so **keep a copy of it before you run anything
+else**. The source of truth for the addresses is Forge's broadcast record, at the path it prints after
+`Transactions saved to`: `broadcast/DeployEndpoints.s.sol/<chain>/<selector>-latest.json`, named after
+`run`'s selector. Before the multisig gets any calldata, check that:
+
+- both receipts have status 1;
+- the endpoints in the output file are the ones Forge prints under `Deployed contracts`, and
+  `eth_getCode` returns code at each;
+- both are [source-verified](../deployment/deployment.md#releases). An address and its `operator()` do not
+  prove which code runs there.
+
+If the broadcast does not finish, do not repeat the command as it is. Forge refuses it, but only after
+the script has overwritten the output file with addresses that may never exist. What to do depends on
+the transaction that stopped it:
+
+- **Not sent, or not confirmed.** Repeat the command with `--resume` in place of `--broadcast`, not
+  beside it. That finishes the recorded transactions and leaves the output file alone. With both flags
+  the script writes the file again.
+- **Mined with status 0.** `--resume` does not send it again. Read each receipt, and `eth_getCode` at each
+  recorded address, to see what is live. Fix the cause, then deploy a new pair with
+  `--broadcast --start-fresh` and a new `outputPath`. Leave an endpoint from the failed attempt unused.
+
+After a finished broadcast, the same command deploys another pair. Give an intentional second deployment
+its own `outputPath`.
 
 ### After the script
 
@@ -241,7 +285,9 @@ an address and its `operator()` do not prove which code runs there.
    and each `zoneCardEndpointRegistrations` entry to `zoneCardEndpoint`, in order.
 2. **Verify.** Run the script's `verify` with the same input and the recorded output. It sends nothing
    and needs no key. It reads the operator, each route with its vault, conversion and program, each
-   customer binding and `disabled` from the chain, and reverts on the first difference.
+   customer binding and `disabled` from the chain, and reverts on the first difference. For each card
+   route it also makes the checks that every callback repeats: Bridge's factory is not paused, the
+   settlement account is authorized, and the vault, if the route has one, is allowed.
 
    ```sh
    CALLDATA=0x... # encodeFunctionData({ abi: deployEndpointsScriptAbi, functionName: 'verify', args: [input, output] })
@@ -250,6 +296,18 @@ an address and its `operator()` do not prove which code runs there.
    ```
 
    `verify` covers only the routes in the input. Confirm that `Configured` events name no others.
+
+   A `RouteMismatch` after a successful registration can mean that a dependency, such as the vault's
+   engine or the TS handler, changed since the script ran. Compare the recorded ID with the one in
+   `Configured`: they differ if it changed before registration, and match if it changed after. Review
+   the new dependency, and `disable` the route if the change was not intended.
+
+   `NotSettling` means that one of those card checks fails now, so callbacks on that route bounce. Use the
+   readbacks in [Before the script](#before-the-script) to find which. The route needs no replacement: run
+   `verify` again once Bridge restores the setting. If TS is off for the program, `verify` reverts with the
+   factory's own `SpenderHandlerDisabled` or `SpenderHandlerNotAllowed`.
+
+   `verify` passes only for the block it reads, and does not cover the admissions in the next step.
 
 3. **Admit.** Grant each endpoint, and each recovery account, only what its Zone and tokens require.
    An address holds one Portal role at a time (2 is `Account`, 3 is `CallbackGateway`), so clear the
@@ -269,7 +327,8 @@ an address and its `operator()` do not prove which code runs there.
    receive the payment token, and the pool both sides of a conversion.
 
 4. **Recovery.** Confirm the recovery account can call `claimRefund(token)` on the Portal for each
-   output token, and who reconciles `refunds(token, recovery)` to holders.
+   output token, and who reconciles `refunds(token, recovery)` to holders. Registration does not check
+   this. A vault, engine, program clone or the other endpoint can never make that call.
 5. **Program acceptance, off chain.** Bridge confirms that it accepts the card endpoint's address as
    the program's payer, with the payment currency and reporting of each route. No contract records
    this: `publicCall` takes any payer, so a payment that settles on chain does not prove that Bridge
@@ -278,25 +337,36 @@ an address and its `operator()` do not prove which code runs there.
    each by `Settled` as in [Settlement and cutover](#settlement-and-cutover), confirm the private
    credit, and have Bridge confirm that it credited the card payment.
 
-A later route follows the same order: its prerequisites, the multisig's registration, a read of the
-route and its `position` or `program`, then its own admissions and a small payment.
+### Adding a later route
+
+A later route on the same endpoints follows the same order: its prerequisites, the multisig's
+registration, `verify`, then its own admissions and a small payment. Do not use `run`, which deploys a
+new pair.
+
+Run the script's `plan` first, with an input that lists only the routes to add and the existing endpoints. It tries the registrations as the operator, sends nothing, and returns the multisig's calldata and the output that `verify` takes. Run it after any dependency change, because registration reads live values. A route still registered under the same ID reverts, so leave unaffected routes out.
+
+Give `verify` an input with only the new routes and the endpoints' own `operator` and `spenderFactory`,
+and an output that names the existing endpoints and the new IDs in input order. `Configured` has each ID.
+`verify` recomputes the IDs from the approved input, so a wrong registration does not pass.
 
 ### Activating returns
 
-Do this once the Portal runs T16. `activateReturns` cannot be undone, and its probe proves only that
-`returnToZone` exists: if the live function charged another fee or returned no hash, every callback on
-that Portal would bounce until the routes moved to new endpoints. So prove it on a canary first.
+Do this once the Portal has `returnToZone` (TIP-1167). `activateReturns` cannot be undone, and its
+probe proves only that `returnToZone` exists: if the live function charged another fee or returned no
+hash, every callback on that Portal would bounce until the routes moved to new endpoints. So prove it on
+a canary first.
 
 1. **Canary.** Run the script again, with another output file, for a second pair of endpoints with the
-   same operator. Register routes on the same Portal and org with a small `maxInput` and their own
-   customer IDs, and repeat the admissions and Bridge's acceptance above. Its routes have no withdrawals from before the fork. The multisig calls
+   same operator. Register routes on the same Portal and org with a small `maxInput`, and repeat the
+   prerequisites, admissions and Bridge's acceptance above. The `T15 runtime pins` do not cover the
+   upgraded Portal. No withdrawal to the canary predates the upgrade. The multisig calls
    `activateReturns(portal)` on the canary endpoints only. Then run a deposit, a redemption and a card
    payment, each with a nonzero deposit fee where the Portal charges one. For each, confirm
    `Settled`, and that the withdrawing account, not the encrypted recipient, was credited the output
    less the fee. Use an encrypted recipient other than the sender in one of them.
-2. **Drain.** A return to a withdrawal requested before the fork credits whatever fallback recipient
+2. **Drain.** A return to a withdrawal requested before the upgrade credits whatever fallback recipient
    it named, so wait until none is left:
-   1. On the Zone, take the first block at or after the fork's activation time, and wait for the next
+   1. On the Zone, take the first block at or after the upgrade's activation time, and wait for the next
       `BatchFinalized` from the `ZoneOutbox` in a later block. A batch takes every pending withdrawal,
       so its `withdrawalBatchIndex`, also in `lastBatch()`, is the last one that can hold an earlier
       request.
@@ -339,15 +409,16 @@ Agree advance notice with whoever controls each dependency. Then:
 1. **Stop submissions.** Wallets and card authorizations stop using the affected routes. Leave the
    public exit open.
 2. **Drain.** Let queued callbacks settle, with the reads in [Activating returns](#activating-returns)
-   and the last submission in place of the fork. One still queued at the upgrade bounces, which
+   and the last submission in place of the Portal's upgrade. One still queued at the upgrade bounces, which
    returns the input but fails an approved card payment.
 3. **Upgrade.** The dependency's owner makes the change. Read back the new engine, oracle, handler or
    delegator and review it as for a new route.
 4. **Register.** The multisig registers each stopped route again. The new pinned value gives it a new
-   ID, even under the same `version`. The org, customer ID
-   and admissions carry over. Admit anything new, such as a replacement pool.
-5. **Check and publish.** Read each new route back, run one small flow, then publish the new IDs to
-   wallets and card services. An instruction signed for the old ID cannot use the new one.
+   ID, even under the same `version`. The org, customer ID and admissions carry over. Admit anything
+   new, such as a replacement pool.
+5. **Check and publish.** Run `verify` on the new routes alone, as for [a later
+   route](#adding-a-later-route), and one small flow, then publish the new IDs to wallets and card
+   services. An instruction signed for the old ID cannot use the new one.
 6. **Resume, then retire.** Resume submissions, and `disable` the old IDs, which would otherwise work
    again if the dependency ever returned to its old value.
 
@@ -374,16 +445,28 @@ and 4 so that no callback falls between them.
 - **Execution.** A Zone receipt does not prove payment, and neither does `isSettled`. Reconcile the
   withdrawal by Portal and sender tag. Within its log interval match `Settled` with the expected route
   ID (input and change), and for a card the clone's `TempoSpendExecuted`: currency, amount, reference,
-  destination and, as `from`, the endpoint. Do not promise rapid approval before settlement
-  without an accepted policy for late or failed settlement. An unknown result stays pending.
+  destination and, as `from`, the endpoint. `Settled.output` is what the endpoint returned to the
+  Portal, before the deposit fee, and so are the outputs in `EarnDeposit` and `EarnRedeem`. Take the net
+  amount to credit from the Portal's deposit event with the same queue hash as `zoneDepositHash`:
+  `netAmount` in `DepositMade`, or in the return event that TIP-1167 adds. Do not promise rapid approval
+  before settlement without an accepted policy for late or failed settlement. An unknown result stays
+  pending.
 - **Credit and recovery.** A failed callback bounces the input to its Zone fallback. Verify the
   bounce before retrying, and retry with a [fresh reference](#references). After a successful
-  callback, follow the output deposit hash to private credit or public recovery; never repeat the
-  payment on a failed credit. Every settlement emits `Settled` with the route ID, reference and
-  deposit hash; the route gives the recovery account. Key records on the route ID as well as the
-  reference. Keep a per-holder ledger keyed by the source request and deposit hash, not amount or
-  recovery address. A parked refund is not delivered: reconcile any partial claims against the
-  wallet's token-wide balance.
+  callback, follow the output deposit hash to private credit or a refund; never repeat the payment on a
+  failed credit. Every settlement emits `Settled` with the route ID, reference and deposit hash; the
+  route gives the recovery account. Key records on the route ID as well as the reference. Keep a
+  per-holder ledger keyed by the source request and deposit hash, not amount or recovery address. Where
+  a failed credit goes depends on `returnsActive(portal)`:
+  - **Before activation**, the Portal sends the output or change to the route's fixed recovery account
+    on L1, less a bounce-back fee. If it cannot, it holds a refund that the account claims with
+    `claimRefund(token)`. Under an outflow limit both can wait: the return joins
+    `queuedWithdrawals(token)`, which anyone can pay with `processQueuedWithdrawals` as capacity
+    refills, and `claimRefund` pays nothing until that queue is empty, then at most `available`. A
+    queued or parked refund is not delivered: reconcile partial claims against `refunds(token, recovery)`,
+    which adds up every holder's.
+  - **After activation**, `returnToZone` credits the withdrawal's sender. A failed credit stays in the
+    Zone's refund registry for that account to claim, and the recovery account receives nothing.
 - **Exit.** Keep redemption and an admitted, eligible public exit until balances and pending
   credits are reconciled. The local exit case withdraws shares to the holder and redeems there;
   that path is public and depends on Portal and token permissions.
@@ -394,7 +477,8 @@ Use the [normal setup](../../CONTRIBUTING.md). The default tests keep the origin
 The additional lane pins [two stock images](../../localnet/fixtures/t15-runtime.json) and checks
 both running fork schedules. No Zone code or system contract changes are needed. Once a network runs
 T15, [Zones Compatibility](../../.github/workflows/zones-compatibility.yml) fails if its Portal, Messenger
-or Verifier differs from those pins; then re-pin both images and rerun this lane.
+or Verifier differs from those pins; then re-pin both images and rerun this lane. It compares nothing on
+a network past T15: re-pin to that network's release, move the lane's fork check with it, and rerun.
 
 ```sh
 # Second Portal, nonzero fees, two holders, private credit, parked refund, claim and redemption.

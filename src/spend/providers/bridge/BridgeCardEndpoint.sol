@@ -153,15 +153,18 @@ contract BridgeCardEndpoint is VaultEndpoint {
         uint256 beforeInput = _balance(r.input);
         uint256 beforeClone = ITIP20(r.input).balanceOf(p.clone);
         uint256 beforePayee = ITIP20(p.token).balanceOf(p.destination);
+        // A stablecoin card's payment token is its input, checked below.
+        uint256 beforeToken = shares ? _balance(p.token) : 0;
         if (address(p.conversion.pool) != address(0)) {
             _convertAndPay(p, r.input, i, cost);
         } else {
             _pay(p, r.input, i, cost, shares);
         }
-        // Exact approvals bound a share debit by cost; a stable debit must equal the payment.
+        // A share debit may cost less than quoted, never more. A stable debit must equal the payment.
         uint256 used = beforeInput - _balance(r.input);
         if (
-            used == 0 || (!shares && used != i.payment) || ITIP20(r.input).balanceOf(p.clone) != beforeClone
+            used == 0 || used > cost || (!shares && used != i.payment) || (shares && _balance(p.token) != beforeToken)
+                || ITIP20(r.input).balanceOf(p.clone) != beforeClone
                 || ITIP20(p.token).balanceOf(p.destination) != beforePayee + i.payment
         ) revert IncorrectAmount();
         return amount - used;
@@ -169,7 +172,6 @@ contract BridgeCardEndpoint is VaultEndpoint {
 
     function _convertAndPay(Program memory p, address share, Instruction memory i, uint256 cost) private {
         uint256 beforeAsset = _balance(p.vault.asset);
-        uint256 beforeToken = _balance(p.token);
         uint256 beforeShares = _balance(share);
         IEarnVault vault = p.vault.target;
         _approve(share, address(vault), cost);
@@ -182,7 +184,6 @@ contract BridgeCardEndpoint is VaultEndpoint {
         ) revert IncorrectAmount();
         _convert(p.conversion, p.vault.asset, p.token, i.payment, i.ref);
         _pay(p, p.token, i, i.payment, false);
-        if (_balance(p.token) != beforeToken) revert IncorrectAmount();
     }
 
     function _pay(Program memory p, address input, Instruction memory i, uint256 cost, bool shares) private {

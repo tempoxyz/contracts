@@ -13,6 +13,7 @@ interface IDirectPoolAdmin is IPropAMMVenue {
     function setRecipientAllowed(address recipient, bool allowed) external;
     function pause() external;
     function unpause() external;
+    function roundingRouteKey(address taker, address recipient, bytes32 customerId) external view returns (bytes32);
 }
 
 /// @dev Always fresh and always at par.

@@ -1,8 +1,9 @@
 name: Live state
 
 # Read-only check that each hosted network still runs what main records
-# (docs/deployment/deployment.md#live-state-check). It holds no key or secret, reads each network
-# through its public RPC, sends no transaction, and fails when any check does not hold.
+# (docs/deployment/deployment.md#live-state-check) and, once it is on T15, the Zone contracts the T15
+# E2E lanes pin. It holds no key or secret, reads each network through its public RPC, sends no
+# transaction, and fails when any check does not hold.
 on:
   schedule:
     - cron: '41 5 * * *'
@@ -44,3 +45,10 @@ jobs:
         env:
           NETWORK: ${{ matrix.network }}
         run: pnpm live-state --network "$NETWORK" --summary "$GITHUB_STEP_SUMMARY"
+
+      # Independent of the records above, so it runs even when they do not hold.
+      - name: Compare the T15 runtime pins
+        if: ${{ !cancelled() }}
+        env:
+          NETWORK: ${{ matrix.network }}
+        run: scripts/t15-runtime.sh "$NETWORK"

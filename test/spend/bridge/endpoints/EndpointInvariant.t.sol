@@ -58,6 +58,8 @@ contract EndpointHandler is Test {
 
     uint256 internal constant REFS = 48;
     uint256 internal constant MAX_LANES = 30;
+    /// @dev Whom each ciphertext names. The handler itself requests every withdrawal.
+    address internal constant NAMED = address(0xacc);
 
     World internal w;
     Lane[] internal lanes;
@@ -106,10 +108,11 @@ contract EndpointHandler is Test {
         ins.minNet = uint128(bound(minNet, 0, amount / 4));
         ins.feeCap = uint128(bound(feeCap, 0, 60_000));
         if (_isCard(lane.kind)) ins.payment = uint128(bound(payment, 0, amount));
-        ins.encrypted.ciphertext = abi.encode(address(this), bytes32(0));
+        ins.encrypted.ciphertext = abi.encode(NAMED, bytes32(0));
 
         Before memory b = _before(lane);
         bool blocked = _mustBounce(lane, ins, amount);
+        bool fits = !blocked && _fits(lane, ins, amount);
         vm.recordLogs();
         // forge-lint: disable-next-line(unsafe-typecast)
         try lane.portal.relay(address(lane.endpoint), address(lane.input), uint128(amount), w.org, 0, abi.encode(ins)) {
@@ -118,9 +121,7 @@ contract EndpointHandler is Test {
         } catch {
             ++bounced;
             if (used[_scope(lane)][ins.ref]) ++reused;
-            if (!blocked && lane.kind == Kind.StableCard && _stableFits(lane, ins, amount)) {
-                _fail("a valid stablecoin payment bounced");
-            }
+            if (fits) _fail("a valid delivery bounced");
             Before memory a = _before(lane);
             if (keccak256(abi.encode(a)) != keccak256(abi.encode(b))) _fail("a bounce moved value");
         }
@@ -193,7 +194,8 @@ contract EndpointHandler is Test {
         uint256 paidUsd;
         uint256 paidUnit;
         uint256 supply;
-        uint256 credit;
+        uint256 creditNamed;
+        uint256 creditSender;
         uint256 deposits;
     }
 
@@ -203,7 +205,8 @@ contract EndpointHandler is Test {
         b.paidUsd = w.usd.balanceOf(w.settlement);
         b.paidUnit = w.unit.balanceOf(w.settlement);
         b.supply = w.share.totalSupply();
-        b.credit = lane.portal.credited(address(lane.output), address(this));
+        b.creditNamed = lane.portal.credited(address(lane.output), NAMED);
+        b.creditSender = lane.portal.credited(address(lane.output), address(this));
         b.deposits = lane.portal.deposits();
     }
 
@@ -213,10 +216,31 @@ contract EndpointHandler is Test {
             || lane.portal.calculateDepositFee() > ins.feeCap || (_isCard(lane.kind) && ins.payment == 0);
     }
 
-    function _stableFits(Lane memory lane, Instruction memory ins, uint256 amount) private view returns (bool) {
-        uint256 fees = lane.portal.calculateDepositFee() + lane.portal.calculateBouncebackFee();
-        return amount >= uint256(ins.payment) + ins.minNet + ins.feeCap && amount >= ins.payment + fees
-            && amount <= lane.input.balanceOf(address(lane.portal));
+    /// @dev Terms that always settle when the Portal and the pool hold enough, whatever the endpoint already holds.
+    ///      The endpoint, the vault and the pool take no fee, so only the Portal's fees come out of the return.
+    function _fits(Lane memory lane, Instruction memory ins, uint256 amount) private view returns (bool) {
+        if (amount > lane.input.balanceOf(address(lane.portal))) return false;
+        uint256 fee = lane.portal.calculateDepositFee();
+        uint256 gross;
+        if (_isCard(lane.kind)) {
+            uint256 cost = lane.kind == Kind.StableCard ? ins.payment : w.vault.previewWithdraw(ins.payment);
+            if (amount < cost + ins.minNet + ins.feeCap) return false;
+            if (lane.kind == Kind.ConvertedCard && !_poolHolds(w.unit, ins.payment)) return false;
+            gross = amount - cost;
+        } else if (lane.kind == Kind.Deposit || lane.kind == Kind.ConvertedDeposit) {
+            if (lane.kind == Kind.ConvertedDeposit && !_poolHolds(w.usd, amount)) return false;
+            // The vault has no deposit preview. A deposit rounds down where a withdrawal rounds up, twice each.
+            gross = w.vault.previewWithdraw(amount);
+            gross -= gross < 4 ? gross : 4;
+        } else {
+            gross = w.vault.previewRedeem(amount);
+            if (lane.kind == Kind.ConvertedRedeem && !_poolHolds(w.unit, gross)) return false;
+        }
+        return gross >= fee + ins.minNet && gross >= fee + lane.portal.calculateBouncebackFee();
+    }
+
+    function _poolHolds(ITIP20Token token, uint256 amount) private view returns (bool) {
+        return token.balanceOf(address(w.pool)) >= amount;
     }
 
     function _checkSettled(Lane memory lane, Instruction memory ins, uint256 amount, Before memory b) private {
@@ -225,10 +249,16 @@ contract EndpointHandler is Test {
         Delivery portal = lane.portal;
         uint256 net = portal.net();
         uint256 gross = net + portal.calculateDepositFee();
-        if (portal.returned()) ++returnedToSender;
+        // The switch alone decides who is credited: the sender, or the account the ciphertext names.
+        bool toSender = lane.endpoint.returnsActive(address(portal));
+        if (toSender) ++returnedToSender;
+        if (portal.returned() != toSender) _fail("return path");
         if (net < ins.minNet) _fail("below the signed minimum");
         if (portal.deposits() != b.deposits + 1) _fail("not one return");
-        if (portal.credited(address(lane.output), address(this)) != b.credit + net) _fail("credit");
+        if (portal.credited(address(lane.output), NAMED) != b.creditNamed + (toSender ? 0 : net)) _fail("credit");
+        if (portal.credited(address(lane.output), address(this)) != b.creditSender + (toSender ? net : 0)) {
+            _fail("sender credit");
+        }
         escrow[address(portal)][address(lane.input)] -= amount;
         escrow[address(portal)][address(lane.output)] += net;
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
+import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
 import { ZONE_MESSENGER_ADDRESS } from "../../../../src/interfaces/external/tempo/IZone.sol";
@@ -18,6 +19,8 @@ contract EndpointConfigTest is EndpointFixture {
     address internal constant ALIAS = 0x12345678fDFDfDFdFDfdFdfdFDFd000000000001;
     address internal constant DEPOSIT = address(bytes20(hex"00000001fcfcfcfcfcfcfcfcfc00000000000001"));
     address internal constant FUTURE_PORTAL = address(bytes20(hex"5ad00000000000000000000000000000000003e8"));
+    /// @dev A TIP-20 address nothing is deployed at. TIP-20 refuses transfers to it all the same.
+    address internal constant FUTURE_TIP20 = address(bytes20(hex"20c0000000000000000000001234567890abcdef"));
 
     function test_requiresAnOperator() public {
         vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
@@ -95,7 +98,10 @@ contract EndpointConfigTest is EndpointFixture {
 
     function test_recoveryMustBeAPublicRecipient() public {
         Route memory r = _route(first, address(usd), address(unit));
-        address[14] memory invalid = [
+        assertFalse(tip20Factory.isTIP20(FUTURE_TIP20));
+        vm.expectRevert(ITIP20.InvalidRecipient.selector);
+        usd.transfer(FUTURE_TIP20, 0);
+        address[15] memory invalid = [
             address(0),
             address(transport),
             address(second),
@@ -104,6 +110,7 @@ contract EndpointConfigTest is EndpointFixture {
             DEPOSIT,
             ALIAS,
             FUTURE_PORTAL,
+            FUTURE_TIP20,
             address(2),
             address(9),
             address(0x100),
@@ -193,8 +200,9 @@ contract EndpointConfigTest is EndpointFixture {
 
     function test_rejectInvalidDestinationsEvenWhenTheProgramWouldAcceptThem() public {
         Route memory r = _route(first, address(usd), address(usd));
-        address[8] memory invalid =
-            [address(0), address(cards), address(first), spender, ALIAS, DEPOSIT, FUTURE_PORTAL, address(9)];
+        address[9] memory invalid = [
+            address(0), address(cards), address(first), spender, ALIAS, DEPOSIT, FUTURE_PORTAL, FUTURE_TIP20, address(9)
+        ];
         for (uint256 i; i < invalid.length; ++i) {
             vm.mockCall(
                 address(bridgeFactory),

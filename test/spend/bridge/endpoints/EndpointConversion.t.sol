@@ -6,9 +6,10 @@ import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
 import { Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { IBridgeSpenderClone } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
+import { EarnEndpoint } from "../../../../src/zone/endpoints/EarnEndpoint.sol";
 import { VaultEndpoint } from "../../../../src/zone/endpoints/VaultEndpoint.sol";
 import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
-import { DirectPoolFixture } from "./DirectPoolFixture.sol";
+import { DirectPoolFixture, IDirectPoolAdmin } from "./DirectPoolFixture.sol";
 import { PayWithRebate } from "./EndpointFixture.sol";
 
 /// @dev DirectPropAMM itself is in DirectPoolFixture. This double can change terms inside a fill.
@@ -167,6 +168,61 @@ contract EndpointConversionTest is DirectPoolFixture {
         assertEq(unit.allowance(address(earn), address(pool)), 0);
     }
 
+    function test_earnEventsReportBothSidesOfEachRoute() public {
+        IPropAMMVenue pool = _pool();
+        _checkEarnEvents(entry, exit, address(usd));
+        _checkEarnEvents(_install(pool, true), _install(pool, false), address(unit));
+    }
+
+    /// @dev A direct deposit into the vault gives the expected shares.
+    function _checkEarnEvents(bytes32 deposit, bytes32 redeem, address cash) private {
+        address share = address(earnShare);
+        uint256 state = vm.snapshotState();
+        _mintUsd(stray, AMOUNT);
+        uint256 minted = _depositEarn(stray, AMOUNT);
+        require(vm.revertToStateAndDelete(state));
+        vm.expectEmit(address(earn));
+        emit EarnEndpoint.EarnDeposit(
+            REF, address(earnVault), cash, AMOUNT, AMOUNT, minted, keccak256(abi.encode(share, minted, recovery))
+        );
+        _deliver(first, address(earn), cash, AMOUNT, _instruction(deposit, 0));
+
+        uint256 assets = earnVault.previewRedeem(AMOUNT);
+        vm.expectEmit(address(earn));
+        emit EarnEndpoint.EarnRedeem(
+            REF, address(earnVault), cash, AMOUNT, assets, assets, keccak256(abi.encode(cash, assets, recovery))
+        );
+        _deliver(first, address(earn), share, AMOUNT, _instruction(redeem, 0));
+    }
+
+    /// @dev Every call moves the right amount, but one token at a time still reports spending authority after it.
+    function test_everyApprovalMustBeSpent() public {
+        IPropAMMVenue pool = _pool();
+        address cash = address(usd);
+        address share = address(earnShare);
+        address vault = address(earnVault);
+        bytes32 deposit = _install(pool, true);
+        bytes32 redeem = _install(pool, false);
+        bytes32 card = _card(pool);
+        _unspent(address(transport), address(unit), address(first), cash, _instruction(buy, 0));
+        _unspent(address(earn), cash, vault, cash, _instruction(entry, 0));
+        _unspent(address(earn), share, vault, share, _instruction(exit, 0));
+        _unspent(address(earn), address(unit), address(pool), address(unit), _instruction(deposit, 0));
+        _unspent(address(earn), cash, address(pool), share, _instruction(redeem, 0));
+        _unspent(address(cards), cash, spender, cash, _instruction(stable, PAYMENT));
+        _unspent(address(cards), share, spender, share, _instruction(shares, PAYMENT));
+        _unspent(address(cards), share, vault, share, _instruction(card, PAYMENT));
+    }
+
+    function _unspent(address endpoint, address token, address approved, address input, Instruction memory ins)
+        private
+    {
+        bytes memory query = abi.encodeCall(ITIP20.allowance, (endpoint, approved));
+        vm.mockCall(token, query, abi.encode(uint256(1)));
+        _expectReceiverError(endpoint, input, AMOUNT, _data(ins), ZoneEndpoint.UnexpectedAllowance.selector);
+        vm.mockCall(token, query, abi.encode(uint256(0)));
+    }
+
     function test_convertedCardPaysCashAndReturnsShares() public {
         IPropAMMVenue pool = _pool();
         Instruction memory ins = _instruction(_card(pool), PAYMENT);
@@ -295,9 +351,13 @@ contract EndpointConversionTest is DirectPoolFixture {
         earn.registerVault(other, vault, pool, "second zone account", true, 0);
     }
 
-    /// @dev Each endpoint keeps its own bindings, so allocating an ID across endpoints is the operator's job.
+    /// @dev The pool keeps credit per taker and customer ID, so another org may use the same ID on another endpoint.
     function test_aPoolCustomerIsBoundPerEndpoint() public {
-        IPropAMMVenue pool = _pool();
+        IDirectPoolAdmin pool = _directPool();
+        assertNotEq(
+            pool.roundingRouteKey(address(earn), address(earn), "account"),
+            pool.roundingRouteKey(address(cards), address(cards), "account")
+        );
         vm.expectEmit(address(earn));
         emit VaultEndpoint.CustomerBound(address(pool), "account", address(first), ORG);
         _install(pool, true);

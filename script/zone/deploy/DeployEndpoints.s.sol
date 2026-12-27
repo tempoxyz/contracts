@@ -9,7 +9,10 @@ import { IEarnVault } from "../../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMPriceOracle, IPropAMMVenue } from "../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
 import { Route } from "../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { BridgeCardEndpoint } from "../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
-import { IBridgeSpenderFactory } from "../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
+import {
+    IBridgeSpenderClone,
+    IBridgeSpenderFactory
+} from "../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
 import { EarnEndpoint } from "../../../src/zone/endpoints/EarnEndpoint.sol";
 import { VaultEndpoint } from "../../../src/zone/endpoints/VaultEndpoint.sol";
 import { ZoneEndpoint } from "../../../src/zone/endpoints/ZoneEndpoint.sol";
@@ -20,6 +23,7 @@ import { ZoneEndpoint } from "../../../src/zone/endpoints/ZoneEndpoint.sol";
 ///         and returns the exact calldata for the operator to submit, in order.
 ///         `run` reads DEPLOYER_PRIVATE_KEY and writes the output file only with `--broadcast`. Forge runs it
 ///         before anything confirms, so run `verify` against the chain once every route is registered.
+///         `plan` tries more routes on existing endpoints the same way.
 ///         docs/zone/endpoints.md#deployment is the runbook.
 contract DeployEndpointsScript is Script {
     /// @notice EarnEndpoint.registerVault's arguments. A zero pool means no conversion.
@@ -70,8 +74,10 @@ contract DeployEndpointsScript is Script {
     }
 
     error BindingFailed();
-    error CustomerWithoutPool(uint256 card);
+    error IncompleteConversion(IPropAMMVenue pool, bytes32 customerId);
     error NoOperator();
+    /// @dev The program does not settle this route now. Its registration stands if the setting is restored.
+    error NotSettling(address endpoint, bytes32 id);
     error OperatorMismatch(address endpoint, address operator, address pendingOperator);
     error RouteMismatch(address endpoint, bytes32 id);
     error UnexpectedChain(uint256 actual, uint256 expected);
@@ -80,7 +86,7 @@ contract DeployEndpointsScript is Script {
     /// @return pending The operator's remaining calls. Empty when the deployer is the operator.
     function run(Input calldata input) external returns (Output memory out, Registrations memory pending) {
         _checkInput(input);
-        uint256 key = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        uint256 key = _deployerKey();
         bool direct = input.operator == vm.addr(key);
         Registrations memory calls = _registrations(input);
 
@@ -95,12 +101,7 @@ contract DeployEndpointsScript is Script {
             _verify(input, out);
         } else {
             vm.stopBroadcast();
-            uint256 deployed = vm.snapshotState();
-            vm.startPrank(input.operator);
-            _register(out, calls);
-            vm.stopPrank();
-            _verify(input, out);
-            if (!vm.revertToStateAndDelete(deployed)) revert BindingFailed();
+            _try(input, out, calls);
             pending = calls;
         }
 
@@ -109,8 +110,25 @@ contract DeployEndpointsScript is Script {
         else console2.log("dry run: the output file is written only with --broadcast");
     }
 
-    /// @notice Checks the chain's endpoints and routes against the approved input. Sends nothing and needs no key.
-    /// @param out What `run` wrote to the output file.
+    /// @notice Tries the input's routes on existing endpoints. Sends and writes nothing and needs no key.
+    /// @param input Only the routes to add. The operator and factory are the endpoints' own.
+    /// @param cards Zero without a spender factory.
+    /// @return out What `verify` takes once the operator has submitted the calls.
+    /// @return pending The operator's calls, in order.
+    function plan(Input calldata input, EarnEndpoint earn, BridgeCardEndpoint cards)
+        external
+        returns (Output memory out, Registrations memory pending)
+    {
+        _checkInput(input);
+        (out.earn, out.cards) = (earn, cards);
+        pending = _registrations(input);
+        _try(input, out, pending);
+        _log(out, pending);
+    }
+
+    /// @notice Checks the chain's endpoints and routes against the approved input, and that each card program
+    ///         settles its route now. Sends nothing and needs no key.
+    /// @param out What `run` wrote to the output file, or what `plan` returned.
     function verify(Input calldata input, Output calldata out) external view {
         _checkInput(input);
         _verify(input, out);
@@ -121,11 +139,16 @@ contract DeployEndpointsScript is Script {
         if (block.chainid != input.expectedChainId) revert UnexpectedChain(block.chainid, input.expectedChainId);
         if (input.operator == address(0)) revert NoOperator();
         if (address(input.spenderFactory) == address(0) && input.cards.length != 0) revert BindingFailed();
-        for (uint256 n; n < input.cards.length; ++n) {
-            if (address(input.cards[n].pool) == address(0) && input.cards[n].customerId != 0) {
-                revert CustomerWithoutPool(n);
-            }
+        for (uint256 n; n < input.earn.length; ++n) {
+            _checkConversion(input.earn[n].pool, input.earn[n].customerId);
         }
+        for (uint256 n; n < input.cards.length; ++n) {
+            _checkConversion(input.cards[n].pool, input.cards[n].customerId);
+        }
+    }
+
+    function _checkConversion(IPropAMMVenue pool, bytes32 customerId) private pure {
+        if ((address(pool) == address(0)) != (customerId == 0)) revert IncompleteConversion(pool, customerId);
     }
 
     function _registrations(Input calldata input) private pure returns (Registrations memory calls) {
@@ -149,6 +172,16 @@ contract DeployEndpointsScript is Script {
                     (c.route, c.programId, c.destination, c.token, c.vault, c.pool, c.customerId, c.version)
                 );
         }
+    }
+
+    /// @dev Registers and verifies the routes as the operator, then undoes it. Only the route IDs remain, in `out`.
+    function _try(Input calldata input, Output memory out, Registrations memory calls) private {
+        uint256 state = vm.snapshotState();
+        vm.startPrank(input.operator);
+        _register(out, calls);
+        vm.stopPrank();
+        _verify(input, out);
+        if (!vm.revertToStateAndDelete(state)) revert BindingFailed();
     }
 
     function _register(Output memory out, Registrations memory calls) private {
@@ -194,6 +227,7 @@ contract DeployEndpointsScript is Script {
             bytes32 id = out.cardRoutes[n];
             _checkRoute(out.cards, id, c.route, abi.encode(p), abi.encode(out.cards.program(id)), c.version);
             _checkCustomer(out.cards, id, c.route, p.conversion);
+            _checkSettles(out.cards, id, p);
         }
     }
 
@@ -232,6 +266,19 @@ contract DeployEndpointsScript is Script {
             endpoint.customerOwner(address(conversion.pool), conversion.customerId)
                 != keccak256(abi.encode(r.portal, r.org))
         ) revert RouteMismatch(address(endpoint), id);
+    }
+
+    /// @dev What the card endpoint rereads on every callback beyond the values the route pins.
+    function _checkSettles(BridgeCardEndpoint endpoint, bytes32 id, BridgeCardEndpoint.Program memory p) private view {
+        IBridgeSpenderFactory factory = endpoint.factory();
+        if (factory.paused() || !factory.isAuthorizedDestination(p.spenderId, p.destination)) {
+            revert NotSettling(address(endpoint), id);
+        }
+        address vault = address(p.vault.target);
+        if (vault == address(0)) return;
+        (bool ok, bytes memory data) =
+            p.clone.staticcall(abi.encodeCall(IBridgeSpenderClone.publicGetCall, (abi.encodePacked("TSGV", vault))));
+        if (!ok || !abi.decode(abi.decode(data, (bytes)), (bool))) revert NotSettling(address(endpoint), id);
     }
 
     function _vault(IEarnVault vault) private view returns (VaultEndpoint.Vault memory v) {
@@ -294,7 +341,13 @@ contract DeployEndpointsScript is Script {
         vm.writeJson(vm.serializeAddress(key, "zoneEarnEndpoint", address(out.earn)), path, ".latestOutputs");
     }
 
+    function _deployerKey() internal view virtual returns (uint256) {
+        return vm.envUint("DEPLOYER_PRIVATE_KEY");
+    }
+
+    /// @dev Not on `--resume`: the deployer's nonce may have moved, and then the addresses here are not the ones
+    ///      being resumed.
     function _broadcasting() internal view virtual returns (bool) {
-        return vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume);
+        return vm.isContext(VmSafe.ForgeContext.ScriptBroadcast);
     }
 }
