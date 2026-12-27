@@ -134,7 +134,7 @@ with margin:
 | Flow                       | Used         | Request | Fit in a 10M batch |
 | -------------------------- | ------------ | ------- | ------------------ |
 | Card, stablecoin           | 0.94 – 1.20M | 1.5M    | 2                  |
-| Card, from Earn            | 1.31 – 1.57M | 2.1M    | 2                  |
+| Card, from Earn            | 1.31 – 1.58M | 2.1M    | 2                  |
 | Card, from Earn converted  | 2.15M        | 2.9M    | 2                  |
 | Earn deposit, converted    | 2.08M        | 2.8M    | 2                  |
 | Earn redemption, converted | 1.82M        | 2.4M    | 2                  |
@@ -271,7 +271,8 @@ the transaction that stopped it:
 
 - **Not sent, or not confirmed.** Repeat the command with `--resume` in place of `--broadcast`, not
   beside it. That finishes the recorded transactions and leaves the output file alone. With both flags
-  the script writes the file again.
+  the script writes the file again. Send nothing else from the deployer until it finishes. If `--resume`
+  reports a nonce error, another transaction used a recorded nonce: treat it as the next case.
 - **Mined with status 0.** `--resume` does not send it again. Read each receipt, and `eth_getCode` at each
   recorded address, to see what is live. Fix the cause, then deploy a new pair with
   `--broadcast --start-fresh` and a new `outputPath`. Leave an endpoint from the failed attempt unused.
