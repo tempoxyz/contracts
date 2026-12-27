@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
+import { Vm } from "forge-std/Vm.sol";
 import { ITIP20, ITIP20Token } from "tempo-std/interfaces/ITIP20.sol";
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
-import { Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
+import { IZoneEndpoint, Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { Spend } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpender.sol";
 import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
 import { IBridgeSpenderFactory } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
@@ -54,12 +55,10 @@ contract BridgeCardEndpointTest is EndpointFixture {
         Instruction memory ins = _instruction(stable, PAYMENT);
         bytes memory data = _data(ins);
         // Another input token is another route's business.
-        _rejected();
-        first.relay(address(cards), address(earnShare), AMOUNT, ORG, TAG, data);
+        _expectReceiverError(address(cards), address(earnShare), AMOUNT, data, ZoneEndpoint.InvalidRoute.selector);
         // The instruction, not the withdrawal tag, identifies the payment. Its reference makes it single use.
         first.relay(address(cards), address(usd), AMOUNT, ORG, "any withdrawal", data);
-        _rejected();
-        first.relay(address(cards), address(usd), AMOUNT, ORG, TAG, data);
+        _expectReceiverError(address(cards), address(usd), AMOUNT, data, ZoneEndpoint.AlreadySettled.selector);
         assertEq(usd.balanceOf(settlement), PAYMENT);
         assertEq(first.net(), AMOUNT - PAYMENT - FEE);
         assertEq(usd.allowance(address(cards), spender), 0);
@@ -72,8 +71,9 @@ contract BridgeCardEndpointTest is EndpointFixture {
         assertTrue(cards.isSettled(stable, REF));
 
         ins.route = _program(second, true, "new version");
-        _rejected();
-        _deliver(second, address(cards), address(earnShare), AMOUNT, ins);
+        _expectReceiverError(
+            second, ORG, address(cards), address(earnShare), AMOUNT, _data(ins), ZoneEndpoint.AlreadySettled.selector
+        );
         assertEq(usd.balanceOf(settlement), PAYMENT);
         ins.ref = "another authorization";
         _deliver(second, address(cards), address(earnShare), AMOUNT, ins);
@@ -83,21 +83,47 @@ contract BridgeCardEndpointTest is EndpointFixture {
         assertEq(earnShare.balanceOf(spender), 0);
     }
 
+    /// @dev References belong to the program. Only Settled says which route used one.
+    function test_anotherOrgConsumesACardReference() public {
+        Route memory r = _route(second, address(usd), address(usd));
+        r.org = ORG + 1;
+        bytes32 peer = cards.registerProgram(r, SPENDER_ID, settlement, address(usd), IEarnVault(address(0)), 0);
+        vm.recordLogs();
+        second.relay(address(cards), address(usd), AMOUNT, ORG + 1, TAG, _data(_instruction(peer, 1)));
+
+        Instruction memory ins = _instruction(stable, PAYMENT);
+        _cardError(ins, AMOUNT, ZoneEndpoint.AlreadySettled.selector);
+        _rejected();
+        _deliver(first, address(cards), address(usd), AMOUNT, ins);
+        assertTrue(cards.isSettled(peer, REF));
+        assertTrue(cards.isSettled(stable, REF));
+        assertEq(usd.balanceOf(settlement), 1);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 settled;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != address(cards) || logs[i].topics[0] != IZoneEndpoint.Settled.selector) continue;
+            assertEq(logs[i].topics[1], peer);
+            ++settled;
+        }
+        assertEq(settled, 1);
+
+        ins.ref = "a fresh reference";
+        _deliver(first, address(cards), address(usd), AMOUNT, ins);
+        assertEq(usd.balanceOf(settlement), 1 + PAYMENT);
+    }
+
     function test_revocationAppliesToQueuedPayments() public {
         Instruction memory ins = _instruction(shares, PAYMENT);
         vm.prank(bridgeGovernor);
         bridgeFactory.updateSpenderDestination(SPENDER_ID, settlement, false);
-        _rejected();
-        _deliver(first, address(cards), address(earnShare), AMOUNT, ins);
+        _cardError(ins, AMOUNT, ZoneEndpoint.InvalidRoute.selector);
         vm.prank(bridgeGovernor);
         bridgeFactory.updateSpenderDestination(SPENDER_ID, settlement, true);
         _bridgeGovernorCall(abi.encodePacked("TSUV", uint8(0), address(earnVault)));
-        _rejected();
-        _deliver(first, address(cards), address(earnShare), AMOUNT, ins);
+        _cardError(ins, AMOUNT, ZoneEndpoint.InvalidRoute.selector);
         _bridgeGovernorCall(abi.encodePacked("TSUV", uint8(1), address(earnVault)));
         cards.disable(shares);
-        _rejected();
-        _deliver(first, address(cards), address(earnShare), AMOUNT, ins);
+        _cardError(ins, AMOUNT, ZoneEndpoint.InvalidRoute.selector);
         assertEq(usd.balanceOf(settlement), 0);
     }
 
@@ -164,6 +190,40 @@ contract BridgeCardEndpointTest is EndpointFixture {
     function _cardError(Instruction memory ins, uint128 amount, bytes4 reason) private {
         address token = ins.route == stable ? address(usd) : address(earnShare);
         _expectReceiverError(address(cards), token, amount, _data(ins), reason);
+    }
+
+    /// @dev Settles exactly when the payment and the reserve fit the input, the live fee fits its cap and the
+    ///      change covers the Portal's fees. Everything not used comes back.
+    function testFuzz_cardBudget(
+        uint128 amount,
+        uint128 payment,
+        uint128 minNet,
+        uint128 feeCap,
+        uint128 fee,
+        bool fromVault
+    ) public {
+        // Up to one past the route's 100e6 cap.
+        amount = uint128(bound(amount, 1, 100e6 + 1));
+        payment = uint128(bound(payment, 0, amount));
+        minNet = uint128(bound(minNet, 0, amount));
+        feeCap = uint128(bound(feeCap, 0, 50_000));
+        fee = uint128(bound(fee, 0, 50_000));
+        first.setFees(fee, 500);
+        Instruction memory ins = _instruction(fromVault ? shares : stable, payment);
+        ins.minNet = minNet;
+        ins.feeCap = feeCap;
+        uint256 used = payment == 0 || !fromVault ? payment : earnVault.previewWithdraw(payment);
+        bool fits = amount <= 100e6 && payment != 0 && minNet != 0 && fee <= feeCap && amount >= used + minNet + feeCap
+            && amount >= used + fee + 500;
+        address token = fromVault ? address(earnShare) : address(usd);
+        uint256 held = ITIP20(token).balanceOf(address(first));
+        if (!fits) _rejected();
+        _deliver(first, address(cards), token, amount, ins);
+        assertEq(cards.isSettled(ins.route, REF), fits);
+        assertEq(usd.balanceOf(settlement), fits ? payment : 0);
+        assertEq(first.credited(token, address(this)), fits ? amount - used - fee : 0);
+        assertEq(ITIP20(token).balanceOf(address(first)), fits ? held - used - fee : held);
+        _assertEmpty(address(cards));
     }
 
     function test_capCannotGrowWhenLiveReturnFeeDrops() public {

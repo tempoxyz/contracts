@@ -3,6 +3,7 @@ import {
   keccak256,
   parseAbi,
   parseEventLogs,
+  toFunctionSelector,
   zeroAddress,
   zeroHash,
   type Address,
@@ -12,7 +13,7 @@ import {
 } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { Actions } from 'viem/tempo'
-import { zoneRouterAbi } from '@tempoxyz/contracts/abis'
+import { bridgeCardEndpointAbi, zoneRouterAbi } from '@tempoxyz/contracts/abis'
 import { portalDeposit } from '../../../modules/zone/delivery.js'
 import { encodeInstruction, randomId, type Recipient } from '../../../endpoints/interface.js'
 import {
@@ -22,19 +23,19 @@ import {
   type LocalZone,
 } from '../../../endpoints/local.js'
 import type { EarnTarget, Prepared, Program, RouterFlowsTarget } from './targets.js'
-import { artifact, assert, cardSpent, pathUsd, tempoSpendAbi } from './support.js'
+import { assert, cardSpent, pathUsd, revertData, tempoSpendAbi } from './support.js'
 
-/** ZoneEndpoint.Settled, read from the compiled endpoint rather than restated here. */
-export type Settled = { id: Hex; ref: Hex; zoneDepositHash: Hex; input: bigint; output: bigint }
-export const settledAbi = () => artifact('BridgeCardEndpoint').abi
-
-export const paidAbi = parseAbi([
-  'function disabled(bytes32 id) view returns (bool)',
-  'function route(bytes32 id) view returns ((address portal,uint64 org,address input,address output,address recovery,uint128 maxInput))',
-  'function program(bytes32 id) view returns ((bytes32 id,address destination,address token,address clone,address handler,address delegator,(address target,address asset,address engine) vault,(address pool,bytes32 customerId,address oracle,uint256 par) conversion))',
+/** ZonePortal.setZoneGasRate units: one makes a deposit cost 0.1, the smallest nonzero fee. */
+const DEPOSIT_RATE = 1n
+const BOUNCEBACK_GAS = 500_000n
+const portalAdminAbi = parseAbi([
+  'function setZoneGasRate(uint128 rate)',
+  'function setBouncebackGas(uint64 gas)',
+  'function setGateway(address gateway, bool on)',
 ])
 
 type HolderClient = Awaited<ReturnType<Prepared['zoneClient']>>
+type LocalFixture = ReturnType<typeof localEndpoints>
 
 // The generic metadata helper drops the caller. T15 requires an authorized reader on the Zone.
 export async function requireRevoked(client: HolderClient, account: Address, accessKey: Address) {
@@ -43,6 +44,33 @@ export async function requireRevoked(client: HolderClient, account: Address, acc
     account,
   })
   assert(key.isRevoked, 'Revoke card grants before enabling holder withdrawals')
+}
+
+export async function retireKey(client: HolderClient, account: Address, accessKey: Address) {
+  await client.accessKey.revokeSync({ accessKey, feeToken: pathUsd })
+  await requireRevoked(client, account, accessKey)
+}
+
+async function setDepositRate(local: LocalFixture, portal: Address, rate = DEPOSIT_RATE) {
+  await local.portalAdmin.writeContractSync({
+    address: portal,
+    abi: portalAdminAbi,
+    functionName: 'setZoneGasRate',
+    args: [rate],
+    throwOnReceiptRevert: true,
+  })
+}
+
+/** Prices deposits and failed returns, so no payment, change or minimum passes only at zero fees. */
+async function priceReturns(local: LocalFixture, portal: Address) {
+  await setDepositRate(local, portal)
+  await local.portalAdmin.writeContractSync({
+    address: portal,
+    abi: portalAdminAbi,
+    functionName: 'setBouncebackGas',
+    args: [BOUNCEBACK_GAS],
+    throwOnReceiptRevert: true,
+  })
 }
 
 /** Same local program, vault, pool and recipients. Only the three private entry points change. */
@@ -58,7 +86,6 @@ export async function setupCards(
   flows?: RouterFlowsTarget,
 ) {
   const local = localEndpoints(network, zone, operator, admin)
-  const card = await local.deploy('BridgeCardEndpoint', operator.address, program.factory)
   const route = (input: Address) => local.route(1n, input, input, recovery)
   const bind = (input: Address, token: Address, earn: Address = zeroAddress) =>
     local.configure('BridgeCardEndpoint', card, 'registerProgram', [
@@ -69,8 +96,34 @@ export async function setupCards(
       earn,
       zeroHash,
     ])
-  const stable = await bind(pathUsd, pathUsd)
-  const shares = vault ? await bind(vault.earnShare, vault.asset, vault.vault) : undefined
+  const terms = (input: Address, token: Address, earn: Address = zeroAddress) => ({
+    route: route(input),
+    programId: program.spenderId,
+    destination: program.settlement,
+    token,
+    vault: earn,
+    pool: zeroAddress,
+    customerId: zeroHash,
+    version: zeroHash,
+  })
+  const { cards: card, cardRoutes } = await local.deployEndpoints({
+    spenderFactory: program.factory,
+    cards: [
+      terms(pathUsd, pathUsd),
+      ...(vault ? [terms(vault.earnShare, vault.asset, vault.vault)] : []),
+      ...(vault && flows
+        ? [
+            {
+              ...terms(vault.earnShare, flows.privateAsset, vault.vault),
+              pool: flows.pool,
+              customerId: randomId(),
+            },
+          ]
+        : []),
+    ],
+  })
+  const [stable, shares, converted] = cardRoutes
+  assert(!!stable && !!shares === !!vault, 'Missing card routes')
   const tokens = [
     pathUsd,
     ...(vault ? [vault.earnShare] : []),
@@ -78,9 +131,13 @@ export async function setupCards(
   ]
   // Fresh org: only the checked card endpoint is reachable while an Outbox grant exists.
   const peer = privateKeyToAccount(generatePrivateKey()).address
+  // Another cardholder's org. Like the first, it accepts the endpoint's deposits for its own change.
+  const neighbor = privateKeyToAccount(generatePrivateKey())
   const permissions = [
     ...local.org(1n, [holder]),
     ...local.org(2n, [peer]),
+    ...local.org(3n, [neighbor.address]),
+    local.policy(3n, card, tokens, true, false),
     local.policy(1n, holder, tokens, true, false),
     // Merchant refunds are inbound deposits, independent of holder withdrawals.
     local.policy(
@@ -107,21 +164,7 @@ export async function setupCards(
     )
     const cash = await bind(r.privateAsset, r.privateAsset)
     await local.admit(r.pool, card)
-    const converted = await local.configure(
-      'BridgeCardEndpoint',
-      card,
-      'registerConvertedProgram',
-      [
-        route(earn.earnShare),
-        program.spenderId,
-        program.settlement,
-        r.privateAsset,
-        earn.vault,
-        r.pool,
-        randomId(),
-        zeroHash,
-      ],
-    )
+    assert(!!converted, 'Missing converted card route')
     // The peer can receive Earn returns; only the payer's permissions should decide this request.
     permissions.push(local.policy(2n, gateway, [r.privateAsset], true, false))
     return { gateway, ...positions, cash, converted }
@@ -150,7 +193,7 @@ export async function setupCards(
   ])
   assert(enforced && !open && admitted && !legacy && member === 1n, 'Unexpected card admission')
   async function check(id: Hex, token: Address, currency: Address, target: Address = zeroAddress) {
-    const binding = { address: card, abi: paidAbi, args: [id] } as const
+    const binding = { address: card, abi: bridgeCardEndpointAbi, args: [id] } as const
     const [terms, payment, disabled, policy, edge, peerEdge, [deposit, withdraw]] =
       await Promise.all([
         local.wallet.readContract({ ...binding, functionName: 'route' }),
@@ -173,7 +216,7 @@ export async function setupCards(
         isAddressEqual(terms.recovery, recovery) &&
         isAddressEqual(terms.input, token) &&
         isAddressEqual(terms.output, token) &&
-        payment.id === program.spenderId &&
+        payment.spenderId === program.spenderId &&
         isAddressEqual(payment.clone, program.clone) &&
         isAddressEqual(payment.token, currency) &&
         isAddressEqual(payment.destination, program.settlement) &&
@@ -224,61 +267,151 @@ export async function setupCards(
     for (const key of keys) await requireRevoked(client, holder, key)
   }
 
+  await priceReturns(local, zone.portal)
+
+  // The operator holds the only switch, and this Portal has no direct returns to switch to.
+  const returns = { address: card, abi: bridgeCardEndpointAbi, args: [zone.portal] } as const
+  const refused = await local.wallet
+    .simulateContract({ ...returns, functionName: 'activateReturns' })
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+  assert(
+    revertData(refused) === toFunctionSelector('ReturnsUnavailable()') &&
+      !(await local.wallet.readContract({ ...returns, functionName: 'returnsActive' })),
+    'Activated returns this Portal does not have',
+  )
+
   /** An instruction for another endpoint of this fixture, such as the Earn gateway. */
   const encode = (terms: Parameters<typeof encodeInstruction>[0], recipient: Recipient) =>
     encodeInstruction(terms, recipient)
-  type Funding = {
-    id: Hex
-    input: Address
-    amount: bigint
-    payment: bigint
-    feeCap: bigint
-    change: bigint
+  const { instruction, funding } = cardInstructions({
+    client: local.wallet,
+    card,
+    holder,
+    zone,
+    settlement: program.settlement,
+    route: ({ input, converted }) =>
+      converted
+        ? extra?.converted
+        : isAddressEqual(input, pathUsd)
+          ? stable
+          : vault && isAddressEqual(input, vault.earnShare)
+            ? shares
+            : extra?.cash,
+  })
+
+  /** Admits the holder on another Zone of the same L1 and registers this program's route there. */
+  async function addZone(next: LocalZone & { id: number }) {
+    const other = localEndpoints(network, next, operator, admin)
+    const id = await other.configure('BridgeCardEndpoint', card, 'registerProgram', [
+      other.route(1n, pathUsd, pathUsd, recovery),
+      program.spenderId,
+      program.settlement,
+      pathUsd,
+      zeroAddress,
+      zeroHash,
+    ])
+    await other.setupIdentity([card])
+    await other.apply([
+      ...other.org(1n, [holder]),
+      other.policy(1n, holder, [pathUsd], true, false),
+      other.policy(1n, card, [pathUsd]),
+    ])
+    await priceReturns(other, next.portal)
+    return {
+      stable: id,
+      ...cardInstructions({
+        client: other.wallet,
+        card,
+        holder,
+        zone: next,
+        settlement: program.settlement,
+        route: () => id,
+      }),
+    }
   }
+
+  /** Admits the program's own router again, for the holder's org only, as a rollback would. */
+  async function enableRouter() {
+    const { blockNumber } = await local.portalAdmin.writeContractSync({
+      address: zone.portal,
+      abi: portalAdminAbi,
+      functionName: 'setGateway',
+      args: [program.router, true],
+      throwOnReceiptRevert: true,
+    })
+    await local.registrar.zone.waitForTempoBlock({
+      tempoBlockNumber: blockNumber,
+      timeout: 60_000,
+      pollingInterval: 200,
+    })
+    await local.apply([local.policy(1n, program.router, [pathUsd])])
+  }
+
+  return {
+    card,
+    peer,
+    neighbor,
+    stable,
+    shares,
+    extra,
+    instruction,
+    encode,
+    enableHolderFlows,
+    releaseHolder,
+    funding,
+    addZone,
+    enableRouter,
+    setDepositRate: (rate?: bigint) => setDepositRate(local, zone.portal, rate),
+  }
+}
+
+type Funding = {
+  id: Hex
+  input: Address
+  amount: bigint
+  payment: bigint
+  feeCap: bigint
+  change: bigint
+}
+type Payment = Omit<Funding, 'id'> & {
+  ref: Hex
+  destination?: Address
+  converted?: boolean
+  /** Name a route this endpoint never registered. The endpoint must refuse the instruction. */
+  misrouted?: boolean
+  /** Who the change is encrypted to: the holder, unless given. The endpoint does not check. */
+  recipient?: Address
+}
+
+/** Builds one Zone's card instructions and remembers the terms each reference was signed with. */
+function cardInstructions(options: {
+  client: LocalFixture['wallet']
+  card: Address
+  holder: Address
+  zone: { id: number; portal: Address }
+  settlement: Address
+  route: (payment: Payment) => Hex | undefined
+}) {
+  const { client, card, holder, zone, settlement } = options
   const authorized = new Map<Hex, Funding>()
-  async function instruction(terms: {
-    input: Address
-    amount: bigint
-    payment: bigint
-    ref: Hex
-    feeCap: bigint
-    change: bigint
-    destination?: Address
-    converted?: boolean
-    /** Name a route this endpoint never registered. The endpoint must refuse the instruction. */
-    misrouted?: boolean
-  }) {
-    const {
-      input,
-      amount,
-      payment,
-      ref,
-      feeCap,
-      change,
-      destination = program.settlement,
-      converted,
-      misrouted,
-    } = terms
-    const id = converted
-      ? extra?.converted
-      : isAddressEqual(input, pathUsd)
-        ? stable
-        : vault && isAddressEqual(input, vault.earnShare)
-          ? shares
-          : extra?.cash
+  async function instruction(terms: Payment) {
+    const { input, amount, payment, ref, feeCap, change, destination = settlement } = terms
+    const id = options.route(terms)
     assert(id !== undefined, 'Missing funding route')
     // No payee field exists. A different destination needs a different, unconfigured route.
-    const allowed = isAddressEqual(destination, program.settlement)
-    // Encrypt the return for the holder. The endpoint does not authenticate the recipient.
-    const recipient = await Actions.zone.encryptedDeposit.prepareRecipient(local.wallet, {
-      recipient: holder,
+    const allowed = isAddressEqual(destination, settlement) && !terms.misrouted
+    const recipient = await Actions.zone.encryptedDeposit.prepareRecipient(client, {
+      recipient: terms.recipient ?? holder,
       sender: card,
       portalAddress: zone.portal,
       zoneId: zone.id,
     })
     const data = encodeInstruction(
       {
-        route: allowed && !misrouted ? id : keccak256(destination),
+        route: allowed ? id : keccak256(destination),
         ref,
         payment,
         feeCap,
@@ -286,7 +419,7 @@ export async function setupCards(
       },
       recipient,
     )
-    if (allowed && !misrouted) {
+    if (allowed) {
       // Keep the route and payment fixed even if a bounced attempt needs a new ciphertext.
       const prior = authorized.get(ref)
       const funding = { id, input, amount, payment, feeCap, change }
@@ -304,18 +437,7 @@ export async function setupCards(
     }
     return data
   }
-
-  return {
-    card,
-    peer,
-    shares,
-    extra,
-    instruction,
-    encode,
-    enableHolderFlows,
-    releaseHolder,
-    funding: (ref: Hex) => authorized.get(ref),
-  }
+  return { instruction, funding: (ref: Hex) => authorized.get(ref) }
 }
 
 export function cardGateway(t: Prepared) {
@@ -328,13 +450,12 @@ export function paymentTarget(t: Prepared) {
 /** The card endpoint's one Settled event: input withdrawn, change returned, and the program's clone. */
 export function endpointPaid(logs: readonly Log[], endpoint: Address, clone: Address) {
   const events = parseEventLogs({
-    abi: settledAbi(),
+    abi: bridgeCardEndpointAbi,
     eventName: 'Settled',
     logs: logs.filter((log) => isAddressEqual(log.address, endpoint)),
   })
   assert(events.length === 1, 'One endpoint settlement')
-  const { id, ref, zoneDepositHash, input, output } = (events[0] as unknown as { args: Settled })
-    .args
+  const { id, ref, zoneDepositHash, input, output } = events[0]!.args
   assert(zoneDepositHash !== zeroHash && output > 0n, 'Every card payment returns change')
   return { id, ref, zoneDepositHash, used: input - output, change: output, clone, spender: clone }
 }

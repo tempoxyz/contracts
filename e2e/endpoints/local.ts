@@ -1,26 +1,38 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   defineChain,
-  encodeDeployData,
   encodeFunctionData,
+  erc20Abi,
   http,
   isAddressEqual,
   maxUint128,
   parseAbi,
   parseEventLogs,
+  zeroAddress,
   zeroHash,
   type Abi,
   type Address,
+  type ContractFunctionArgs,
   type Hex,
   type PrivateKeyAccount,
 } from 'viem'
-import { createClient } from 'viem/tempo'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { Addresses, createClient } from 'viem/tempo'
 import { tempoModerato } from 'viem/tempo/chains'
-import { propAMMPoolAbi } from '@tempoxyz/contracts/abis'
+import {
+  bridgeCardEndpointAbi,
+  deployEndpointsScriptAbi,
+  earnEndpointAbi,
+  propAMMPoolAbi,
+} from '@tempoxyz/contracts/abis'
+import {
+  assertFoundryProjectEnvironment,
+  foundryProcessEnvironment,
+  foundryRpcEnvironment,
+} from '@tempoxyz/contracts/deployments/node'
 import { assert } from '../harness/support/utils.js'
 
 export const identity = '0x1c00000000000000000000000000000000000003'
@@ -43,40 +55,107 @@ const configAbi = parseAbi([
   'function setGatewayMode(bool on)',
   'function setAccessMode(bool on)',
   'function setIdentityConfig(address registrar, bool enforced)',
-  'event Configured(bytes32 indexed id, address indexed portal, uint64 indexed org)',
 ])
 
 export type LocalChain = { chainId: number; rpcUrl: string }
 export type LocalZone = LocalChain & { portal: Address }
-type Artifact = { abi: Abi; bytecode: { object: Hex } }
 type Name = 'EarnEndpoint' | 'BridgeCardEndpoint'
+const abis = { EarnEndpoint: earnEndpointAbi, BridgeCardEndpoint: bridgeCardEndpointAbi } as const
+type ScriptInput = ContractFunctionArgs<typeof deployEndpointsScriptAbi, 'nonpayable', 'run'>[0]
+type Deployment = ContractFunctionArgs<typeof deployEndpointsScriptAbi, 'view', 'verify'>[1]
+/** The first routes, as DeployEndpointsScript takes them. */
+export type FirstRoutes = Partial<Pick<ScriptInput, 'spenderFactory' | 'earn' | 'cards'>>
+/** `.latestOutputs` of the script's output file. */
+type Outputs = {
+  zoneEarnEndpoint: Address
+  zoneEarnEndpointRoutes: Hex[]
+  zoneEarnEndpointRegistrations?: Hex[]
+  zoneCardEndpoint?: Address
+  zoneCardEndpointRoutes?: Hex[]
+  zoneCardEndpointRegistrations?: Hex[]
+}
 const root = fileURLToPath(new URL('../../', import.meta.url))
+const target = 'script/zone/deploy/DeployEndpoints.s.sol:DeployEndpointsScript'
 
-/** Compile all local receivers from this checkout. Never use stale shared Forge artifacts. */
-function build() {
-  const dir = mkdtempSync(join(tmpdir(), 'zone-endpoints-'))
+/**
+ * Runs the production script as docs/zone/endpoints.md does. The deployer is not the operator, so the
+ * operator submits the calls the script wrote, and the script's `verify` then reads the chain. Each run
+ * compiles this checkout into its own directory and never uses shared Forge artifacts.
+ */
+async function runDeployment(
+  network: LocalChain,
+  deployer: Hex,
+  operator: Address,
+  routes: FirstRoutes,
+  submit: (to: Address, data: Hex) => Promise<unknown>,
+): Promise<Deployment> {
+  assertFoundryProjectEnvironment(root)
+  const local = join(root, 'e2e/.local')
+  mkdirSync(local, { recursive: true })
+  const directory = mkdtempSync(join(local, 'zone-endpoints-'))
+  const outputFile = join(directory, 'deployment.json')
+  const input: ScriptInput = {
+    expectedChainId: BigInt(network.chainId),
+    operator,
+    spenderFactory: zeroAddress,
+    earn: [],
+    cards: [],
+    ...routes,
+    outputPath: relative(root, outputFile),
+  }
+  const forge = (calldata: Hex, environment: NodeJS.ProcessEnv, ...flags: string[]) => {
+    try {
+      execFileSync('forge', ['script', target, '--sig', calldata, '--network', 'tempo', ...flags], {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: 'pipe',
+        maxBuffer: 32 * 1024 * 1024,
+        env: {
+          ...foundryRpcEnvironment(foundryProcessEnvironment(environment), network.rpcUrl),
+          FOUNDRY_OUT: join(directory, 'out'),
+          FOUNDRY_CACHE_PATH: join(directory, 'cache'),
+          FOUNDRY_BROADCAST: join(directory, 'broadcast'),
+        },
+      })
+    } catch (error) {
+      const failed = error as { stdout?: string; stderr?: string }
+      throw new Error(`Endpoint script failed:\n${failed.stdout ?? ''}${failed.stderr ?? ''}`)
+    }
+  }
   try {
-    execFileSync(
-      'forge',
-      [
-        'build',
-        '--no-cache',
-        '--out',
-        dir,
-        'src/zone/endpoints',
-        'src/spend/providers/bridge/BridgeCardEndpoint.sol',
-      ],
-      { cwd: root, stdio: 'pipe' },
+    writeFileSync(outputFile, '{}')
+    forge(
+      encodeFunctionData({ abi: deployEndpointsScriptAbi, functionName: 'run', args: [input] }),
+      { ...process.env, DEPLOYER_PRIVATE_KEY: deployer },
+      '--broadcast',
+      '--slow',
     )
-    const names: Name[] = ['EarnEndpoint', 'BridgeCardEndpoint']
-    return Object.fromEntries(
-      names.map((name) => [
-        name,
-        JSON.parse(readFileSync(join(dir, name + '.sol', name + '.json'), 'utf8')),
-      ]),
-    ) as Record<Name, Artifact>
+    const { latestOutputs: written } = JSON.parse(readFileSync(outputFile, 'utf8')) as {
+      latestOutputs: Outputs
+    }
+    const deployment: Deployment = {
+      earn: written.zoneEarnEndpoint,
+      cards: written.zoneCardEndpoint ?? zeroAddress,
+      earnRoutes: written.zoneEarnEndpointRoutes,
+      cardRoutes: written.zoneCardEndpointRoutes ?? [],
+    }
+    for (const [to, calls] of [
+      [deployment.earn, written.zoneEarnEndpointRegistrations],
+      [deployment.cards, written.zoneCardEndpointRegistrations],
+    ] as const)
+      for (const data of calls ?? []) await submit(to, data)
+    const { DEPLOYER_PRIVATE_KEY: _, ...reader } = process.env
+    forge(
+      encodeFunctionData({
+        abi: deployEndpointsScriptAbi,
+        functionName: 'verify',
+        args: [input, deployment],
+      }),
+      reader,
+    )
+    return deployment
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(directory, { recursive: true, force: true })
   }
 }
 
@@ -98,32 +177,53 @@ export function localEndpoints(
   admin: PrivateKeyAccount,
 ) {
   assert(network.chainId === 1337 && process.env.LOCALNET_T15 === '1', 'T15 localnet required')
-  const artifacts = build()
   const wallet = client(network, operator)
   const portalAdmin = client(network, admin)
   const registrar = client(zone, operator, network.chainId)
   const portal = zone.portal
-  async function deploy(name: Name, ...args: unknown[]) {
-    const { abi, bytecode } = artifacts[name]
-    const receipt = await wallet.sendTransactionSync({
-      data: encodeDeployData({ abi, bytecode: bytecode.object, args }),
-      gas: 28_000_000n,
+  /** Deploys through the script, with the operator registering any first routes it names. */
+  async function deployEndpoints(routes: FirstRoutes = {}) {
+    // The deployer needs only its fees. It never holds a role.
+    const deployer = generatePrivateKey()
+    await wallet.writeContractSync({
+      address: Addresses.pathUsd,
+      abi: erc20Abi,
+      functionName: 'transfer',
+      args: [privateKeyToAccount(deployer).address, 100_000_000n],
       throwOnReceiptRevert: true,
     })
-    assert(!!receipt.contractAddress, 'Missing ' + name + ' address')
-    console.log(`Endpoint fixture · ${name} ${receipt.contractAddress}`)
-    return receipt.contractAddress
+    const deployment = await runDeployment(
+      network,
+      deployer,
+      operator.address,
+      routes,
+      (to, data) => wallet.sendTransactionSync({ to, data, throwOnReceiptRevert: true }),
+    )
+    console.log(`Endpoint fixture · EarnEndpoint ${deployment.earn}`)
+    if (!isAddressEqual(deployment.cards, zeroAddress))
+      console.log(`Endpoint fixture · BridgeCardEndpoint ${deployment.cards}`)
+    return deployment
+  }
+  /** One endpoint without routes. The script always deploys Earn, so a card endpoint comes with one. */
+  async function deploy(name: Name, owner: Address, spenderFactory?: Address) {
+    assert(isAddressEqual(owner, operator.address), 'The endpoint operator is the fixture operator')
+    assert(
+      (name === 'BridgeCardEndpoint') === !!spenderFactory,
+      'Only cards need a program factory',
+    )
+    const deployment = await deployEndpoints(spenderFactory ? { spenderFactory } : {})
+    return spenderFactory ? deployment.cards : deployment.earn
   }
   async function configure(name: Name, address: Address, fn: string, args: readonly unknown[]) {
     const result = await wallet.writeContractSync({
       address,
-      abi: artifacts[name].abi,
+      abi: abis[name] as Abi,
       functionName: fn,
       args,
       throwOnReceiptRevert: true,
     })
     const logs = parseEventLogs({
-      abi: configAbi,
+      abi: earnEndpointAbi,
       eventName: 'Configured',
       logs: result.logs,
     }).filter((log) => isAddressEqual(log.address, address))
@@ -221,8 +321,8 @@ export function localEndpoints(
         throwOnReceiptRevert: true,
       })
   }
-  async function earn(
-    endpoint: Address,
+  /** One org's deposit and redemption terms for a vault, in the script's input shape. */
+  function vaultRoutes(
     vault: Address,
     pool: Address,
     customerId: Hex,
@@ -231,21 +331,35 @@ export function localEndpoints(
     orgId: bigint,
     recovery: Address,
   ) {
-    const bind = (deposit: boolean) =>
+    const terms = (deposit: boolean): ScriptInput['earn'][number] => ({
+      route: route(orgId, deposit ? cash : share, deposit ? share : cash, recovery),
+      vault,
+      pool,
+      customerId,
+      deposit,
+      version: zeroHash,
+    })
+    return [terms(true), terms(false)] as const
+  }
+  async function earn(endpoint: Address, ...terms: Parameters<typeof vaultRoutes>) {
+    const bind = (r: ScriptInput['earn'][number]) =>
       configure('EarnEndpoint', endpoint, 'registerVault', [
-        route(orgId, deposit ? cash : share, deposit ? share : cash, recovery),
-        vault,
-        pool,
-        customerId,
-        deposit,
-        zeroHash,
+        r.route,
+        r.vault,
+        r.pool,
+        r.customerId,
+        r.deposit,
+        r.version,
       ])
-    return { deposit: await bind(true), redeem: await bind(false) }
+    const [deposit, redeem] = vaultRoutes(...terms)
+    return { deposit: await bind(deposit), redeem: await bind(redeem) }
   }
   return {
     deploy,
+    deployEndpoints,
     configure,
     route,
+    vaultRoutes,
     setupIdentity,
     enable,
     identityCall,

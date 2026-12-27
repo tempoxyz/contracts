@@ -48,8 +48,16 @@ jobs:
       # The download overlaps the rest of setup; the environment boot reuses the pulled layers.
       - name: Start pulling the pinned Tempo and Zone images
         if: ${{ steps.scope.outputs.run == 'true' }}
+        env:
+          # The shard that also runs the T15 lane.
+          T15: ${{ matrix.shard == '1/2' }}
         run: |
-          jq -r '.l1Image, .zoneImage' localnet/fixtures/runtime-lock.json |
+          {
+            jq -r '.l1Image, .zoneImage' localnet/fixtures/runtime-lock.json
+            if [[ "$T15" == 'true' ]]; then
+              jq -r '.l1.image, .zone.image' localnet/fixtures/t15-runtime.json
+            fi
+          } |
             nohup xargs -n 1 -P 2 docker pull --quiet > "$RUNNER_TEMP/image-pull.log" 2>&1 &
 
       - if: ${{ steps.scope.outputs.run == 'true' }}

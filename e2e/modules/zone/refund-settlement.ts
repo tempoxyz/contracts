@@ -25,6 +25,17 @@ type Refund = {
   netAmount: bigint
 }
 
+/** The L1 and Zone reads that attribute a refund, which the card run also has without a full context. */
+export type RefundReads = {
+  deployment: { network: { zone: { portal: Address } } }
+  zoneProofClient: Pick<E2eZoneContext['zoneProofClient'], 'getLogs'>
+  l1Public: Pick<
+    E2eZoneContext['l1Public'],
+    'getBlockNumber' | 'getLogs' | 'getTransaction' | 'getTransactionReceipt' | 'readContract'
+  >
+  pollingInterval: number
+}
+
 type MinedLog = Log<bigint, number, false>
 const withdrawalFunction = getAbiItem({ abi: Abis.zonePortal, name: 'processWithdrawals' })
 const withdrawalParameter = { ...withdrawalFunction.inputs[0], type: 'tuple' } as const
@@ -45,7 +56,7 @@ const bounceSenderTag = keccak256(encodePacked(['address', 'bytes32'], [zeroAddr
 
 /** Matches the exact refund outcome. A parked amount still needs a separate claim. */
 export async function waitForRecipientRefund(
-  context: E2eZoneContext,
+  context: RefundReads,
   options: Refund & { zoneFromBlock: bigint; l1FromBlock: bigint; expectParked?: boolean },
 ): Promise<bigint> {
   assert(options.l1FromBlock > 0n, 'Refund correlation needs a preceding L1 block')

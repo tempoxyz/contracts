@@ -103,6 +103,10 @@ export type Prepared = {
   cardholder: PrivateKeyAccount
   /** The admitted, customer-controlled Tempo account that receives returns the Zone rejects. */
   refundRecipient: Address
+  /** Its key, only where the run owns it (local). */
+  recovery?: PrivateKeyAccount
+  /** Starts another Zone on this L1, for the same cardholder and program (local, with endpoints). */
+  openZone?(): Promise<Prepared>
   /** Steps that only run where the Zone is disposable. */
   disposable: boolean
   /** A Tempo Earn vault the program allows and whose EarnShare the Zone has enabled, if any. */
@@ -321,7 +325,8 @@ export async function local(step: Step, options: { earn?: boolean } = {}): Promi
   const earnEngineOwnerPk = generatePrivateKey()
   const zoneAdmin = privateKeyToAccount(zoneAdminPk)
   const cardholder = privateKeyToAccount(generatePrivateKey())
-  const refundRecipient = privateKeyToAccount(generatePrivateKey()).address
+  const recovery = privateKeyToAccount(generatePrivateKey())
+  const refundRecipient = recovery.address
   const settlement = privateKeyToAccount(generatePrivateKey()).address
   const programWalletAccount = privateKeyToAccount(generatePrivateKey())
   const programWallet = programWalletAccount.address
@@ -339,6 +344,7 @@ export async function local(step: Step, options: { earn?: boolean } = {}): Promi
       privateKeyToAccount(deployerPk).address,
       cardholder.address,
       programWallet,
+      refundRecipient,
       ...(options.earn
         ? [
             privateKeyToAccount(earnDeployerPk).address,
@@ -448,8 +454,28 @@ export async function local(step: Step, options: { earn?: boolean } = {}): Promi
         `ZoneRouter ${routerFlows.router} with SendSpender ${routerFlows.sendSpender}, admitted on pool ${routerFlows.pool}`,
       )
 
-    const localZoneChain = zoneChain(zone.chainId, zone.rpcUrl, 'Local Tempo Zone', l1.chainId)
     const localZone = zone
+    // The private RPC answers only requests carrying the account's authorization token, and strips
+    // events such as `KeyAuthorized` from receipts, so receipt reads go to the public RPC.
+    const zoneClients = (node: Network.Zone): Prepared['zoneClient'] => {
+      const chain = zoneChain(node.chainId, node.rpcUrl, 'Local Tempo Zone', l1.chainId)
+      return async (account, receipts = false) => {
+        const store = Store.memory()
+        const client = walletClient(
+          chain,
+          zoneHttp(receipts ? node.publicRpcUrl : node.rpcUrl, { store, timeout: 60_000 }),
+          account,
+        )
+        await client.zone.signAuthorizationToken({ account, zoneId: node.zoneId, store })
+        return client
+      }
+    }
+    const zoneTarget = (node: Network.Zone) => ({
+      id: node.zoneId,
+      chainId: node.chainId,
+      portal: node.portal,
+      batchIntervalBlocks: Network.zoneBatchIntervalBlocks,
+    })
     const endpoints =
       process.env.LOCALNET_T15 === '1'
         ? await setupCards(
@@ -465,44 +491,51 @@ export async function local(step: Step, options: { earn?: boolean } = {}): Promi
           )
         : undefined
     if (endpoints) step(4, 'Checked endpoint payer, program, funding org and gateway admission')
-    return {
+    const prepared: Prepared = {
       endpoints,
       name: 'local',
       l1: { chainId: l1.chainId, rpcUrl: l1.rpcUrl, tracesCalls: true, blockTime: '500ms' },
-      zone: {
-        id: zone.zoneId,
-        chainId: zone.chainId,
-        portal: zone.portal,
-        batchIntervalBlocks: Network.zoneBatchIntervalBlocks,
-      },
+      zone: zoneTarget(zone),
       program,
       cardholder,
       refundRecipient,
+      recovery,
       disposable: true,
       ...(earn ? { earn } : {}),
       ...(routerFlows ? { routerFlows } : {}),
       blocked: [],
       l1Public,
       l1Wallet,
-      // The private RPC answers only requests carrying the account's authorization token, and strips
-      // events such as `KeyAuthorized` from receipts, so receipt reads go to the public RPC.
-      async zoneClient(account, receipts = false) {
-        const store = Store.memory()
-        const client = walletClient(
-          localZoneChain,
-          zoneHttp(receipts ? localZone.publicRpcUrl : localZone.rpcUrl, {
-            store,
-            timeout: 60_000,
-          }),
-          account,
-        )
-        await client.zone.signAuthorizationToken({ account, zoneId: localZone.zoneId, store })
-        return client
-      },
+      zoneClient: zoneClients(zone),
       async close() {
         await Promise.allSettled([localZone.container.stop(), l1.container.stop()])
       },
     }
+    if (endpoints)
+      prepared.openZone = async () => {
+        const node = await Network.startZone({
+          l1,
+          initialToken: Network.address.pathUsd,
+          privateKey: zoneAdminPk,
+          suffix: 'second',
+        })
+        try {
+          const cards = await endpoints.addZone({ ...node, rpcUrl: node.publicRpcUrl })
+          return {
+            ...prepared,
+            zone: zoneTarget(node),
+            endpoints: { ...endpoints, ...cards },
+            zoneClient: zoneClients(node),
+            async close() {
+              await node.container.stop()
+            },
+          }
+        } catch (error) {
+          await node.container.stop()
+          throw error
+        }
+      }
+    return prepared
   } catch (error) {
     await Promise.allSettled([zone?.container.stop(), l1.container.stop()])
     throw error

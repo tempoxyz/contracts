@@ -77,13 +77,16 @@ type ZoneRedeemInput = {
 }
 
 /**
- * Tops the user's private balance of the router's private asset up to `amount` through a Portal
- * entry funded by the stack's fixture. A production stack has no fixture funder, so a shortfall
- * there is a manual Zone top-up the run cannot make.
+ * Tops the user's private balance of `token`, the router's private asset by default, up to
+ * `amount` through a Portal entry funded by the stack's fixture. A production stack has no fixture
+ * funder, so a shortfall there is a manual Zone top-up the run cannot make.
  */
-export async function fundPrivateInput(context: E2eContext, amount: bigint) {
+export async function fundPrivateInput(
+  context: E2eContext,
+  amount: bigint,
+  token: Address = context.assets.alternate,
+) {
   requireE2eZone(context)
-  const token = context.assets.alternate
   await ensureZoneReady(context)
   const balance = await zoneBalance(context, token)
   if (balance >= amount) {

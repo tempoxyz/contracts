@@ -29,8 +29,10 @@ struct Instruction {
 
 /// @notice A shared withdrawal receiver. A route admits one Portal and disclosed org.
 /// @dev Until a Portal's returns are activated (TIP-1167), the encrypted return recipient is not
-///      authenticated: a member can direct a return to any account whose org accepts deposits from this
-///      endpoint. See docs/zone/endpoints.md.
+///      authenticated: whoever signs the withdrawal, the account or a key it delegated to, can direct a
+///      return or card change to any account whose org accepts deposits from this endpoint. A card
+///      payment may be as small as one unit, so its change can be almost the whole input. See
+///      docs/zone/endpoints.md.
 interface IZoneEndpoint is IWithdrawalReceiver {
     event Configured(bytes32 indexed id, address indexed portal, uint64 indexed org);
     event Disabled(bytes32 indexed id);
@@ -43,13 +45,22 @@ interface IZoneEndpoint is IWithdrawalReceiver {
         bytes32 indexed id, bytes32 indexed ref, bytes32 indexed zoneDepositHash, uint256 input, uint256 output
     );
 
+    /// @notice Registers routes, retires them and activates returns.
+    function operator() external view returns (address);
+    /// @notice The account that may take over with acceptOperator, or zero.
+    function pendingOperator() external view returns (address);
     function route(bytes32 id) external view returns (Route memory);
     function disabled(bytes32 id) external view returns (bool);
     /// @notice Whether a reference was used on this route's scope: the route itself, or for cards the program.
+    /// @dev Every route to one card program shares its references, whatever the org, Portal, version or funding.
+    ///      True does not mean that this card route paid: Settled names the route that used the reference.
     function isSettled(bytes32 route, bytes32 ref) external view returns (bool);
     /// @notice Whether this Portal's returns use TIP-1167 returnToZone, which credits the withdrawal's
     ///         sender and ignores the encrypted recipient and recovery account.
     function returnsActive(address portal) external view returns (bool);
+    /// @notice Nominates the next operator, who takes over with acceptOperator.
+    function transferOperator(address next) external;
+    function acceptOperator() external;
     function disable(bytes32 id) external;
     /// @notice The operator switches a Portal to returnToZone once it supports TIP-1167. One-way.
     function activateReturns(address portal) external;

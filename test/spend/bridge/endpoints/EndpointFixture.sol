@@ -11,6 +11,7 @@ import {
     ZONE_MESSENGER_ADDRESS,
     ZoneInfo
 } from "../../../../src/interfaces/external/tempo/IZone.sol";
+import { FeeConfig, FixedFeeRecipient } from "../../../../src/interfaces/earn/EarnFeeTypes.sol";
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
 import { Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
@@ -23,24 +24,35 @@ import { TransportHarness } from "../../../zone/endpoints/TransportHarness.sol";
 import { InventoryMarket } from "../../../zone/endpoints/InventoryMarket.sol";
 import { TempoEnv } from "../harness/TempoEnv.sol";
 
-/// @dev Models the Portal's L1 delivery frame and fee, not the proof or Inbox. The Messenger,
-///      TIP-20s, vault and Bridge program are real. The T15 Docker suite exercises the actual Portal.
+/// @dev Models the Portal's L1 delivery frame and fees, whom a deposit or return credits in the Zone, and the
+///      Outbox's fallback rule. No queue, proof, encryption or access control. Returns follow TIP-1167. The
+///      Messenger, TIP-20s, vault and Bridge program are real. The T15 Docker suite exercises the actual Portal.
 contract Delivery {
     uint32 public immutable zone;
     bool public constant isGatewayOpen = true;
     bool public isIdentityEnforced = true;
-    uint64 public transient callbackSenderOrg;
-    address private transient _target;
-    uint128 public constant calculateDepositFee = 10_000;
-    uint128 public constant calculateBouncebackFee = 500;
+    uint64 public callbackSenderOrg;
+    address private _receiver;
+    uint64 private _nonce;
+    uint128 public calculateDepositFee = 10_000;
+    uint128 public calculateBouncebackFee = 500;
     uint128 public net;
     address public recovery;
     bool public shortCredit;
     bool public missingHash;
     bool public supportsReturns;
     bool public returned;
+    uint256 public deposits;
+    uint64 public requests;
+    /// @dev The Outbox keeps the fallback recipient in the Zone. Only the nonce reaches the Portal.
+    mapping(uint64 nonce => address) public fallbackOf;
+    /// @dev What each Zone account received from deposits and returns, by token.
+    mapping(address token => mapping(address account => uint256)) public credited;
 
     error NoActiveCallback();
+    error DepositTooSmall();
+    error InvalidFallbackRecipient();
+    error CallbackDidNotReturnToZone();
 
     constructor(uint32 id) {
         zone = id;
@@ -58,45 +70,91 @@ contract Delivery {
         shortCredit = true;
     }
 
-    /// @dev Models a TIP-1167 Portal. Without it, returnToZone reverts like a missing function.
+    function setFees(uint128 deposit, uint128 bounceback) external {
+        calculateDepositFee = deposit;
+        calculateBouncebackFee = bounceback;
+    }
+
+    /// @dev Activates TIP-1167 on the Portal and the Outbox together. Without it, returnToZone reverts like a
+    ///      missing function.
     function setSupportsReturns() external {
         supportsReturns = true;
     }
 
+    /// @dev The Outbox side of a callback withdrawal by the caller.
+    function request(address fallbackRecipient) public returns (uint64 nonce) {
+        if (supportsReturns && fallbackRecipient != msg.sender) revert InvalidFallbackRecipient();
+        nonce = ++requests;
+        fallbackOf[nonce] = fallbackRecipient;
+    }
+
+    function deliver(
+        uint64 nonce,
+        address target,
+        address token,
+        uint128 amount,
+        uint64 org,
+        bytes32 tag,
+        bytes calldata data
+    ) public {
+        require(_receiver == address(0));
+        uint256 before = deposits;
+        openFrame(target, org, nonce);
+        require(ITIP20(token).transfer(ZONE_MESSENGER_ADDRESS, amount));
+        ZoneMessenger(ZONE_MESSENGER_ADDRESS).relayMessage(zone, token, tag, target, amount, 10_000_000, data);
+        if (deposits == before) revert CallbackDidNotReturnToZone();
+        closeFrame();
+    }
+
+    /// @dev A withdrawal by the caller that falls back to the caller, delivered at once.
     function relay(address target, address token, uint128 amount, uint64 org, bytes32 tag, bytes calldata data)
         external
     {
-        require(_target == address(0));
-        _target = target;
-        callbackSenderOrg = org;
-        require(ITIP20(token).transfer(ZONE_MESSENGER_ADDRESS, amount));
-        ZoneMessenger(ZONE_MESSENGER_ADDRESS).relayMessage(zone, token, tag, target, amount, 10_000_000, data);
-        require(_target == address(0));
-        callbackSenderOrg = 0;
+        deliver(request(msg.sender), target, token, amount, org, tag, data);
     }
 
-    function depositEncrypted(address token, uint128 amount, uint256, EncryptedDepositPayload calldata, address refund)
-        external
-        returns (bytes32)
-    {
-        require(_target == msg.sender && amount >= calculateDepositFee + calculateBouncebackFee);
-        _target = address(0);
-        require(ITIP20(token).transferFrom(msg.sender, address(this), amount));
-        require(ITIP20(token).transfer(address(0xfee), calculateDepositFee + (shortCredit ? 1 : 0)));
-        net = amount - calculateDepositFee;
+    /// @dev What the Portal holds while it relays one callback.
+    function openFrame(address receiver, uint64 org, uint64 nonce) public {
+        (_receiver, callbackSenderOrg, _nonce) = (receiver, org, nonce);
+    }
+
+    function closeFrame() public {
+        openFrame(address(0), 0, 0);
+    }
+
+    function depositEncrypted(
+        address token,
+        uint128 amount,
+        uint256,
+        EncryptedDepositPayload calldata encrypted,
+        address refund
+    ) external returns (bytes32) {
+        require(msg.sender == _receiver);
+        // The sequencer credits whoever the payload names. This one carries the account in plain text.
+        _credit(token, amount, abi.decode(encrypted.ciphertext, (address)));
         recovery = refund;
         return missingHash ? bytes32(0) : keccak256(abi.encode(token, amount, refund));
     }
 
     function returnToZone(address token, uint128 amount) external returns (bytes32) {
         require(supportsReturns);
-        if (msg.sender != _target) revert NoActiveCallback();
-        _target = address(0);
-        require(ITIP20(token).transferFrom(msg.sender, address(this), amount));
-        require(ITIP20(token).transfer(address(0xfee), calculateDepositFee));
-        net = amount - calculateDepositFee;
+        // First, so a call outside a callback reverts the same way whatever its arguments.
+        if (msg.sender != _receiver) revert NoActiveCallback();
+        _credit(token, amount, fallbackOf[_nonce]);
         returned = true;
-        return keccak256(abi.encode(token, amount, msg.sender));
+        return keccak256(abi.encode(token, amount, _nonce));
+    }
+
+    /// @dev Both kinds of deposit pull the amount, pay the fee out of it and reject one that could not bounce back.
+    function _credit(address token, uint128 amount, address account) private {
+        uint128 fee = calculateDepositFee;
+        if (amount < fee + calculateBouncebackFee) revert DepositTooSmall();
+        require(ITIP20(token).transferFrom(msg.sender, address(this), amount));
+        uint128 taken = fee + (shortCredit ? 1 : 0);
+        if (taken != 0) require(ITIP20(token).transfer(address(0xfee), taken));
+        net = amount - fee;
+        credited[token][account] += amount - fee;
+        ++deposits;
     }
 }
 
@@ -135,7 +193,7 @@ abstract contract EndpointFixture is TempoEnv {
     bytes32 internal stable;
     bytes32 internal shares;
 
-    function setUp() public {
+    function setUp() public virtual {
         _deployTempo();
         vm.etch(ZONE_FACTORY_ADDRESS, hex"00");
         vm.etch(ZONE_MESSENGER_ADDRESS, type(ZoneMessenger).runtimeCode);
@@ -205,7 +263,12 @@ abstract contract EndpointFixture is TempoEnv {
         ins.minNet = 1;
         ins.feeCap = FEE;
         ins.payment = payment;
-        ins.encrypted.ciphertext = new bytes(64);
+        ins.encrypted.ciphertext = _sealedTo(address(this));
+    }
+
+    /// @dev The 64-byte recipient and memo, in plain text for Delivery.
+    function _sealedTo(address account) internal pure returns (bytes memory) {
+        return abi.encode(account, bytes32(0));
     }
 
     /// @dev Callback data: the instruction alone.
@@ -221,16 +284,76 @@ abstract contract EndpointFixture is TempoEnv {
     function _expectReceiverError(address endpoint, address token, uint128 amount, bytes memory data, bytes4 reason)
         internal
     {
-        vm.mockCall(address(first), abi.encodeCall(first.callbackSenderOrg, ()), abi.encode(ORG));
+        _expectReceiverError(first, ORG, endpoint, token, amount, data, reason);
+    }
+
+    /// @dev As above from another Portal or org. Leaves no trace, so the test can carry on.
+    function _expectReceiverError(
+        Delivery p,
+        uint64 org,
+        address endpoint,
+        address token,
+        uint128 amount,
+        bytes memory data,
+        bytes4 reason
+    ) internal {
+        uint256 state = vm.snapshotState();
+        p.openFrame(endpoint, org, 0);
         if (amount != 0) {
-            vm.prank(address(first));
+            vm.prank(address(p));
             require(ITIP20(token).transfer(ZONE_MESSENGER_ADDRESS, amount));
             vm.prank(ZONE_MESSENGER_ADDRESS);
             require(ITIP20(token).transfer(endpoint, amount));
         }
+        uint32 zone = p.zone();
         vm.prank(ZONE_MESSENGER_ADDRESS);
         vm.expectRevert(reason);
-        ZoneEndpoint(endpoint).onWithdrawalReceived(1, address(first), TAG, token, amount, data);
+        ZoneEndpoint(endpoint).onWithdrawalReceived(zone, address(p), TAG, token, amount, data);
+        p.closeFrame();
+        require(vm.revertToStateAndDelete(state));
+    }
+
+    /// @dev Deposit, let the vault earn and charge its fee, then redeem everything. Only the vault moves the value.
+    function _checkRoundTrip(
+        bytes32 deposit,
+        bytes32 redeem,
+        address cash,
+        uint256 amount,
+        uint256 yieldBps,
+        uint256 feeBps
+    ) internal {
+        if (feeBps != 0) {
+            FeeConfig memory config;
+            config.fixedFeeCount = 1;
+            config.fixedFees[0] = FixedFeeRecipient(makeAddr("vault fees"), uint16(feeBps));
+            earnVault.setFeeConfig(config);
+        }
+        uint256 held = ITIP20(cash).balanceOf(address(first));
+        // forge-lint: disable-next-line(unsafe-typecast)
+        _deliver(first, address(earn), cash, uint128(amount), _instruction(deposit, 0));
+        uint128 minted = first.net();
+        assertEq(first.credited(address(earnShare), address(this)), minted);
+        _accrueYield(yieldBps);
+        uint256 assets = earnVault.previewRedeem(minted);
+        assertLe(assets, amount + amount * yieldBps / 10_000);
+        Instruction memory back = _instruction(redeem, 0);
+        // forge-lint: disable-next-line(unsafe-typecast)
+        back.minNet = uint128(assets) - FEE;
+        _deliver(first, address(earn), address(earnShare), minted, back);
+        assertEq(first.credited(cash, address(this)), assets - FEE);
+        assertEq(ITIP20(cash).balanceOf(address(first)), held - amount + assets - FEE);
+        _assertEmpty(address(earn));
+    }
+
+    function _assertEmpty(address endpoint) internal view {
+        ITIP20Token[3] memory tokens = [usd, unit, earnShare];
+        address[4] memory spenders = [address(earnVault), spender, address(first), address(second)];
+        for (uint256 i; i < tokens.length; ++i) {
+            assertEq(tokens[i].balanceOf(endpoint), 0);
+            for (uint256 j; j < spenders.length; ++j) {
+                assertEq(tokens[i].allowance(endpoint, spenders[j]), 0);
+            }
+        }
     }
 
     function _rejected() internal {

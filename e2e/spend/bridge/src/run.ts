@@ -11,11 +11,13 @@
 //
 // The default path uses the program's CardSpender through a ZoneRouter. The T15 local path
 // registers a checked card endpoint, then pays through the same program clone. Only holder
-// transactions can use Earn or sends after the fixture revokes both Outbox keys.
+// transactions can use Earn or sends after the fixture revokes both Outbox keys. The last step pays
+// through the CardSpender's own router again, as a rollback would.
 //
 // A Zone receipt proves a request, not payment. Measure submission and L1 execution separately,
-// then account for private change. The local T15 tests cover duplicate and misrouted instructions and
-// check each refused withdrawal against its actual policy error. Keep the open T14 control.
+// then account for private change. The local T15 tests cover duplicate and misrouted instructions, the
+// change's fee cap, recipient and recovery (returns.ts) and a second Zone, and check each refusal
+// against its actual policy or endpoint error. Keep the open T14 control.
 //
 // --earn also exercises deposit, redemption, sends, program refunds, pool pause and a closed
 // Portal. Callback gas and transaction timings go to reports/zone-e2e-*-<target>.json.
@@ -42,17 +44,12 @@ import {
 } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { Account, Actions } from 'viem/tempo'
+import { bridgeCardEndpointAbi } from '@tempoxyz/contracts/abis'
 
-import { orgWithdrawal, withdrawalCalls } from '../../../endpoints/interface.js'
-import {
-  cardGateway,
-  endpointPaid,
-  settledAbi,
-  type Settled,
-  paymentTarget,
-  privatePayment,
-  requireRevoked,
-} from './endpoints.js'
+import { bounceReserve, orgWithdrawal, withdrawalCalls } from '../../../endpoints/interface.js'
+import { requireEndpointRefusal, type EndpointRefusal } from '../../../modules/zone/delivery.js'
+import { cardGateway, endpointPaid, paymentTarget, privatePayment, retireKey } from './endpoints.js'
+import { cardReturns } from './returns.js'
 import { routerFlows } from './router.js'
 import {
   CALLBACK_GAS,
@@ -197,11 +194,6 @@ async function requireWithdrawalDenial(
   )
 }
 
-async function retireKey(wallet: ZoneWallet, owner: Address, accessKey: Address) {
-  await wallet.accessKey.revokeSync({ accessKey, feeToken: pathUsd })
-  await requireRevoked(wallet, owner, accessKey)
-}
-
 /** Steps 5 to 12: a private spend, a bounce, and delegated withdrawal boundaries. */
 async function privateSpend(t: Prepared, run: string) {
   const programArtifact = artifact('CardSpender')
@@ -301,11 +293,7 @@ async function privateSpend(t: Prepared, run: string) {
   })
   step(6, 'Cardholder authorized Bridge access key: 100 pathUSD per 30 days, outbox only')
 
-  const bouncebackFee = await l1Public.readContract({
-    address: t.zone.portal,
-    abi: portalAbi,
-    functionName: 'calculateBouncebackFee',
-  })
+  const bouncebackFee = await bounceReserve(l1Public, t.zone.portal)
   const withdrawalFee = await userZone.readContract({
     address: outbox,
     abi: outboxAbi,
@@ -397,7 +385,7 @@ async function privateSpend(t: Prepared, run: string) {
     t.endpoints
       ? l1Public.getContractEvents({
           address: t.endpoints.card,
-          abi: settledAbi(),
+          abi: bridgeCardEndpointAbi,
           eventName: 'Settled',
           args: { ref: spendRef },
           fromBlock,
@@ -533,13 +521,23 @@ async function privateSpend(t: Prepared, run: string) {
     bounceRequest.fee,
     bounceTxFee,
   )
-  const { receipt: bounceReceipt } = await withdrawalSettlement(
-    l1Public,
-    t.zone.portal,
-    outside,
-    bounceFrom,
-    false,
-  )
+  /** A failed callback, on the endpoint for exactly `reason`. The router path has no such trace check. */
+  const refusal = async (
+    source: Parameters<typeof withdrawalSettlement>[2],
+    from: bigint,
+    reason: EndpointRefusal,
+  ) => {
+    const { receipt } = await withdrawalSettlement(l1Public, t.zone.portal, source, from, false)
+    if (t.endpoints)
+      await requireEndpointRefusal(l1Public, {
+        hash: receipt.transactionHash,
+        endpoint: t.endpoints.card,
+        senderTag: withdrawalRequested(source).senderTag,
+        error: reason,
+      })
+    return receipt
+  }
+  const bounceReceipt = await refusal(outside, bounceFrom, 'InvalidRoute')
   assert(
     !names(bounceReceipt.logs, cardholder.address) &&
       !inputNames(
@@ -634,7 +632,7 @@ async function privateSpend(t: Prepared, run: string) {
     const before = await balance()
     const duplicate = await requestSpend(await callback(spendRef, program.settlement))
     assert(duplicate.status === 'success', 'Duplicate did not reach the endpoint')
-    await withdrawalSettlement(l1Public, t.zone.portal, duplicate, fromBlock, false)
+    await refusal(duplicate, fromBlock, 'AlreadySettled')
     const duplicateFee = await zoneTransactionFeeFromChain(
       bridgeZone,
       duplicate,
@@ -651,8 +649,10 @@ async function privateSpend(t: Prepared, run: string) {
     )
 
     // An instruction for an unregistered route is not a payment. Reconcile both the failed delivery and
-    // the private bounce before retrying the same payment ref on the configured route.
+    // the private bounce before retrying. The bounce published its reference on the L1, where another
+    // route to this program could use it first, so the retry signs a fresh one.
     const delayed = ref('late')
+    const fresh = ref('late.retry')
     const payment = 4_000_000n
     const submit = async (misrouted: boolean) =>
       requestWithdrawal(
@@ -662,7 +662,7 @@ async function privateSpend(t: Prepared, run: string) {
           input: pathUsd,
           amount: payment + change,
           payment,
-          ref: delayed,
+          ref: misrouted ? delayed : fresh,
           feeCap: depositFee,
           change,
           misrouted,
@@ -671,21 +671,19 @@ async function privateSpend(t: Prepared, run: string) {
     const opening = await balance()
     const late = await submit(true)
     assert(late.status === 'success', 'Expected a well-formed misrouted request')
-    await withdrawalSettlement(l1Public, t.zone.portal, late, fromBlock, false)
+    await refusal(late, fromBlock, 'InvalidRoute')
     const fees =
       withdrawalFee + (await zoneTransactionFeeFromChain(bridgeZone, late, cardholder.address))
     await waitFor('misrouted input returned', balance, (v) => v === opening - fees)
-    assert(
-      !(await settledEvents(delayed, fromBlock)).length,
-      'A misrouted instruction recorded a payment',
-    )
     const retry = await submit(false)
     assert(retry.status === 'success', 'Expected retry after the bounce')
     const paidRetry = await withdrawalSettlement(l1Public, t.zone.portal, retry, fromBlock)
-    const debit = privatePayment(t, paidRetry.logs, delayed)
+    const debit = privatePayment(t, paidRetry.logs, fresh)
     assert(
-      debit.amount === payment && (await settledEvents(delayed, fromBlock)).length === 1,
-      'Retry did not pay once',
+      debit.amount === payment &&
+        (await settledEvents(fresh, fromBlock)).length === 1 &&
+        !(await settledEvents(delayed, fromBlock)).length,
+      'Only the retry pays, once',
     )
     const retryFee = await zoneTransactionFeeFromChain(bridgeZone, retry, cardholder.address)
     await waitFor(
@@ -863,11 +861,7 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
   )
 
   const [bouncebackFee, live] = await Promise.all([
-    l1Public.readContract({
-      address: t.zone.portal,
-      abi: portalAbi,
-      functionName: 'calculateBouncebackFee',
-    }),
+    bounceReserve(l1Public, t.zone.portal),
     l1Public.readContract({
       address: earn.vault,
       abi: earnVaultAbi,
@@ -980,13 +974,11 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
     fromBlock,
   )
   const events = t.endpoints
-    ? (
-        parseEventLogs({
-          abi: settledAbi(),
-          eventName: 'Settled',
-          logs: settlementLogs.filter((log) => isAddressEqual(log.address, t.endpoints!.card)),
-        }) as unknown as { args: Settled }[]
-      ).filter((event) => event.args.ref === spendRef)
+    ? parseEventLogs({
+        abi: bridgeCardEndpointAbi,
+        eventName: 'Settled',
+        logs: settlementLogs.filter((log) => isAddressEqual(log.address, t.endpoints!.card)),
+      }).filter((event) => event.args.ref === spendRef)
     : parseEventLogs({
         abi: programAbi,
         eventName: 'InputSpent',
@@ -1108,6 +1100,101 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
   return { callbackGas, key: bridgeKey.address }
 }
 
+/**
+ * Step 29: with endpoints, one private spend through the CardSpender and its own router, which a
+ * rollback would return to. The Zone still accepts the router's request, which discloses no org.
+ */
+async function rollbackSpend(t: Prepared, run: string) {
+  const { cardholder, endpoints, l1Public, program, refundRecipient } = t
+  assert(endpoints, 'Missing endpoints to roll back from')
+  const holder = await t.zoneClient(cardholder, true)
+  const balance = () =>
+    holder.readContract({
+      address: pathUsd,
+      abi: erc20Abi,
+      functionName: 'balanceOf',
+      args: [cardholder.address],
+    })
+  await endpoints.enableRouter()
+  const amount = 5_000_000n
+  const [depositFee, reserve, withdrawalFee, before, recipient, fromBlock] = await Promise.all([
+    l1Public.readContract({
+      address: t.zone.portal,
+      abi: portalAbi,
+      functionName: 'calculateDepositFee',
+    }),
+    bounceReserve(l1Public, t.zone.portal),
+    holder.readContract({
+      address: outbox,
+      abi: outboxAbi,
+      functionName: 'calculateWithdrawalFee',
+      args: [CALLBACK_GAS],
+    }),
+    balance(),
+    Actions.zone.encryptedDeposit.prepareRecipient(l1Public, {
+      recipient: cardholder.address,
+      sender: program.router,
+      portalAddress: t.zone.portal,
+      zoneId: t.zone.id,
+    }),
+    l1Public.getBlockNumber(),
+  ])
+  const change = depositFee + reserve + 1n
+  const spendRef = keccak256(toHex(`zone-e2e.${run}.rollback`))
+  const request = await holder.sendTransactionSync({
+    calls: withdrawalCalls(
+      {
+        token: pathUsd,
+        to: program.router,
+        amount: amount + change,
+        callbackGas: CALLBACK_GAS,
+        fallbackRecipient: cardholder.address,
+        data: spendCallback(
+          program,
+          {
+            program: program.program,
+            token: pathUsd,
+            amount,
+            destination: program.settlement,
+            destinationHint: 0n,
+            vault: zeroAddress,
+            fromVault: 0n,
+            maxShares: 0n,
+            ref: spendRef,
+          },
+          amount,
+          { recipient, refundRecipient, maxDepositFee: depositFee },
+        ),
+      },
+      withdrawalFee,
+      'legacy',
+    ),
+    feeToken: pathUsd,
+  })
+  assert(request.status === 'success', 'the Zone accepted the router request')
+  const { logs } = await withdrawalSettlement(l1Public, t.zone.portal, request, fromBlock)
+  const routed = routerSpent(logs, program.router)
+  const carded = cardSpent(logs, program.program, spendRef, program.clone)
+  assert(
+    routed.used === amount &&
+      routed.change === change &&
+      carded.amount === amount &&
+      carded.isPrivate &&
+      isAddressEqual(carded.payer, program.router),
+    'the CardSpender recorded a private spend paid by its own router',
+  )
+  const transactionFee = await zoneTransactionFeeFromChain(holder, request, cardholder.address)
+  await waitFor(
+    'the router change',
+    balance,
+    (v) => v === before - amount - withdrawalFee - transactionFee - depositFee,
+  )
+  step(
+    29,
+    `Rollback: the program's own router and CardSpender paid ${formatUnits(amount, 6)} on the same Portal, change back in the Zone`,
+  )
+}
+
 /** Room in the public key's pathUSD limit for the fees its spends pay in pathUSD. */
 const PUBLIC_FEE_BUDGET = 10_000_000n
 
@@ -1224,6 +1311,7 @@ async function main() {
     const privateResult = t.blocked.length === 0 ? await privateSpend(t, run) : undefined
     if (!privateResult)
       for (const reason of t.blocked) console.log(`BLOCKED private steps 5-16: ${reason}`)
+    if (privateResult && t.endpoints) await cardReturns(t, run)
     const earnResult = privateResult && t.earn ? await earnSpend(t, run, t.earn) : undefined
     if (privateResult && !t.earn)
       console.log('    no Earn vault on this target: Earn steps 13-16 skipped')
@@ -1233,6 +1321,7 @@ async function main() {
       if (t.endpoints) await t.endpoints.enableHolderFlows(await t.zoneClient(t.cardholder), keys)
       await routerFlows(t, run, t.routerFlows, t.earn)
     } else console.log('    no additional router flows on this target: steps 18-28 skipped')
+    if (t.endpoints) await rollbackSpend(t, run)
     if (t.endpoints) await t.endpoints.releaseHolder(await t.zoneClient(t.cardholder), keys)
 
     mkdirSync(resolve(root, 'reports'), { recursive: true })

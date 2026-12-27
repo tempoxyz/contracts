@@ -2,6 +2,7 @@ import {
   decodeAbiParameters,
   decodeFunctionData,
   encodeAbiParameters,
+  encodeErrorResult,
   encodePacked,
   erc20Abi,
   getAbiItem,
@@ -10,11 +11,13 @@ import {
   parseEventLogs,
   parseAbiItem,
   parseAbiParameters,
+  toFunctionSelector,
   type Address,
   type Hex,
   type Log,
 } from 'viem'
 import { Abis, Addresses } from 'viem/tempo'
+import { earnEndpointAbi } from '@tempoxyz/contracts/abis'
 import type { E2eZoneContext } from '../../harness/context.js'
 import { assert, waitFor } from '../../harness/support/utils.js'
 
@@ -214,6 +217,60 @@ export function callbackBounce(
     'Callback bounce does not return the withdrawn input',
   )
   return log.args.newCurrentDepositQueueHash
+}
+
+export type CallFrame = {
+  to?: string
+  input?: string
+  output?: string
+  gas?: Hex
+  gasUsed?: Hex
+  calls?: CallFrame[]
+}
+const receive = getAbiItem({ abi: earnEndpointAbi, name: 'onWithdrawalReceived' })
+
+/** What a withdrawal receiver returned or reverted with for one source withdrawal, in a call trace. */
+export function callbackOutput(
+  trace: CallFrame,
+  options: { receiver: Address; senderTag: Hex },
+): string | undefined {
+  const outputs: string[] = []
+  const visit = (frame: CallFrame) => {
+    if (
+      frame.to?.toLowerCase() === options.receiver.toLowerCase() &&
+      frame.input?.startsWith(toFunctionSelector(receive)) &&
+      decodeFunctionData({ abi: [receive], data: frame.input as Hex }).args[2] === options.senderTag
+    )
+      outputs.push(frame.output ?? '0x')
+    frame.calls?.forEach(visit)
+  }
+  visit(trace)
+  assert(outputs.length <= 1, 'One withdrawal reached its receiver twice')
+  return outputs[0]
+}
+
+/** An endpoint refusal an instruction or its source can cause. */
+export type EndpointRefusal =
+  | 'AlreadySettled'
+  | 'IncorrectAmount'
+  | 'InvalidInstruction'
+  | 'InvalidRoute'
+  | 'InvalidSource'
+
+/** A failed callback alone could be out of gas or a pool refusal. Require the endpoint's own error. */
+export async function requireEndpointRefusal(
+  client: { request(args: never): Promise<unknown> },
+  options: { hash: Hex; endpoint: Address; senderTag: Hex; error: EndpointRefusal },
+) {
+  const trace = (await client.request({
+    method: 'debug_traceTransaction',
+    params: [options.hash, { tracer: 'callTracer' }],
+  } as never)) as CallFrame
+  const output = callbackOutput(trace, { receiver: options.endpoint, senderTag: options.senderTag })
+  assert(
+    output === encodeErrorResult({ abi: earnEndpointAbi, errorName: options.error }),
+    `Expected the endpoint to refuse with ${options.error}, got ${output ?? 'no callback'}`,
+  )
 }
 
 /** Locates a callback bounce in the authenticated Inbox input, not an unrelated balance increase. */

@@ -3,11 +3,13 @@
 Who can attack card spend on Tempo, where its trust boundaries are, and the invariants that must hold.
 [Design](../spend/design.md) owns how card spend works, and [Bridge](../spend/bridge/design.md) and
 [Rain](../spend/rain/README.md) own each provider. This page owns card spend's trust boundaries,
-invariants and accepted risks, and the design pages link here for them.
+invariants and accepted risks, and the design pages link here for them. The
+[Zone endpoints model](zone-endpoints.md) owns payments through the shared card endpoint, which reach the
+same "TS" handler without a `CardSpender` or router.
 
 **Covers**
 
-- `src/spend/**`
+- `src/spend/**` except `src/spend/providers/bridge/BridgeCardEndpoint.sol`
 - `script/spend/**`
 - `src/zone/ZoneRouter.sol` (Spend op), `src/zone/ZoneRouterFactory.sol`,
   `src/interfaces/zone/ISpender.sol`, `src/zone/spenders/SpenderAuth.sol`

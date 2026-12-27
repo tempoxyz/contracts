@@ -4,17 +4,68 @@ pragma solidity ^0.8.36;
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
 import { ZONE_MESSENGER_ADDRESS } from "../../../../src/interfaces/external/tempo/IZone.sol";
-import { Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
+import { IZoneEndpoint, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
 import { IBridgeSpenderFactory } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
+import { EarnEndpoint } from "../../../../src/zone/endpoints/EarnEndpoint.sol";
 import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
+import { InventoryMarket } from "../../../zone/endpoints/InventoryMarket.sol";
 import { IExactInputMarket, TransportHarness } from "../../../zone/endpoints/TransportHarness.sol";
 import { EndpointFixture } from "./EndpointFixture.sol";
 
 contract EndpointConfigTest is EndpointFixture {
+    /// @dev A TIP-1022 alias, a TIP-1094 deposit address and the Portal of a Zone that does not exist yet.
+    address internal constant ALIAS = 0x12345678fDFDfDFdFDfdFdfdFDFd000000000001;
+    address internal constant DEPOSIT = address(bytes20(hex"00000001fcfcfcfcfcfcfcfcfc00000000000001"));
+    address internal constant FUTURE_PORTAL = address(bytes20(hex"5ad00000000000000000000000000000000003e8"));
+
     function test_requiresAnOperator() public {
         vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
         new TransportHarness(address(0));
+    }
+
+    function test_constructionNamesTheOperator() public {
+        vm.expectEmit();
+        emit IZoneEndpoint.OperatorTransferred(address(0), stray);
+        assertEq(new TransportHarness(stray).operator(), stray);
+    }
+
+    function test_routeIdCommitsToChainEndpointAndBinding() public {
+        Route memory r = _route(first, address(usd), address(unit));
+        InventoryMarket peer = new InventoryMarket(address(transport), address(usd), address(unit));
+        bytes32 otherBinding = transport.registerMarket(r, peer, 0);
+        bytes32 otherVersion = transport.registerMarket(r, market, "v2");
+        bytes32 otherEndpoint = new TransportHarness(address(this)).registerMarket(r, market, 0);
+        // The terms already registered here are new terms on another chain.
+        vm.chainId(block.chainid + 1);
+        bytes32 otherChain = transport.registerMarket(r, market, 0);
+        bytes32[5] memory ids = [buy, otherBinding, otherVersion, otherEndpoint, otherChain];
+        for (uint256 i; i < ids.length; ++i) {
+            for (uint256 j; j < i; ++j) {
+                assertNotEq(ids[i], ids[j]);
+            }
+        }
+    }
+
+    function test_productBindingIsPartOfTheRouteId() public {
+        // Same shared terms: another literal destination of the same program is another route.
+        Route memory r = _route(first, address(usd), address(usd));
+        bytes32 id = cards.registerProgram(r, SPENDER_ID, programWallet, address(usd), IEarnVault(address(0)), 0);
+        assertNotEq(id, stable);
+        assertEq(cards.program(id).destination, programWallet);
+        // Direction is also bound, and another endpoint of the same kind has its own IDs.
+        assertNotEq(entry, exit);
+        EarnEndpoint other = new EarnEndpoint(address(this));
+        bytes32 twin = other.registerVault(
+            _route(first, address(usd), address(earnShare)),
+            IEarnVault(address(earnVault)),
+            IPropAMMVenue(address(0)),
+            0,
+            true,
+            0
+        );
+        assertNotEq(twin, entry);
+        assertEq(abi.encode(other.position(twin)), abi.encode(earn.position(entry)));
     }
 
     function test_requiresAFactory() public {
@@ -44,14 +95,19 @@ contract EndpointConfigTest is EndpointFixture {
 
     function test_recoveryMustBeAPublicRecipient() public {
         Route memory r = _route(first, address(usd), address(unit));
-        address deposit = address(bytes20(hex"00000001fcfcfcfcfcfcfcfcfc00000000000001"));
-        address[8] memory invalid = [
+        address[14] memory invalid = [
             address(0),
             address(transport),
             address(second),
             address(usd),
             ZONE_MESSENGER_ADDRESS,
-            deposit,
+            DEPOSIT,
+            ALIAS,
+            FUTURE_PORTAL,
+            address(2),
+            address(9),
+            address(0x100),
+            address(0xffff),
             0x403c000000000000000000000000000000000000,
             0xCcCCCCcC00000000000000000000000000000001
         ];
@@ -59,6 +115,11 @@ contract EndpointConfigTest is EndpointFixture {
             r.recovery = invalid[i];
             _invalidMarket(r, market);
         }
+        r.recovery = address(0x10000);
+        vm.expectEmit(false, true, true, true, address(transport));
+        emit IZoneEndpoint.Configured(0, address(first), ORG);
+        bytes32 id = transport.registerMarket(r, market, "lowest literal recipient");
+        assertEq(transport.route(id).recovery, r.recovery);
     }
 
     function test_rejectEmptySelfPortalOrSameTokenMarket() public {
@@ -132,7 +193,8 @@ contract EndpointConfigTest is EndpointFixture {
 
     function test_rejectInvalidDestinationsEvenWhenTheProgramWouldAcceptThem() public {
         Route memory r = _route(first, address(usd), address(usd));
-        address[4] memory invalid = [address(0), address(cards), address(first), spender];
+        address[8] memory invalid =
+            [address(0), address(cards), address(first), spender, ALIAS, DEPOSIT, FUTURE_PORTAL, address(9)];
         for (uint256 i; i < invalid.length; ++i) {
             vm.mockCall(
                 address(bridgeFactory),

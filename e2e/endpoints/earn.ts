@@ -2,7 +2,7 @@ import { isAddressEqual, maxUint128, parseAbi, zeroHash, type Address, type Hex 
 import { privateKeyToAccount } from 'viem/accounts'
 import { Abis, Actions } from 'viem/tempo'
 import { setAccessEligibility } from '@tempoxyz/contracts/deployments/operations'
-import { zonePortalAbi } from '@tempoxyz/contracts/abis'
+import { earnEndpointAbi, zonePortalAbi } from '@tempoxyz/contracts/abis'
 import { zonePortalRole } from '@tempoxyz/contracts/tempo/zone'
 import { minimumPrivateOutput } from '../harness/support/slippage.js'
 import { Network, type Environment } from 'localnet'
@@ -15,7 +15,7 @@ import {
 } from '../harness/context.js'
 import { assert } from '../harness/support/utils.js'
 import { localEndpoints } from './local.js'
-import { encodeInstruction, randomId } from './interface.js'
+import { bounceReserve, encodeInstruction, randomId } from './interface.js'
 
 export type EarnTargets = {
   address: Address
@@ -25,7 +25,17 @@ export type EarnTargets = {
 }
 
 // Keep ephemeral administrator keys out of the serialized fixture manifest.
-const localRuns = new WeakMap<E2eContext, Environment.State>()
+const localRuns = new WeakMap<
+  E2eContext,
+  { environment: Environment.State; local: ReturnType<typeof localEndpoints> }
+>()
+
+/** The first Zone's fixture: endpoint operator, Portal administrator and identity registrar. */
+export function localFixture(context: E2eContext) {
+  const run = localRuns.get(context)
+  assert(!!run, 'Missing localnet state')
+  return run
+}
 
 export async function setupEarn(context: E2eContext, environment: Environment.State) {
   requireE2eZone(context)
@@ -41,7 +51,15 @@ export async function setupEarn(context: E2eContext, environment: Environment.St
     privateKeyToAccount(environment.accounts.deployer.privateKey),
     privateKeyToAccount(environment.accounts.zoneAdministrator.privateKey),
   )
-  const address = await local.deploy('EarnEndpoint', operator.address)
+  // A pool customer's credit belongs to one org on one Portal, so the second org gets its own ID.
+  const terms = (org: bigint, recovery: Address, customerId: Hex) =>
+    local.vaultRoutes(earnVault, conversion.pool, customerId, cash, earnShare, org, recovery)
+  const { earn: address, earnRoutes: ids } = await local.deployEndpoints({
+    earn: [
+      ...terms(1n, user.address, conversion.customerId),
+      ...terms(2n, operator.address, randomId()),
+    ],
+  })
   if (context.deployment.access.kind === 'tip403-whitelist') {
     await setAccessEligibility({
       client: context.l1Public,
@@ -52,14 +70,11 @@ export async function setupEarn(context: E2eContext, environment: Environment.St
     })
   }
   await local.admit(conversion.pool, address)
-  // A pool customer's credit belongs to one org on one Portal, so the second org gets its own ID.
-  const bind = (org: bigint, recovery: Address, customerId: Hex) =>
-    local.earn(address, earnVault, conversion.pool, customerId, cash, earnShare, org, recovery)
   const routes = {
     address,
-    user: await bind(1n, user.address, conversion.customerId),
+    user: { deposit: ids[0]!, redeem: ids[1]! },
     userRecovery: user.address,
-    operator: await bind(2n, operator.address, randomId()),
+    operator: { deposit: ids[2]!, redeem: ids[3]! },
   }
   await local.setupIdentity([address], [user.address, operator.address])
   const tokens = [network.pathUsd, cash, earnShare]
@@ -78,23 +93,13 @@ export async function setupEarn(context: E2eContext, environment: Environment.St
       args: [1n, 1n, [earnShare], true],
     }),
   ])
-  localRuns.set(context, environment)
+  localRuns.set(context, { environment, local })
   return routes
 }
 
 export function earnGateway(context: E2eZoneContext) {
   return context.deployment.endpoints?.address ?? context.contracts.earnRouter
 }
-
-const bindingAbi = parseAbi([
-  'struct Route {address portal; uint64 org; address input; address output; address recovery; uint128 maxInput;}',
-  'struct Vault {address target; address asset; address engine;}',
-  'struct Conversion {address pool; bytes32 customerId; address oracle; uint256 par;}',
-  'struct Position {Vault vault; Conversion conversion; bool deposit;}',
-  'function route(bytes32) view returns (Route)',
-  'function position(bytes32) view returns (Position)',
-  'function disabled(bytes32) view returns (bool)',
-])
 
 export async function prepareEarn(
   context: E2eZoneContext,
@@ -117,7 +122,7 @@ export async function prepareEarn(
   const id = input.deposit ? endpoints[actor].deposit : endpoints[actor].redeem
   const token = input.deposit ? context.assets.alternate : context.contracts.earnShare
   const actionId = randomId()
-  const binding = { address: to, abi: bindingAbi, args: [id] } as const
+  const binding = { address: to, abi: earnEndpointAbi, args: [id] } as const
   const portal = { address: portalAddress, abi: zonePortalAbi } as const
   const output = input.deposit ? context.contracts.earnShare : context.assets.alternate
   const [terms, position, disabled, fromBlock, encrypted, feeCap, reserve, admitted] =
@@ -137,11 +142,7 @@ export async function prepareEarn(
         abi: Abis.zonePortal,
         functionName: 'calculateDepositFee',
       }),
-      context.l1Public.readContract({
-        address: portalAddress,
-        abi: Abis.zonePortal,
-        functionName: 'calculateBouncebackFee',
-      }),
+      bounceReserve(context.l1Public, portalAddress),
       context.l1Public.readContract({
         ...portal,
         functionName: 'hasRole',
@@ -206,9 +207,7 @@ export async function withSecondZone(
   context: E2eZoneContext,
   test: (second: E2eZoneContext, peer: E2eZoneContext) => Promise<void>,
 ) {
-  const env = localRuns.get(context)
-  assert(!!env, 'Missing localnet state')
-  const { accounts } = env
+  const { accounts } = localFixture(context).environment
   const { network, endpoints } = context.deployment
   const pool = context.funding?.conversionPool
   assert(!!endpoints && !!pool, 'Missing shared gateway')

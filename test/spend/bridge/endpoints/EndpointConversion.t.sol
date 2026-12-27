@@ -6,10 +6,12 @@ import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
 import { Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { IBridgeSpenderClone } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
+import { VaultEndpoint } from "../../../../src/zone/endpoints/VaultEndpoint.sol";
 import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
-import { EndpointFixture, PayWithRebate } from "./EndpointFixture.sol";
+import { DirectPoolFixture } from "./DirectPoolFixture.sol";
+import { PayWithRebate } from "./EndpointFixture.sol";
 
-/// @dev The Docker suite uses DirectPropAMM. This double can change terms inside a fill.
+/// @dev DirectPropAMM itself is in DirectPoolFixture. This double can change terms inside a fill.
 contract ParityPool {
     enum Fault {
         None,
@@ -100,7 +102,21 @@ contract MisstatingVault {
     }
 }
 
-contract EndpointConversionTest is EndpointFixture {
+contract EndpointConversionTest is DirectPoolFixture {
+    function testFuzz_earnRoundTripThroughThePool(uint256 amount, uint256 yieldBps, uint256 feeBps) public {
+        IPropAMMVenue pool = _directPool();
+        _checkRoundTrip(
+            _convertedPosition(pool, true, 0),
+            _convertedPosition(pool, false, 0),
+            address(unit),
+            bound(amount, 25_000, 100e6),
+            bound(yieldBps, 0, 2_000),
+            bound(feeBps, 0, 2_000)
+        );
+        assertEq(usd.allowance(address(earn), address(pool)), 0);
+        assertEq(unit.allowance(address(earn), address(pool)), 0);
+    }
+
     function _pool() private returns (IPropAMMVenue pool) {
         pool = IPropAMMVenue(address(new ParityPool(address(usd), address(unit))));
         _mintUsd(address(pool), 100e6);
@@ -277,6 +293,23 @@ contract EndpointConversionTest is EndpointFixture {
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         earn.registerVault(other, vault, pool, "account", true, 0);
         earn.registerVault(other, vault, pool, "second zone account", true, 0);
+    }
+
+    /// @dev Each endpoint keeps its own bindings, so allocating an ID across endpoints is the operator's job.
+    function test_aPoolCustomerIsBoundPerEndpoint() public {
+        IPropAMMVenue pool = _pool();
+        vm.expectEmit(address(earn));
+        emit VaultEndpoint.CustomerBound(address(pool), "account", address(first), ORG);
+        _install(pool, true);
+        Route memory r = _route(second, address(earnShare), address(earnShare));
+        r.org = ORG + 1;
+        vm.expectEmit(address(cards));
+        emit VaultEndpoint.CustomerBound(address(pool), "account", address(second), ORG + 1);
+        cards.registerConvertedProgram(
+            r, SPENDER_ID, settlement, address(unit), IEarnVault(address(earnVault)), pool, "account", 0
+        );
+        assertEq(earn.customerOwner(address(pool), "account"), keccak256(abi.encode(address(first), ORG)));
+        assertEq(cards.customerOwner(address(pool), "account"), keccak256(abi.encode(address(second), ORG + 1)));
     }
 
     function test_convertedCardsNeedADistinctTip20PaymentToken() public {

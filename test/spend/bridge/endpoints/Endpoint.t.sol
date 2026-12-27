@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
+import { StdPrecompiles } from "tempo-std/StdPrecompiles.sol";
 import { ITIP20, ITIP20Token } from "tempo-std/interfaces/ITIP20.sol";
+import { ITIP403Registry } from "tempo-std/interfaces/ITIP403Registry.sol";
 import { ZONE_MESSENGER_ADDRESS } from "../../../../src/interfaces/external/tempo/IZone.sol";
 import { IZoneEndpoint, Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
@@ -164,8 +166,7 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         assertNotEq(_position(first, true, "v2"), entry);
         Instruction memory old = _instruction(entry, 0);
         old.ref = "stale";
-        _rejected();
-        _deliver(first, address(earn), address(usd), AMOUNT, old);
+        _expectReceiverError(address(earn), address(usd), AMOUNT, _data(old), ZoneEndpoint.InvalidRoute.selector);
         _deliver(first, address(earn), address(earnShare), minted, _instruction(exit, 0));
         assertGt(first.net(), 0);
         _deliver(second, address(earn), address(usd), AMOUNT, _instruction(other, 0));
@@ -185,15 +186,15 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         vm.prank(ZONE_MESSENGER_ADDRESS);
         vm.expectRevert(ZoneEndpoint.InvalidSource.selector);
         transport.onWithdrawalReceived(2, address(first), TAG, address(usd), AMOUNT, data);
-        _rejected();
-        second.relay(address(transport), address(usd), AMOUNT, ORG, TAG, data);
-        _rejected();
-        first.relay(address(transport), address(usd), AMOUNT, 0, TAG, data);
-        _rejected();
-        first.relay(address(transport), address(usd), AMOUNT, ORG + 1, TAG, data);
-        _rejected();
-        first.relay(address(transport), address(earnShare), AMOUNT, ORG, TAG, data);
+        bytes4 source = ZoneEndpoint.InvalidSource.selector;
+        bytes4 terms = ZoneEndpoint.InvalidRoute.selector;
+        _expectReceiverError(second, ORG, address(transport), address(usd), AMOUNT, data, terms);
+        _expectReceiverError(first, 0, address(transport), address(usd), AMOUNT, data, source);
+        _expectReceiverError(first, ORG + 1, address(transport), address(usd), AMOUNT, data, source);
+        _expectReceiverError(first, ORG, address(transport), address(earnShare), AMOUNT, data, terms);
         first.setIdentity(false);
+        _expectReceiverError(first, ORG, address(transport), address(usd), AMOUNT, data, source);
+        // The Messenger turns each refusal into a bounce.
         _rejected();
         first.relay(address(transport), address(usd), AMOUNT, ORG, TAG, data);
         assertEq(usd.balanceOf(address(market)), 0);
@@ -209,6 +210,8 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         assertNotEq(replacement, buy);
         assertEq(abi.encode(transport.route(buy)), abi.encode(active));
         assertEq(abi.encode(transport.route(replacement)), abi.encode(next));
+        vm.expectEmit(address(transport));
+        emit IZoneEndpoint.Disabled(buy);
         transport.disable(buy);
         assertTrue(transport.disabled(buy));
         assertFalse(transport.disabled(replacement));
@@ -233,6 +236,10 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         vm.prank(stray);
         vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
         transport.acceptOperator();
+        vm.expectEmit(address(transport));
+        emit IZoneEndpoint.OperatorTransferred(address(this), next);
+        vm.expectEmit(address(transport));
+        emit IZoneEndpoint.PendingOperatorSet(address(0));
         vm.prank(next);
         transport.acceptOperator();
         assertEq(transport.operator(), next);
@@ -291,23 +298,27 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
             address(transport), address(usd), AMOUNT, _data(ins), ZoneEndpoint.InvalidInstruction.selector
         );
         ins.minNet = 1;
-        _rejected();
-        _deliver(first, address(transport), address(usd), 101e6, ins);
+        _expectReceiverError(
+            address(transport), address(usd), 100e6 + 1, _data(ins), ZoneEndpoint.InvalidInstruction.selector
+        );
         vm.warp(ins.expiry + 1);
-        _rejected();
-        _deliver(first, address(transport), address(usd), AMOUNT, ins);
+        _expectReceiverError(
+            address(transport), address(usd), AMOUNT, _data(ins), ZoneEndpoint.InvalidInstruction.selector
+        );
     }
 
     function test_maxInputAndExpiryAreInclusiveButTheReferenceAndInputCannotBeEmpty() public {
         Instruction memory ins = _instruction(buy, 0);
         _expectReceiverError(address(transport), address(usd), 0, _data(ins), ZoneEndpoint.InvalidInstruction.selector);
         ins.ref = 0;
-        _rejected();
-        _deliver(first, address(transport), address(usd), AMOUNT, ins);
+        _expectReceiverError(
+            address(transport), address(usd), AMOUNT, _data(ins), ZoneEndpoint.InvalidInstruction.selector
+        );
         ins.ref = REF;
         ins.payment = PAYMENT;
-        _rejected();
-        _deliver(first, address(transport), address(usd), AMOUNT, ins);
+        _expectReceiverError(
+            address(transport), address(usd), AMOUNT, _data(ins), ZoneEndpoint.InvalidInstruction.selector
+        );
         ins.payment = 0;
         vm.warp(ins.expiry);
         _deliver(first, address(transport), address(usd), 100e6, ins);
@@ -346,13 +357,12 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
 
     function test_usesActualNetNotGrossAndRestoresCustody() public {
         Instruction memory ins = _instruction(buy, 0);
+        bytes4 reason = ZoneEndpoint.IncorrectAmount.selector;
         ins.minNet = AMOUNT / 10 - FEE + 1;
-        _rejected();
-        _deliver(first, address(transport), address(usd), AMOUNT, ins);
+        _expectReceiverError(address(transport), address(usd), AMOUNT, _data(ins), reason);
         ins.minNet--;
         ins.feeCap = FEE - 1;
-        _rejected();
-        _deliver(first, address(transport), address(usd), AMOUNT, ins);
+        _expectReceiverError(address(transport), address(usd), AMOUNT, _data(ins), reason);
         ins.feeCap = FEE;
         _deliver(first, address(transport), address(usd), AMOUNT, ins);
         assertEq(first.net(), ins.minNet);
@@ -362,8 +372,58 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         assertEq(unit.allowance(address(transport), address(first)), 0);
         assertEq(usd.balanceOf(address(transport)), 0);
         assertEq(unit.balanceOf(address(transport)), 0);
-        _rejected();
-        _deliver(first, address(transport), address(usd), AMOUNT, ins);
+        _expectReceiverError(address(transport), address(usd), AMOUNT, _data(ins), ZoneEndpoint.AlreadySettled.selector);
+    }
+
+    /// @dev The policy opens while a product runs, so each outcome must leave it as the constructor did.
+    function test_policyClosesAfterSuccessAndAfterABounce() public {
+        address[3] memory endpoints = [address(transport), address(earn), address(cards)];
+        bytes32[3] memory ids = [buy, entry, stable];
+        _mintUsd(stray, 100e6);
+        for (uint256 i; i < endpoints.length; ++i) {
+            uint64 atRest = _senderPolicy(endpoints[i]);
+            Instruction memory ins = _instruction(ids[i], endpoints[i] == address(cards) ? PAYMENT : 0);
+            _assertClosed(endpoints[i], atRest);
+            _deliver(first, endpoints[i], address(usd), AMOUNT, ins);
+            _assertClosed(endpoints[i], atRest);
+            // The policy is already open when this one fails: nothing can cover the minimum.
+            ins.ref = "bounced";
+            ins.minNet = AMOUNT;
+            _rejected();
+            _deliver(first, endpoints[i], address(usd), AMOUNT, ins);
+            _assertClosed(endpoints[i], atRest);
+        }
+    }
+
+    function _senderPolicy(address endpoint) private view returns (uint64 id) {
+        bool set;
+        (set, id,,,,) = StdPrecompiles.TIP403_REGISTRY.receivePolicy(endpoint);
+        assertTrue(set);
+    }
+
+    function _assertClosed(address endpoint, uint64 atRest) private {
+        ITIP403Registry registry = StdPrecompiles.TIP403_REGISTRY;
+        assertEq(_senderPolicy(endpoint), atRest);
+        assertTrue(registry.isAuthorized(atRest, ZONE_MESSENGER_ADDRESS));
+        address[4] memory others = [stray, address(first), address(earnVault), spender];
+        for (uint256 i; i < others.length; ++i) {
+            assertFalse(registry.isAuthorized(atRest, others[i]));
+            (bool open,) = registry.validateReceivePolicy(address(usd), others[i], endpoint);
+            assertFalse(open);
+        }
+        (bool admitted,) = registry.validateReceivePolicy(address(usd), ZONE_MESSENGER_ADDRESS, endpoint);
+        assertTrue(admitted);
+        uint256 before = usd.balanceOf(endpoint);
+        vm.prank(stray);
+        usd.transfer(endpoint, 1e6);
+        assertEq(usd.balanceOf(endpoint), before);
+        assertEq(before, 0);
+    }
+
+    function testFuzz_earnRoundTrip(uint256 amount, uint256 yieldBps, uint256 feeBps) public {
+        _checkRoundTrip(
+            entry, exit, address(usd), bound(amount, 25_000, 100e6), bound(yieldBps, 0, 2_000), bound(feeBps, 0, 2_000)
+        );
     }
 
     function testFuzz_wrongOutputCannotUseDonations(uint64 reported, uint64 paid) public {

@@ -35,6 +35,11 @@ abstract contract EndpointRail is TempoPrivateRail {
             Route(address(portal), 1, _inputToken(), _inputToken(), programRefundRecipient, type(uint128).max);
         _routeId = BridgeCardEndpoint(endpoint)
             .registerProgram(r, SPENDER_ID, settlement, address(usd), IEarnVault(_vaultFor()), 0);
+        // The vendored Portal has no returnToZone either, so its returns cannot be switched away from the
+        // encrypted deposit.
+        vm.expectRevert(ZoneEndpoint.ReturnsUnavailable.selector);
+        BridgeCardEndpoint(endpoint).activateReturns(address(portal));
+        assertFalse(BridgeCardEndpoint(endpoint).returnsActive(address(portal)), "returns stay encrypted");
         return endpoint;
     }
 
@@ -46,6 +51,7 @@ abstract contract EndpointRail is TempoPrivateRail {
     /// @dev The instruction alone: the withdrawal fixes the input amount.
     function _callback(address user, uint256 amount, bytes32 actionId, uint256)
         internal
+        virtual
         override
         returns (bytes memory)
     {

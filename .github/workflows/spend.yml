@@ -17,9 +17,9 @@ concurrency:
 # Card spend on Tempo: the provider-agnostic contracts (src/spend/) and each provider's (Bridge, Rain),
 # which import Earn and the Zone router from the same Foundry project. Its tests and scripts need
 # Tempo's precompiles, so they run under the spend profiles (hardfork tempo:T8); Verify owns the
-# project's format, lint, and build. The jobs run only when the contracts, the spend scripts, tests,
-# vendored code or docs, e2e/spend/, localnet/ (with its pinned images) or the shared build
-# configuration change; Required / Spend reports on every pull request, passing when out of scope.
+# project's format, lint, and build. The jobs run only when the contracts, the spend and Zone scripts,
+# tests, vendored code or docs, e2e/spend/ and the e2e/ code it imports, localnet/ (with its pinned
+# images) or the shared build configuration change; Required / Spend reports on every pull request, passing when out of scope.
 jobs:
   scope:
     name: Select Spend scope
@@ -82,9 +82,11 @@ jobs:
               'docs/spend/',
               'e2e/endpoints/',
               'e2e/harness/',
+              'e2e/modules/zone/',
               'e2e/spend/',
               'localnet/',
               'script/spend/',
+              'script/zone/',
               'snapshots/',
               'src/',
               'test/spend/',
@@ -242,13 +244,23 @@ jobs:
           FOUNDRY_PROFILE: spend
         run: forge build
 
-      - name: Exercise private rails and endpoint contracts with T15 precompiles
+      - name: Exercise private rails with T15 precompiles
         if: matrix.runtime == 'T15'
         env:
           FOUNDRY_PROFILE: spend
         run: >-
           forge test --hardfork tempo:T15
-          --match-contract '^((Endpoint|Tempo)_Private(ClosedLoop)?_(Earn|Stablecoin)|(Endpoint|EndpointConfig|EndpointConversion|BridgeCardEndpoint)Test)$'
+          --match-contract '^(Endpoint|Tempo)_Private(ClosedLoop)?_(Earn|Stablecoin)$'
+          --fuzz-runs 2048
+
+      # Selected by path, so a new endpoint suite runs here without being listed.
+      - name: Exercise endpoint contracts with T15 precompiles
+        if: matrix.runtime == 'T15'
+        env:
+          FOUNDRY_PROFILE: spend
+        run: >-
+          forge test --hardfork tempo:T15
+          --match-path 'test/spend/bridge/endpoints/**'
           --fuzz-runs 2048
 
       # --earn also deploys Tempo Earn's e2e-moderato stack locally, so the Earn spend steps run.

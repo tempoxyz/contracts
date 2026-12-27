@@ -25,7 +25,7 @@ import {
 } from 'viem'
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts'
 import { Actions } from 'viem/tempo'
-import { withdrawalCalls } from '../../../endpoints/interface.js'
+import { bounceReserve, withdrawalCalls } from '../../../endpoints/interface.js'
 import { endpointPaid, paymentTarget, privatePayment } from './endpoints.js'
 
 import {
@@ -150,11 +150,7 @@ export async function routerFlows(
       abi: portalAbi,
       functionName: 'calculateDepositFee',
     }),
-    l1Public.readContract({
-      address: t.zone.portal,
-      abi: portalAbi,
-      functionName: 'calculateBouncebackFee',
-    }),
+    bounceReserve(l1Public, t.zone.portal),
   ])
   // A spend or send returns what its spender (the CardSpender or the SendSpender) did not use as an
   // encrypted deposit, which the portal rejects below its fees, so each carries change that covers
@@ -202,12 +198,12 @@ export async function routerFlows(
     }
   }
   // amount is the withdrawal amount, in the input token.
-  // A redemption returns its vault assets at par, so its asset floor is a net floor after the fee.
+  // The router's minimums are gross and the endpoint's is net. A redemption returns its vault assets
+  // at par, so both of its floors are net floors after the fee.
   const netFloor = (op: number, minVaultAssets: bigint, minOutputAmount: bigint) => {
-    const output = minOutputAmount || 1n
-    const assets =
-      op === OP_DEPOSIT || minVaultAssets <= depositFee ? 0n : minVaultAssets - depositFee
-    return output > assets ? output : assets
+    const gross =
+      op === OP_DEPOSIT || minVaultAssets < minOutputAmount ? minOutputAmount : minVaultAssets
+    return gross > depositFee ? gross - depositFee : 1n
   }
   const earnData = async (
     op: number,

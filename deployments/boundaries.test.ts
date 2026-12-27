@@ -222,9 +222,32 @@ test('no contract names the Zone callback senderTag outside the external interfa
   expect(callbacks.filter((entry) => !entry.endsWith(': bytes32'))).toEqual([])
 })
 
-test('routers, spenders and card programs are immutable: no owner, setter, pause or upgrade', () => {
+/**
+ * The only administrative functions among the routers, spenders, endpoints and card programs. An
+ * endpoint has one operator, which adds routes and stops them. No entry may change a registered
+ * route's terms, choose a payee outside a route or move a balance.
+ */
+const reviewedAdministration: Record<string, string> = {
+  'src/zone/endpoints/ZoneEndpoint.sol operator': 'names the operator',
+  'src/zone/endpoints/ZoneEndpoint.sol pendingOperator': 'names the nominated operator',
+  'src/zone/endpoints/ZoneEndpoint.sol transferOperator':
+    'nominates the next operator, which gains nothing until it accepts',
+  'src/zone/endpoints/ZoneEndpoint.sol acceptOperator': 'only the nominated operator can call it',
+  'src/zone/endpoints/ZoneEndpoint.sol disable':
+    'retires one route for good; its callbacks bounce, and no term changes',
+  'src/zone/endpoints/ZoneEndpoint.sol activateReturns':
+    "one-way, per Portal: returns go to the withdrawal's fallback recipient, and only a Portal with returnToZone passes",
+  'src/zone/endpoints/EarnEndpoint.sol registerVault':
+    'adds a route under a new ID; an existing ID never changes',
+  'src/spend/providers/bridge/BridgeCardEndpoint.sol registerProgram':
+    'adds a route under a new ID, to a destination the program already authorizes',
+  'src/spend/providers/bridge/BridgeCardEndpoint.sol registerConvertedProgram':
+    'as registerProgram, for a route that converts at par',
+}
+
+test('routers, spenders, endpoints and card programs are immutable apart from the reviewed endpoint operator', () => {
   const administrative =
-    /^(owner|pendingOwner|transferOwnership|acceptOwnership|renounceOwnership|set[A-Z]\w*|pause|unpause|upgrade\w*|initialize|migrate\w*|grantRole|revokeRole)$/
+    /^(owner|pendingOwner|transferOwnership|acceptOwnership|renounceOwnership|operator|pendingOperator|transferOperator|acceptOperator|set[A-Z]\w*|(?:register|disable|enable|activate)(?:[A-Z]\w*)?|pause|unpause|upgrade\w*|initialize|migrate\w*|grantRole|revokeRole)$/
   const immutable: Record<string, Abi> = {
     zoneRouterAbi: generated.zoneRouterAbi,
     zoneRouterFactoryAbi: generated.zoneRouterFactoryAbi,
@@ -250,16 +273,22 @@ test('routers, spenders and card programs are immutable: no owner, setter, pause
       ]
         .filter(([, name]) => administrative.test(name!))
         .map(([, name]) => file + ' ' + name)
+      // A public state variable's getter is external too.
+      const getters = [
+        ...source.matchAll(
+          /\bpublic\s+(?:(?:constant|immutable|transient|override)\s+)*(\w+)\s*[;=]/g,
+        ),
+      ]
+        .filter(([, name]) => administrative.test(name!))
+        .map(([, name]) => file + ' ' + name)
       const bases = [...source.matchAll(/\b(?:abstract\s+)?contract\s+\w+\s+is\s+([^{]+)\{/g)]
         .filter(([, list]) =>
           /\b(Ownable|Pausable|UUPS|AccessControl|Initializable)\w*/.test(list!),
         )
         .map(([, list]) => file + ' is ' + list!.trim())
-      return [...functions, ...bases]
+      return [...functions, ...getters, ...bases]
     })
-  const reviewed: string[] = []
-  expect(declared.filter((entry) => !reviewed.includes(entry))).toEqual([])
-  expect(reviewed.filter((entry) => !declared.includes(entry))).toEqual([])
+  expect([...declared].sort()).toEqual(Object.keys(reviewedAdministration).sort())
 })
 
 test('the EarnVault proxy implementation has no upgrade entrypoint', () => {
@@ -328,6 +357,8 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
       'allowance(address,address)',
       'previewRedeem(uint256)',
       'previewWithdraw(uint256)',
+      // An error several precompiles and Zone tokens also raise; it shares the function encoding.
+      'Unauthorized()',
     ].map((signature) => toFunctionSelector('function ' + signature)),
     ...[
       'Transfer(address indexed,address indexed,uint256)',

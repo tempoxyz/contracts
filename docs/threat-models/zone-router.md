@@ -5,14 +5,16 @@ The [Zone router design](../zone/zone-router.md) owns how the router, its factor
 work, and [Earn's Zone router](../earn/modules/zone-router.md) owns the Earn callback. This page owns
 the router's trust boundaries, invariants and accepted risks for all three ops, `SendSpender`, the
 routers' standing approvals and their deployment seeds. The [card spend model](card-spend.md) owns
-what a card program does with a Spend.
+what a card program does with a Spend, and the [Zone endpoints model](zone-endpoints.md) owns the shared
+endpoints.
 
 **Covers**
 
 - `src/zone/ZoneRouter.sol` (ops 0 Deposit, 1 Redeem and 2 Spend), `src/zone/ZoneRouterFactory.sol`
-- `src/zone/spenders/**`, `src/interfaces/zone/**`
+- `src/zone/spenders/**`, `src/interfaces/zone/**` except `src/interfaces/zone/IZoneEndpoint.sol`
 - `src/earn/router/SingleZoneEarnRouter.sol`, which runs ops 0 and 1 with the same callback layout
-- `script/zone/**`, `deployments/modules/zone-router/**`, `deployments/modules/earn/zone-router/**`
+- `script/zone/**` except `script/zone/deploy/DeployEndpoints.s.sol`,
+  `deployments/modules/zone-router/**`, `deployments/modules/earn/zone-router/**`
 - `vendor/tempo-zones/**`, as code the covered contracts trust, not as code this model checks
 
 ## Problem

@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.36;
+
+import { ISpenderHandler } from "bridge-spender/src/ISpenderHandler.sol";
+import { SpenderFactory } from "bridge-spender/src/SpenderFactory.sol";
+import { IFactory } from "bridge-spender/src/lib/IFactory.sol";
+
+import { Simple4626Vault } from "../../../../src/demo/Simple4626Vault.sol";
+import { EarnFactory } from "../../../../src/earn/core/EarnFactory.sol";
+import { EarnFees } from "../../../../src/earn/core/EarnFees.sol";
+import { EarnVault } from "../../../../src/earn/core/EarnVault.sol";
+import { ERC4626Engine, IERC4626Vault } from "../../../../src/earn/engines/erc4626/ERC4626Engine.sol";
+import { UpshiftEngine } from "../../../../src/earn/engines/upshift/UpshiftEngine.sol";
+import { FeeConfig } from "../../../../src/interfaces/earn/EarnFeeTypes.sol";
+import {
+    DistributorConfig,
+    EarnVaultControls,
+    EngineMigrationMode
+} from "../../../../src/interfaces/earn/EarnVaultTypes.sol";
+import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
+import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
+import { Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
+import { SpenderTempoSpend } from "../../../../src/spend/providers/bridge/SpenderTempoSpend.sol";
+import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
+import { MockUpshiftShareToken, MockUpshiftVault } from "../../../earn/helpers/UpshiftEngineMocks.sol";
+import { DirectPoolFixture, IDirectPoolAdmin, ParOracle } from "./DirectPoolFixture.sol";
+
+/// @dev Routes pin the vault's engine, the pool's oracle and the program's handler and delegator. Replacing one
+///      through its real owner call stops the old route. The same terms can then be registered as a new version.
+contract EndpointDependenciesTest is DirectPoolFixture {
+    function test_engineMigrationNeedsNewVersionsOfEveryVaultRoute() public {
+        IPropAMMVenue pool = _directPool();
+        bytes32 convertedCard = _convertedProgram(pool, 0);
+        _migrateEngine();
+
+        _stopped(address(earn), address(usd), _instruction(entry, 0));
+        _stopped(address(earn), address(earnShare), _instruction(exit, 0));
+        _stopped(address(cards), address(earnShare), _instruction(shares, PAYMENT));
+        _stopped(address(cards), address(earnShare), _instruction(convertedCard, PAYMENT));
+
+        // Even with the same version label the pinned engine makes a different route.
+        _settles(address(earn), address(usd), _instruction(_position(first, true, 0), 0));
+        _settles(address(earn), address(earnShare), _instruction(_position(first, false, 0), 0));
+        _pays(address(usd), _instruction(_program(first, true, 0), PAYMENT), "vault");
+        _pays(address(unit), _instruction(_convertedProgram(pool, 0), PAYMENT), "converted");
+        // A stablecoin card has no engine to replace.
+        _pays(address(usd), _instruction(stable, PAYMENT), "stable");
+    }
+
+    function test_oracleReplacementNeedsNewVersionsOfConvertedRoutesOnly() public {
+        IDirectPoolAdmin pool = _directPool();
+        bytes32 deposit = _convertedPosition(pool, true, 0);
+        bytes32 redeem = _convertedPosition(pool, false, 0);
+        bytes32 card = _convertedProgram(pool, 0);
+        // The pool takes a new oracle only while paused.
+        pool.pause();
+        pool.setOracle(address(new ParOracle()));
+        pool.unpause();
+
+        _stopped(address(earn), address(unit), _instruction(deposit, 0));
+        _stopped(address(earn), address(earnShare), _instruction(redeem, 0));
+        _stopped(address(cards), address(earnShare), _instruction(card, PAYMENT));
+
+        _settles(address(earn), address(unit), _instruction(_convertedPosition(pool, true, "v2"), 0));
+        _settles(address(earn), address(earnShare), _instruction(_convertedPosition(pool, false, "v2"), 0));
+        _pays(address(unit), _instruction(_convertedProgram(pool, "v2"), PAYMENT), "converted");
+        _settles(address(earn), address(usd), _instruction(entry, 0));
+    }
+
+    function test_handlerReplacementNeedsNewVersionsOfCardRoutes() public {
+        ISpenderHandler next = ISpenderHandler(address(new SpenderTempoSpend(IFactory(address(bridgeFactory)))));
+        vm.prank(bridgeAdmin);
+        bridgeFactory.setSpenderHandler(PREFIX_TEMPO_SPEND, next);
+        _checkProgramReplacement();
+        assertNotEq(cards.program(stable).handler, address(next));
+    }
+
+    function test_delegatorReplacementNeedsNewVersionsOfCardRoutes() public {
+        address previous = bridgeFactory.implementation();
+        address next = address(new SpenderFactory());
+        vm.prank(bridgeAdmin);
+        bridgeFactory.upgradeToAndCall(next, abi.encodeCall(SpenderFactory.initializeV2, ()));
+        assertNotEq(bridgeFactory.implementation(), previous);
+        _checkProgramReplacement();
+    }
+
+    function _checkProgramReplacement() private {
+        _stopped(address(cards), address(usd), _instruction(stable, PAYMENT));
+        _stopped(address(cards), address(earnShare), _instruction(shares, PAYMENT));
+        _pays(address(usd), _instruction(_program(first, false, "v2"), PAYMENT), "stable");
+        _pays(address(usd), _instruction(_program(first, true, "v2"), PAYMENT), "vault");
+        _settles(address(earn), address(usd), _instruction(entry, 0));
+    }
+
+    /// @dev The program admits this vault and it redeems, but a card payment needs an exact withdrawal.
+    function test_shareFundedCardsNeedAnEngineThatWithdrawsExactly() public {
+        (IEarnVault vault, address share) = _upshiftVault();
+        _bridgeGovernorCall(abi.encodePacked("TSUV", uint8(1), address(vault)));
+        IPropAMMVenue pool = _directPool();
+        Route memory r = _route(first, share, share);
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        cards.registerProgram(r, SPENDER_ID, settlement, address(usd), vault, 0);
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        cards.registerConvertedProgram(r, SPENDER_ID, settlement, address(unit), vault, pool, CUSTOMER, 0);
+        // Earn only deposits and redeems, so the same vault works there.
+        r.output = address(usd);
+        assertNotEq(earn.registerVault(r, vault, IPropAMMVenue(address(0)), 0, false, 0), 0);
+    }
+
+    function _migrateEngine() private {
+        Simple4626Vault next = new Simple4626Vault(address(usd), "Next vault", "vNEXT", 6);
+        ERC4626Engine replacement = new ERC4626Engine(IERC4626Vault(address(next)), address(this), "", "");
+        replacement.initializeEarnVault(address(earnVault));
+        uint256 assets = earnVault.totalAssets();
+        earnVault.migrateEngine(address(replacement), 1, assets - 10);
+        assertEq(earnVault.engine(), address(replacement));
+    }
+
+    function _stopped(address endpoint, address token, Instruction memory ins) private {
+        _expectReceiverError(endpoint, token, AMOUNT, _data(ins), ZoneEndpoint.InvalidRoute.selector);
+        _rejected();
+        _deliver(first, endpoint, token, AMOUNT, ins);
+        assertFalse(ZoneEndpoint(endpoint).isSettled(ins.route, ins.ref));
+    }
+
+    function _settles(address endpoint, address token, Instruction memory ins) private {
+        address output = ZoneEndpoint(endpoint).route(ins.route).output;
+        uint256 before = first.credited(output, address(this));
+        _deliver(first, endpoint, token, AMOUNT, ins);
+        assertGt(first.credited(output, address(this)), before);
+        assertTrue(ZoneEndpoint(endpoint).isSettled(ins.route, ins.ref));
+        _assertEmpty(endpoint);
+    }
+
+    /// @dev Card references are shared by the program's routes, so each payment names its own.
+    function _pays(address currency, Instruction memory ins, bytes32 ref) private {
+        uint256 before = usd.balanceOf(settlement) + unit.balanceOf(settlement);
+        ins.ref = ref;
+        _settles(address(cards), cards.route(ins.route).input, ins);
+        assertEq(usd.balanceOf(settlement) + unit.balanceOf(settlement), before + PAYMENT);
+        assertEq(cards.program(ins.route).token, currency);
+    }
+
+    function _upshiftVault() private returns (IEarnVault, address share) {
+        MockUpshiftShareToken receipt = new MockUpshiftShareToken("Upshift USD", "upUSD", 6);
+        MockUpshiftVault upshift = new MockUpshiftVault(address(usd), address(receipt));
+        receipt.setVault(address(upshift));
+        UpshiftEngine redeemOnly = new UpshiftEngine(upshift, address(this), 2 days, "Upshift USD", "upUSD");
+        EarnFactory factory = new EarnFactory(address(tip20Factory), address(new EarnVault()), address(new EarnFees()));
+        FeeConfig memory noFees;
+        EarnVault vault;
+        (share, vault,) = factory.deploy(
+            EarnFactory.DeployParams({
+                deploymentId: bytes32("redeem-only"),
+                engine: address(redeemOnly),
+                owner: address(this),
+                controls: EarnVaultControls({
+                    emergencyGuardian: address(this),
+                    asyncJanitor: address(this),
+                    maxManagedAssets: 0,
+                    migrationMode: EngineMigrationMode.OperatorEnabled
+                }),
+                distributorConfig: DistributorConfig(address(0), 0),
+                fees: noFees,
+                transferPolicyId: 0
+            })
+        );
+        redeemOnly.initializeEarnVault(address(vault));
+        return (IEarnVault(address(vault)), share);
+    }
+}

@@ -1,0 +1,402 @@
+# Zone endpoints threat model
+
+Who can attack the shared Zone endpoints, where their trust boundaries are, and the invariants that must
+hold. The [endpoint guide](../zone/endpoints.md) owns how routes, instructions, deployment and
+settlement work. This page owns the trust boundaries, invariants and accepted risks of `EarnEndpoint`
+and `BridgeCardEndpoint`. The [card spend model](card-spend.md) owns Bridge's "TS" handler and the
+program behind a card route, and the [Zone router model](zone-router.md) owns the routers.
+
+**Covers**
+
+- `src/zone/endpoints/**`, `src/interfaces/zone/IZoneEndpoint.sol`
+- `src/spend/providers/bridge/BridgeCardEndpoint.sol`
+- `script/zone/deploy/DeployEndpoints.s.sol`
+
+## Problem
+
+One endpoint takes withdrawals from many Zones and orgs, so a break in one route could reach another's
+funds. As with a router, nobody signs the callback on Tempo: whoever signs the Zone withdrawal writes
+its instruction. Unlike a router, an endpoint has an operator, which registers the routes.
+
+So the contracts must keep four properties on their own: a callback moves only the withdrawal it came
+with; only the route's Portal and org can use it; the product pays or converts exactly what the
+instruction asks for or reverts; and the operator cannot change a route or take a balance. A revert is
+safe: the Portal bounces the whole withdrawal back into the Zone.
+
+## Methodology
+
+We follow the same method as the [Zone router model](zone-router.md#methodology). Every claim cites the
+code as `path`: `symbol`, and where a doc disagrees with the code, the model follows the code.
+
+We focus on seven risks:
+
+1. A withdrawal's signer directs its return to another account
+2. Another org consumes a program's reference
+3. A callback uses a route or a balance that is not its own
+4. The operator is careless or compromised
+5. A dependency changes under a route
+6. A settled callback's return is not credited
+7. Returns are activated on a Portal that is not ready
+
+## State of the model
+
+This model describes contracts that are not deployed. Returns through `returnToZone` (TIP-1167) are
+tested against a mock, because no released Portal has the function. Nothing in this repository detects or
+alerts on endpoint events.
+
+## Goals
+
+- **Custody.** A callback moves only the tokens its withdrawal brought, and the endpoint keeps none.
+- **Isolation.** Only the Portal and disclosed org a route names can use it.
+- **Exactness.** A card destination receives exactly the payment, a conversion is one to one, and the
+  net return meets the signed minimum after the Portal's fee.
+- **Fixed terms.** No account can change a registered route, and a retired one never works again.
+- **Single use.** A reference settles at most once in its scope.
+- **Limited operator.** The operator decides which routes exist and whether they run. It cannot move funds.
+
+### Non-goals
+
+- Authenticating the encrypted return recipient before returns are activated.
+- Isolating references between orgs on one card program.
+- Keeping a route alive through a dependency upgrade.
+- Hiding the org, amounts, reference, route or recovery account of a callback, which are public on Tempo.
+- The accounting of Tempo Earn, the pool, Bridge's contracts and the Zones runtime.
+
+## Risks at a glance
+
+| Threat                                                   | Scenario                                                           | Invariants at stake                                                                                                                              |
+| :------------------------------------------------------- | :----------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
+| A signer directs its return to another account           | [1](#1-a-withdrawals-signer-directs-its-return-to-another-account) | `ZONEENDPOINT-RETURN-SOURCE-PORTAL`; none for the recipient until `ZONEENDPOINT-RETURN-SENDER` holds                                             |
+| Another org consumes a program's reference               | [2](#2-another-org-consumes-a-programs-reference)                  | `ZONEENDPOINT-REF-SINGLE-USE`                                                                                                                    |
+| A callback uses a route or a balance that is not its own | [3](#3-a-callback-uses-a-route-or-a-balance-that-is-not-its-own)   | `ZONEENDPOINT-CALLBACK-MESSENGER-ONLY`, `ZONEENDPOINT-CALLBACK-ROUTE-ORG`, `ZONEENDPOINT-CALLBACK-EMPTY`, `ZONEENDPOINT-CALLBACK-CLOSED-AT-REST` |
+| The operator is careless or compromised                  | [4](#4-the-operator-is-careless-or-compromised)                    | `ZONEENDPOINT-ROUTE-IMMUTABLE`, `ZONEENDPOINT-ROUTE-OPERATOR-ONLY`, `ZONEENDPOINT-OPERATOR-TWO-STEP`, `ZONEENDPOINT-DEPLOY-MATCH`                |
+| A dependency changes under a route                       | [5](#5-a-dependency-changes-under-a-route)                         | `ZONEENDPOINT-ROUTE-PINNED`, `ZONEENDPOINT-EARN-PAR`, `ZONEENDPOINT-CARD-EXACT-PAYMENT`                                                          |
+| A settled callback's return is not credited              | [6](#6-a-settled-callbacks-return-is-not-credited)                 | `ZONEENDPOINT-RETURN-NET`, `ZONEENDPOINT-ROUTE-LITERAL-RECIPIENTS`                                                                               |
+| Returns are activated on a Portal that is not ready      | [7](#7-returns-are-activated-on-a-portal-that-is-not-ready)        | `ZONEENDPOINT-RETURN-PROBED`                                                                                                                     |
+
+## Components
+
+| Component               | Role in this model                                                                                                   | Code                                                                                                                            |
+| :---------------------- | :------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------ |
+| `ZoneEndpoint`          | Authenticates callbacks, consumes references, returns output, holds routes and the operator role. In both endpoints. | `src/zone/endpoints/ZoneEndpoint.sol`: `onWithdrawalReceived`, `_settle`, `_install`, `disable`, `activateReturns`              |
+| `VaultEndpoint`         | Pins a vault and a par conversion, and binds each pool customer to one org. In both endpoints.                       | `src/zone/endpoints/VaultEndpoint.sol`: `_checkVault`, `_convert`, `_bindCustomer`                                              |
+| `EarnEndpoint`          | Deposits into or redeems from the route's vault.                                                                     | `src/zone/endpoints/EarnEndpoint.sol`: `registerVault`, `_execute`                                                              |
+| `BridgeCardEndpoint`    | Pays the route's settlement account through the program's clone, as its payer.                                       | `src/spend/providers/bridge/BridgeCardEndpoint.sol`: `registerProgram`, `registerConvertedProgram`, `_checkProgram`, `_execute` |
+| `DeployEndpointsScript` | Deploys with the operator set, outputs its registration calldata, and compares the chain with the input.             | `script/zone/deploy/DeployEndpoints.s.sol`: `run`, `verify`                                                                     |
+
+## Actors
+
+| Actor                                       | Capabilities                                                                                                                                 | Authority                                                                                                     |
+| :------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
+| Org member                                  | Signs a withdrawal to an endpoint with any instruction: route, reference, minimums, payment and encrypted recipient.                         | `src/zone/endpoints/ZoneEndpoint.sol`: `onWithdrawalReceived`                                                 |
+| Delegated card key                          | Signs the same withdrawal for a holder, up to its limit. It chooses the payment and the encrypted recipient.                                 | Tempo's access-key rules, outside this repository                                                             |
+| Operator (a multisig)                       | Registers routes, retires them for good, activates returns for a Portal, and nominates its successor. Cannot edit a route or move a balance. | `src/zone/endpoints/ZoneEndpoint.sol`: `onlyOperator`, `src/zone/endpoints/EarnEndpoint.sol`: `registerVault` |
+| Deployer                                    | Pays for the deployment. Holds no role unless it is also the operator.                                                                       | `src/zone/endpoints/ZoneEndpoint.sol`: `constructor`                                                          |
+| Org admin                                   | Lists the endpoint as a target per token and direction. Cannot filter by route.                                                              | Zone identity (TIP-1180), outside this repository                                                             |
+| Zone admin and sequencers                   | Admit the endpoint, enforce identity, set fees, pause, and process withdrawals. The admin receives deposit fees.                             | `ZonePortal`, outside this repository                                                                         |
+| Recovery account                            | Receives, or must claim, a return the Zone did not credit. Owes it to a holder that no contract names.                                       | `src/interfaces/zone/IZoneEndpoint.sol`: `Route`                                                              |
+| Vault operator, pool owner and policy admin | Replace the engine or oracle, pause, and decide who may hold or trade a token. Each can stop a route.                                        | `src/earn/core/EarnVault.sol`: `migrateEngine`; the pool, outside this repository                             |
+| Bridge admin and governance                 | Replace the "TS" handler or delegator, authorize destinations and vaults, pause.                                                             | `vendor/bridge/src/SpenderFactory.sol`: `setSpenderHandler`, `updateSpenderDestination`, `governorCall`       |
+| Any L1 account                              | Pays through the clone itself with any reference. Cannot send an endpoint tokens at rest.                                                    | `vendor/bridge/src/SpenderDelegator.sol`: `publicCall`                                                        |
+
+## Trust domains and boundaries
+
+| Domain                                       | Trusted to                                                                                               |
+| :------------------------------------------- | :------------------------------------------------------------------------------------------------------- |
+| Endpoint contracts                           | Enforce the invariants that cite them                                                                    |
+| Zones runtime                                | Deliver only real withdrawals, report the true disclosed org, and pull only what a deposit names         |
+| Operator                                     | Register the right terms for each org, retire routes when asked, and activate returns only after a drain |
+| Pinned vault, pool, handler and their owners | Behave as reviewed. The address is checked, not a proxy's internals                                      |
+| Zone and org admins                          | Admit only reviewed endpoints, keep fees reasonable, and accept deposits only from endpoints they trust  |
+| Recovery account                             | Return what it receives to the right holder                                                              |
+| Untrusted                                    | Members, delegated keys, instructions, references, and any L1 account                                    |
+
+```mermaid
+flowchart LR
+  SG["Member or card key"] -->|"instruction"| EP["Endpoint"]
+  MS["Zone messenger"] -->|"onWithdrawalReceived"| EP
+  OP["Operator"] -->|"register, disable, activateReturns"| EP
+  EP -->|"deposit, redeem, withdrawExact"| EV["Pinned vault"]
+  EP -->|"swapExactInput at par"| PL["Pinned pool"]
+  EP -->|"publicCall as payer"| CL["Program clone"]
+  EP -->|"return"| PO["Source portal"]
+  SG -.->|"encrypted recipient"| PO
+```
+
+A solid arrow is a crossing the covered code checks. Nothing on Tempo can check the dotted one.
+
+| Boundary                  | What happens                                                     | Enforced by                                                                          | Consequences                                                             |
+| :------------------------ | :--------------------------------------------------------------- | :----------------------------------------------------------------------------------- | :----------------------------------------------------------------------- |
+| Messenger to endpoint     | The messenger delivers a withdrawal and its instruction.         | `ZONEENDPOINT-CALLBACK-MESSENGER-ONLY`, `ZONEENDPOINT-CALLBACK-ROUTE-ORG`            | A forged callback, or another org, uses a route.                         |
+| Signer to endpoint        | The signer sets the payment, minimums, fee cap and recipient.    | `ZONEENDPOINT-CARD-BUDGET`, `ZONEENDPOINT-RETURN-NET`, `ZONEENDPOINT-REF-SINGLE-USE` | An instruction settles twice or spends the reserved return.              |
+| Operator to endpoint      | The operator registers and retires routes.                       | `ZONEENDPOINT-ROUTE-IMMUTABLE`, `ZONEENDPOINT-ROUTE-LITERAL-RECIPIENTS`              | A signed instruction runs under terms the signer never saw.              |
+| Endpoint to vault or pool | The endpoint approves an exact amount and measures what returns. | `ZONEENDPOINT-CALLBACK-EXACT-APPROVALS`, `ZONEENDPOINT-EARN-PAR`                     | A dependency keeps part of the input.                                    |
+| Endpoint to clone         | The endpoint pays as the program's payer.                        | `ZONEENDPOINT-CARD-EXACT-PAYMENT`, `ZONEENDPOINT-CARD-FIXED-DESTINATION`             | A payment goes elsewhere or settles short.                               |
+| Endpoint to portal        | The endpoint returns output or change to the source Zone.        | `ZONEENDPOINT-RETURN-SOURCE-PORTAL`, `ZONEENDPOINT-RETURN-SENDER`                    | Output leaves the Zone, or reaches an account the holder did not choose. |
+
+### Some dangerous assumptions
+
+| This observation                                 | Does not guarantee                                                                                                               |
+| :----------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------- |
+| `isSettled(route, ref)` is true for a card route | That this route paid. Any route to the same program answers the same. `Settled` names the route that used it.                    |
+| A `TempoSpendExecuted` from the clone            | That an endpoint paid. Anyone can pay through the clone with any reference. Check `from`, and `Settled` in the same transaction. |
+| `Settled`                                        | That the holder was credited. Follow its deposit hash to the Zone credit or the recovery account.                                |
+| The org's outbound policy is closed              | That the org's funds stay in it. A return can reach any org that accepts deposits from the endpoint.                             |
+| `CustomerBound` names an org                     | That no other org uses that customer. Each endpoint and router keeps its own binding.                                            |
+| `returnsActive(portal)`                          | That withdrawals requested before the fork credit their sender. They credit the fallback recipient they named.                   |
+
+## Security invariants
+
+_What must always be true?_
+
+IDs follow the `<SYSTEM>-<AREA>-<NAME>` scheme as `ZONEENDPOINT-<AREA>-<NAME>`. IDs are stable: tests
+and monitors refer to them, so rename one only with every reference. **Enforced at** names the code that
+enforces each invariant. It describes the control, not whether it works.
+
+| Criticality | Meaning                                                                                   |
+| :---------- | :---------------------------------------------------------------------------------------- |
+| 🔴 **CRIT** | One break moves another org's withdrawal, pays an outsider, or changes a registered route |
+| 🟡 **HIGH** | One callback's value is lost or stranded, or one holder's or org's funds are exposed      |
+| 🟢 **MED**  | A callback fails or costs more, but no value moves to the wrong party                     |
+
+### Callbacks
+
+| ID                                      | Assertion                                                                                                          | Crit | Enforced at                                                                                                                                     | Impact                                               |
+| :-------------------------------------- | :----------------------------------------------------------------------------------------------------------------- | :--- | :---------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------- |
+| `ZONEENDPOINT-CALLBACK-MESSENGER-ONLY`  | Only the Zone messenger starts a callback, for a Portal the factory registers under its Zone ID.                   | 🔴   | `src/zone/endpoints/ZoneEndpoint.sol`: `onWithdrawalReceived`                                                                                   | Anyone forges a withdrawal.                          |
+| `ZONEENDPOINT-CALLBACK-ROUTE-ORG`       | A callback uses a route only from its Portal, with identity enforced, its org disclosed and its input token.       | 🔴   | `src/zone/endpoints/ZoneEndpoint.sol`: `onWithdrawalReceived`                                                                                   | One org uses another's route and pool credit.        |
+| `ZONEENDPOINT-CALLBACK-TERMS`           | A callback settles only before its expiry, up to the route's `maxInput`, with a nonzero reference and net minimum. | 🟡   | `src/zone/endpoints/ZoneEndpoint.sol`: `onWithdrawalReceived` (`InvalidInstruction`)                                                            | A stale or unbounded instruction runs.               |
+| `ZONEENDPOINT-CALLBACK-EMPTY`           | A callback leaves every token balance it touched where it was before.                                              | 🟡   | `src/zone/endpoints/ZoneEndpoint.sol`: `_settle`, and each `_execute`                                                                           | Value stays in the endpoint, which has no sweep.     |
+| `ZONEENDPOINT-CALLBACK-EXACT-APPROVALS` | No allowance remains after a callback, and each approval is for the exact amount used.                             | 🔴   | `src/zone/endpoints/ZoneEndpoint.sol`: `_approve`, `_spent`                                                                                     | A dependency pulls a later org's withdrawal.         |
+| `ZONEENDPOINT-CALLBACK-CLOSED-AT-REST`  | Between callbacks only the messenger can send an endpoint tokens.                                                  | 🟢   | `src/zone/endpoints/ZoneEndpoint.sol`: `_close`, `_settle`                                                                                      | Stray tokens are stuck.                              |
+| `ZONEENDPOINT-CALLBACK-NO-REENTRY`      | Neither a callback nor an operator call runs inside a callback.                                                    | 🟡   | `src/zone/endpoints/ZoneEndpoint.sol`: `nonReentrant`, `onlyOperator`, `acceptOperator`                                                         | A hook settles twice or changes routes mid-callback. |
+| `ZONEENDPOINT-REF-SINGLE-USE`           | A reference settles once in its scope: the route for Earn, the program for cards.                                  | 🔴   | `src/zone/endpoints/ZoneEndpoint.sol`: `onWithdrawalReceived` (`AlreadySettled`), `src/spend/providers/bridge/BridgeCardEndpoint.sol`: `_scope` | One card authorization pays twice.                   |
+
+### Routes and operator
+
+| ID                                      | Assertion                                                                                                                | Crit | Enforced at                                                                                                                                                | Impact                                                     |
+| :-------------------------------------- | :----------------------------------------------------------------------------------------------------------------------- | :--- | :--------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------- |
+| `ZONEENDPOINT-ROUTE-IMMUTABLE`          | A route's ID commits to the chain, endpoint, terms, binding and version, and no call changes or reactivates it.          | 🔴   | `src/zone/endpoints/ZoneEndpoint.sol`: `_install`, `disable`                                                                                               | A signed instruction runs under other terms.               |
+| `ZONEENDPOINT-ROUTE-OPERATOR-ONLY`      | Only the operator registers or retires a route.                                                                          | 🔴   | `src/zone/endpoints/EarnEndpoint.sol`: `registerVault`, `src/spend/providers/bridge/BridgeCardEndpoint.sol`: `registerProgram`, `registerConvertedProgram` | Anyone adds a route with their own recovery account.       |
+| `ZONEENDPOINT-ROUTE-LITERAL-RECIPIENTS` | A recovery or settlement account is a literal account, not an alias, Portal, token or system address.                    | 🟡   | `src/zone/endpoints/ZoneEndpoint.sol`: `_literalRecipient`                                                                                                 | A refund or payment lands where nobody can claim it.       |
+| `ZONEENDPOINT-ROUTE-PINNED`             | A callback reverts when the route's engine, asset, share, oracle, clone, handler or delegator differs from registration. | 🔴   | `src/zone/endpoints/VaultEndpoint.sol`: `_checkVault`, `_convert`, `src/spend/providers/bridge/BridgeCardEndpoint.sol`: `_checkProgram`                    | Unreviewed code handles queued withdrawals.                |
+| `ZONEENDPOINT-ROUTE-CUSTOMER-BOUND`     | On one endpoint, a pool customer belongs to one Portal and org.                                                          | 🟡   | `src/zone/endpoints/VaultEndpoint.sol`: `_bindCustomer`                                                                                                    | One org uses up another's pool credit.                     |
+| `ZONEENDPOINT-OPERATOR-TWO-STEP`        | The role moves only when the nominated account accepts it.                                                               | 🟡   | `src/zone/endpoints/ZoneEndpoint.sol`: `transferOperator`, `acceptOperator`                                                                                | A mistyped address ends all route management.              |
+| `ZONEENDPOINT-OPERATOR-NO-CUSTODY`      | No operator call moves a balance, sets an allowance or names a payee for a queued callback.                              | 🔴   | `src/zone/endpoints/ZoneEndpoint.sol`: `onlyOperator` and its users, pinned by `deployments/boundaries.test.ts`                                            | The operator takes withdrawals.                            |
+| `ZONEENDPOINT-DEPLOY-MATCH`             | Before launch, the operator and every route, binding and program on chain equal the approved input.                      | 🟡   | `script/zone/deploy/DeployEndpoints.s.sol`: `verify`, run against the chain                                                                                | A wrong recovery or settlement account goes live for good. |
+
+### Products
+
+| ID                                    | Assertion                                                                                                          | Crit | Enforced at                                                                  | Impact                                        |
+| :------------------------------------ | :----------------------------------------------------------------------------------------------------------------- | :--- | :--------------------------------------------------------------------------- | :-------------------------------------------- |
+| `ZONEENDPOINT-EARN-PAR`               | A conversion runs only through the route's pool, at the oracle's exact par price, with measured one-to-one output. | 🔴   | `src/zone/endpoints/VaultEndpoint.sol`: `_convert`                           | The pool takes part of each conversion.       |
+| `ZONEENDPOINT-CARD-FIXED-DESTINATION` | A payment goes only to the route's settlement account, which the program authorizes when it settles.               | 🔴   | `src/spend/providers/bridge/BridgeCardEndpoint.sol`: `_checkProgram`, `_pay` | An instruction pays an outsider.              |
+| `ZONEENDPOINT-CARD-EXACT-PAYMENT`     | The settlement account receives exactly `payment`, and the clone keeps none of the input.                          | 🔴   | `src/spend/providers/bridge/BridgeCardEndpoint.sol`: `_execute`              | A short payment looks settled.                |
+| `ZONEENDPOINT-CARD-BUDGET`            | A payment costs at most `amount - minNet - feeCap`, whatever the live fee.                                         | 🟡   | `src/spend/providers/bridge/BridgeCardEndpoint.sol`: `_execute`              | A cheaper fee raises the card's buying power. |
+
+### Returns
+
+| ID                                  | Assertion                                                                                           | Crit | Enforced at                                                                                      | Impact                                                   |
+| :---------------------------------- | :-------------------------------------------------------------------------------------------------- | :--- | :----------------------------------------------------------------------------------------------- | :------------------------------------------------------- |
+| `ZONEENDPOINT-RETURN-SOURCE-PORTAL` | All output and change returns through the route's Portal.                                           | 🔴   | `src/zone/endpoints/ZoneEndpoint.sol`: `_settle`                                                 | Output leaves the Zone.                                  |
+| `ZONEENDPOINT-RETURN-NET`           | The Portal's fee is at most `feeCap`, and the return less that fee is at least `minNet`.            | 🟡   | `src/zone/endpoints/ZoneEndpoint.sol`: `_settle`                                                 | A raised fee or a bad price takes the return.            |
+| `ZONEENDPOINT-RETURN-SENDER`        | Once a Portal's returns are active and drained, every return on it credits the withdrawing account. | 🟡   | `src/zone/endpoints/ZoneEndpoint.sol`: `_settle`; the Portal and Outbox, outside this repository | A signer sends the return to another account.            |
+| `ZONEENDPOINT-RETURN-PROBED`        | Returns activate only on a registered Portal that has `returnToZone`.                               | 🟢   | `src/zone/endpoints/ZoneEndpoint.sol`: `activateReturns`                                         | Every callback on that Portal bounces, with no way back. |
+
+## Accepted risks
+
+The design accepts these risks. They are decisions, not gaps.
+
+- **The return recipient is not authenticated before activation.** The encrypted recipient cannot be read
+  on Tempo, and the Zone checks a return against the recipient's org, not the withdrawing one. A member
+  can move their own funds past their org's outbound rules this way. **A delegated card key can move the
+  holder's**: a card instruction needs only a one-unit `payment` and `minNet`
+  (`src/spend/providers/bridge/BridgeCardEndpoint.sol`: `_execute`), so a leaked or misused key can
+  withdraw up to its limit, pay one unit and return the rest to any account whose org accepts deposits
+  from the card endpoint. Every org with a card route on that Portal does, for its own change. The
+  key's limit and expiry bound the loss, and activating returns removes it. The routers and a
+  [leaked Zone key](card-spend.md#accepted-risks) share this risk. No contract term caps the change.
+- **Card references are shared across a program.** Every org and Portal with a route to a program uses one
+  reference space, so that one authorization cannot settle twice through different routes
+  (`src/spend/providers/bridge/BridgeCardEndpoint.sol`: `_scope`). A member of another org who learns a
+  reference, for example from a bounced callback's calldata, can consume it with a one-unit payment of
+  their own. No funds are lost, but the original payment then bounces, and `isSettled` is true for a
+  route that never paid. Integrators use unpredictable references, a fresh one after any bounce, and
+  `Settled` with the route ID plus the clone's event as proof.
+- **The operator controls availability.** It can retire any route at once, including for queued
+  callbacks, which then bounce. A bad registration is permanent until retired, and members rely on the
+  operator to register the right terms for their org.
+- **Upgrades stop routes, redemptions included.** Pinning means an engine migration, new oracle, handler or
+  delegator bounces every callback on the affected routes until the operator registers new ones
+  ([upgrade steps](../zone/endpoints.md#upgrading-a-dependency)).
+- **The address is pinned, not its internals.** A proxy vault, pool, clone or beacon can change behavior at
+  the same address. Exact approvals and balance checks limit that to the callback in progress.
+- **Customer bindings are per endpoint.** The same pool customer registered on another endpoint or router
+  shares its credit. The operator allocates IDs across all of them.
+- **Recovery is custodial.** A return the Zone does not credit goes to the route's recovery account, or
+  waits for it to call `claimRefund`. No contract links it to the holder. The operator checks that the
+  account can receive or claim each output token.
+- **Payer acceptance is off chain.** `publicCall` accepts any payer, so nothing on chain shows that Bridge
+  credits a payment from the endpoint.
+- **Activation is one-way, and its probe is narrow.** It proves that `returnToZone` exists, not that its fee
+  or result matches the settlement check. A mismatch bounces every callback on that Portal. The
+  [canary](../zone/endpoints.md#activating-returns) covers this before production.
+- **Callbacks cost more than a prepared router's**, and one that runs out of gas bounces after the card was
+  approved ([callback gas](../zone/endpoints.md#callback-gas)).
+
+## Threat scenarios
+
+### 1. A withdrawal's signer directs its return to another account
+
+**What it means.** Someone who can sign a holder's withdrawal, including with a card key scoped to the card
+endpoint, sends its change to an account in another org.
+
+**How it can happen**
+
+```
+Card key withdraws up to its limit to the card endpoint
+    → payment = 1 unit, minNet = 1 unit, recipient encrypted to another cardholder
+    → the program's settlement account receives 1 unit
+    → the Portal credits the rest to the other cardholder, whose org accepts the endpoint
+```
+
+**What limits it today.** The payment can go only to the route's settlement account, and the change only
+back into the same Zone, to an org that accepts deposits from the endpoint. The key's limit and expiry
+bound the total. Once returns are active, the change credits the withdrawal's fallback recipient, which
+the Zone then requires to be the withdrawing account.
+
+**Key insight.** Isolating the funding account restricts where its withdrawals go, not where their returns
+go.
+
+### 2. Another org consumes a program's reference
+
+**What it means.** A payment that was approved cannot settle under its reference, or an integrator reads
+another org's payment as its own.
+
+**How it can happen**
+
+- A callback bounces. Its reference stays unused but is now public in the L1 calldata.
+- A member of another org with a route to the same program settles a one-unit payment with it.
+- A retry under that reference reverts with `AlreadySettled`, and `isSettled` returns true for the
+  original route.
+
+**What limits it today.** Only an org with a registered route to the program can consume its references,
+at the cost of a payment to that program. The original input is bounced, not lost.
+
+**Key insight.** A shared scope stops one authorization from paying twice. It cannot also say which
+route paid; only `Settled` does.
+
+### 3. A callback uses a route or a balance that is not its own
+
+**What it means.** A user names another org's route, forges a callback, or counts tokens already in the
+endpoint as output.
+
+**How it can happen**
+
+- A user signs an instruction with another org's route, or does not disclose their org.
+- A contract calls the endpoint directly, or a token hook reenters it.
+- While the product runs, someone sends the endpoint tokens to replace output a vault did not pay.
+
+**What limits it today.** The endpoint accepts only the messenger, checks the Portal's reported org and
+input token against the route, consumes the reference before it runs the product, and measures every balance
+against the one before the withdrawal arrived. Its receive policy admits only the messenger at rest.
+
+**Key insight.** Every route shares one address, so isolation rests on the disclosed org and on nothing
+remaining between callbacks.
+
+### 4. The operator is careless or compromised
+
+**What it means.** The operator registers a wrong or hostile recovery account, settlement account or vault,
+or retires routes that are in use.
+
+**How it can happen**
+
+- A route goes live with a mistyped recovery account, and failed credits go there.
+- A compromised operator registers a route with its own recovery account and persuades wallets to sign
+  for it.
+- It retires every route, and queued callbacks bounce.
+
+**What limits it today.** Registered routes never change, a signed instruction names one route ID, and
+the operator holds no path to a balance. A card destination must also be authorized by the program. The
+role is a multisig from construction. Its registrations are compared with the approved input before
+launch.
+
+**Key insight.** A new route harms only those who sign for it. Wallets pin reviewed route IDs and never
+take one from an untrusted source.
+
+### 5. A dependency changes under a route
+
+**What it means.** A vault engine, pool oracle or Bridge handler is replaced while instructions that
+trusted the old one are queued.
+
+**How it can happen**
+
+- The vault operator calls `migrateEngine`, the pool owner sets a new oracle, or Bridge's admin replaces
+  "TS" or the delegator.
+- A contract behind an unchanged address is upgraded, which the pins do not see.
+
+**What limits it today.** A changed address reverts the callback, and the input bounces. Behavior changed
+behind the same address is bounded by exact approvals, measured balances, the par price and the signed
+minimum.
+
+**Key insight.** Failing closed protects queued funds at the cost of availability, so upgrades need notice
+and new routes.
+
+### 6. A settled callback's return is not credited
+
+**What it means.** The card was paid or the vault moved, but the Zone cannot credit the return.
+
+**How it can happen**
+
+- The recipient left the org, the org stopped accepting deposits from the endpoint, or the payload cannot
+  be decrypted.
+- The recovery account cannot receive the token, so the refund waits on the Portal.
+
+**What limits it today.** `Settled` links the route, reference and deposit hash, and the route fixes the
+recovery account. The Portal keeps an undelivered refund for that account to claim. Registration refuses
+accounts that can never claim.
+
+**Key insight.** The payment stands. Retrying it pays twice under a new reference, so a failed credit is
+always reconciled, never repeated.
+
+### 7. Returns are activated on a Portal that is not ready
+
+**What it means.** The one-way switch is set while old withdrawals are queued, or on a Portal whose
+`returnToZone` does not match the endpoint's checks.
+
+**How it can happen**
+
+- A withdrawal requested before the fork named another fallback recipient, and its return credits that
+  account.
+- The live function charges a different fee, so the balance check reverts every callback.
+
+**What limits it today.** Only the operator can activate, and only where the function exists. The guide
+requires a canary, and the queue reads that prove the drain.
+
+**Key insight.** A premature switch redirects only withdrawals whose own signer named another recipient. A
+mismatched one is an outage, not a loss, because each input bounces.
+
+## Outside this repository
+
+Check these. This model assumes them and does not verify them.
+
+- The Portal reports the disclosed org of the withdrawal being delivered, and zero otherwise.
+- The Zone checks each return against the recipient org's deposit rules.
+- `returnToZone` credits the fallback recipient of the active withdrawal, and from the same fork the
+  Outbox requires that recipient to be the sender.
+- The pool enforces its oracle's freshness, and its owner admits only reviewed endpoints.
+- Bridge accepts the endpoint as payer, and its governance controls the program's destinations and vaults.
+- The operator's own signers and threshold.
+- Each card key's scope, limit and expiry.
+
+## Keeping this model current
+
+Update this model in the same pull request as the change when you:
+
+- add an endpoint, a product or a field to a route or instruction,
+- change what the operator can call, or who can use a route,
+- change a reference's scope, or how a return is made,
+- add an approval or balance that stays between callbacks,
+- change a control an **Enforced by** or **Enforced at** column cites.
+
+Follow the same steps as the [Zone router model](zone-router.md#keeping-this-model-current).

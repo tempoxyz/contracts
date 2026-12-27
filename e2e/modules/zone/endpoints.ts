@@ -1,16 +1,35 @@
-import { zoneRouterAbi } from '@tempoxyz/contracts/abis'
-import { zeroAddress, isAddressEqual, parseEventLogs, type Hex } from 'viem'
+import { earnEndpointAbi } from '@tempoxyz/contracts/abis'
+import { Network } from 'localnet'
+import {
+  isAddressEqual,
+  parseAbi,
+  parseEventLogs,
+  zeroAddress,
+  zeroHash,
+  type Address,
+  type Hex,
+} from 'viem'
 import { Abis, Addresses } from 'viem/tempo'
 import { waitForWithdrawalProcessed } from '@tempoxyz/contracts/tempo/zone'
-import { encodeInstruction, randomId, withdrawalCalls } from '../../endpoints/interface.js'
-import { withSecondZone } from '../../endpoints/earn.js'
+import {
+  bounceReserve,
+  encodeInstruction,
+  randomId,
+  withdrawalCalls,
+} from '../../endpoints/interface.js'
+import { localFixture, withSecondZone } from '../../endpoints/earn.js'
 import { identity, identityAbi } from '../../endpoints/local.js'
 import type { E2eCase } from '../../harness/case.js'
 import { requireE2eZone, type E2eZoneContext } from '../../harness/context.js'
 import { tokenBalance } from '../../harness/support/funding.js'
 import { withdrawalLogs } from '../../harness/support/withdrawal.js'
-import { write } from '../../harness/support/transactions.js'
 import { redeem } from '../../harness/support/public.js'
+import {
+  minimumPrivateOutput,
+  previewEarnDeposit,
+  previewEarnRedeem,
+} from '../../harness/support/slippage.js'
+import { expectContractRevert, write } from '../../harness/support/transactions.js'
 import { assert, TIMEOUT_MS, ZONE_CASE_AMOUNT } from '../../harness/support/utils.js'
 import {
   fundPrivateInput,
@@ -25,23 +44,64 @@ import {
   receiptBalanceChange,
   assertRouterReceipt,
   callbackBounce,
+  portalDeposit,
+  requireEndpointRefusal,
   waitForCallbackBounce,
+  waitForDepositDelivery,
+  type EndpointRefusal,
 } from './delivery.js'
+import { waitForRecipientRefund } from './refund-settlement.js'
 
-// Submit a well-formed Earn deposit the endpoint must refuse for its org, then require the input
-// to bounce privately. A route admits only its own Portal and disclosed org.
-async function refused(context: E2eZoneContext, id: Hex, amount: bigint, reveal = true) {
+const portalAdminAbi = parseAbi([
+  'function setGateway(address gateway, bool on)',
+  'function setZoneGasRate(uint128 rate)',
+])
+const AMOUNT = 10_000_000n
+
+/** One instruction for the shared Earn endpoint. feeCap defaults to the Portal's current fee. */
+type Terms = {
+  route: Hex
+  token: Address
+  amount: bigint
+  minNet?: bigint
+  feeCap?: bigint
+  expiry?: bigint
+  /** Whether the withdrawal discloses the holder's org, which the endpoint requires. */
+  reveal?: boolean
+}
+
+function conversionPool(context: E2eZoneContext) {
+  const pool = context.funding?.conversionPool
+  assert(!!pool, 'Expected a local conversion pool')
+  return pool
+}
+
+/** The current deposit fee and the bounce-back reserve a private return must also cover. */
+async function returnFees(context: E2eZoneContext) {
+  const address = context.deployment.network.zone.portal
+  const [fee, reserve] = await Promise.all([
+    context.l1Public.readContract({
+      address,
+      abi: Abis.zonePortal,
+      functionName: 'calculateDepositFee',
+    }),
+    bounceReserve(context.l1Public, address),
+  ])
+  return { fee, reserve }
+}
+
+/** Withdraws the holder's private input to the endpoint. The L1 callback is a later outcome. */
+async function request(context: E2eZoneContext, terms: Terms) {
   const { address: to } = context.deployment.endpoints!
-  const { alternate: input } = context.assets
-  const { earnShare } = context.contracts
   const { portal, id: zoneId } = context.deployment.network.zone
+  const { token, amount } = terms
   const owner = context.user.address
   const zone = context.actors.user.zone.submission
   const client = context.l1Public
   const ref = randomId()
   const callbackGas = 3_000_000n
   await fundPrivateFeeBuffer(context)
-  const [fromBlock, zoneFromBlock, fee, feeCap, recipient, before] = await Promise.all([
+  const [fromBlock, zoneFromBlock, fee, fees, recipient, before] = await Promise.all([
     client.getBlockNumber({ cacheTime: 0 }),
     context.zoneProofClient.getBlockNumber(),
     zone.readContract({
@@ -50,78 +110,191 @@ async function refused(context: E2eZoneContext, id: Hex, amount: bigint, reveal 
       functionName: 'calculateWithdrawalFee',
       args: [callbackGas],
     }),
-    client.readContract({
-      address: portal,
-      abi: Abis.zonePortal,
-      functionName: 'calculateDepositFee',
-    }),
+    returnFees(context),
     client.zone.encryptedDeposit.prepareRecipient({
       recipient: owner,
       portalAddress: portal,
       zoneId,
       sender: to,
     }),
-    zoneBalance(context, input),
+    zoneBalance(context, token),
   ])
-  const data = encodeInstruction({ route: id, ref, payment: 0n, feeCap, minNet: 1n }, recipient)
+  const data = encodeInstruction(
+    {
+      route: terms.route,
+      ref,
+      payment: 0n,
+      feeCap: terms.feeCap ?? fees.fee,
+      minNet: terms.minNet ?? 1n,
+      expiry: terms.expiry,
+    },
+    recipient,
+  )
   assert((data.length - 2) / 2 === 544, 'Unexpected withdrawal payload size')
   const receipt = await zone.sendTransactionSync({
     calls: withdrawalCalls(
-      { token: input, to, amount, callbackGas, fallbackRecipient: owner, data },
+      { token, to, amount, callbackGas, fallbackRecipient: owner, data },
       fee,
-      reveal,
+      terms.reveal,
     ),
     gas: 10_000_000n,
     throwOnReceiptRevert: true,
   })
-  const request = sourceWithdrawal(receipt, {
+  const withdrawal = sourceWithdrawal(receipt, {
     sender: owner,
     to,
-    token: input,
+    token,
     amount,
     data,
     gasLimit: callbackGas,
   })
-  const processed = await waitForWithdrawalProcessed(client, {
-    portal,
-    to,
-    senderTag: request.senderTag,
+  return {
+    ...terms,
+    ref,
+    withdrawal,
     fromBlock,
+    zoneFromBlock,
+    /** The holder's balance once this request has left, before any return. */
+    balance: before + receiptBalanceChange(receipt.logs, token, owner),
+  }
+}
+
+type Sent = Awaited<ReturnType<typeof request>>
+
+function processedWithdrawal(context: E2eZoneContext, sent: Sent) {
+  return waitForWithdrawalProcessed(context.l1Public, {
+    portal: context.deployment.network.zone.portal,
+    to: context.deployment.endpoints!.address,
+    senderTag: sent.withdrawal.senderTag,
+    fromBlock: sent.fromBlock,
     pollingInterval: context.pollingInterval,
     timeout: TIMEOUT_MS,
   })
-  const callback = await client.getTransactionReceipt({ hash: processed.transactionHash })
-  const logs = withdrawalLogs(callback.logs, portal, request, processed.args.callbackSuccess)
-  assertRouterReceipt(logs, [input, earnShare], to)
-  const deposits = parseEventLogs({
-    abi: zoneRouterAbi,
-    logs: logs.filter((l) => isAddressEqual(l.address, to)),
-    eventName: 'EarnDeposit',
-    args: { actionId: ref },
-  })
+}
+
+/** Waits for this request's callback, whose outcome must be as expected and leave nothing behind. */
+async function delivered(context: E2eZoneContext, sent: Sent, success: boolean) {
+  const { address: to } = context.deployment.endpoints!
+  const { portal } = context.deployment.network.zone
+  const client = context.l1Public
+  const processed = await processedWithdrawal(context, sent)
   assert(
-    !processed.args.callbackSuccess && deposits.length === 0,
-    'Refused instruction unexpectedly settled',
+    processed.args.callbackSuccess === success,
+    `Expected the endpoint to ${success ? 'settle' : 'refuse'} this instruction`,
   )
-  const hash = callbackBounce(logs, {
-    portal,
-    fallbackNonce: request.fallbackNonce,
-    token: input,
-    amount,
+  const receipt = await client.getTransactionReceipt({ hash: processed.transactionHash })
+  const logs = withdrawalLogs(receipt.logs, portal, sent.withdrawal, success)
+  const { alternate, base } = context.assets
+  assertRouterReceipt(logs, [alternate, base, context.contracts.earnShare], to)
+  const [settlements, used] = await Promise.all([
+    client.getContractEvents({
+      address: to,
+      abi: earnEndpointAbi,
+      eventName: 'Settled',
+      args: { id: sent.route, ref: sent.ref },
+      fromBlock: sent.fromBlock,
+      strict: true,
+    }),
+    client.readContract({
+      address: to,
+      abi: earnEndpointAbi,
+      functionName: 'isSettled',
+      args: [sent.route, sent.ref],
+    }),
+  ])
+  assert(
+    settlements.length === (success ? 1 : 0) && used === success,
+    'Expected one settlement per delivered instruction and none per refusal',
+  )
+  return { hash: processed.transactionHash, logs, settlement: settlements[0] }
+}
+
+/** The endpoint refuses for exactly this reason and the whole input returns privately. */
+async function requireRefusal(context: E2eZoneContext, sent: Sent, error: EndpointRefusal) {
+  const { portal } = context.deployment.network.zone
+  const { token, amount } = sent
+  const { fallbackNonce, senderTag } = sent.withdrawal
+  const { hash, logs } = await delivered(context, sent, false)
+  await requireEndpointRefusal(context.l1Public, {
+    hash,
+    endpoint: context.deployment.endpoints!.address,
+    senderTag,
+    error,
   })
   await waitForCallbackBounce(context, {
-    hash,
-    fallbackNonce: request.fallbackNonce,
-    token: input,
+    hash: callbackBounce(logs, { portal, fallbackNonce, token, amount }),
+    fallbackNonce,
+    token,
     amount,
-    recipient: owner,
-    fromBlock: zoneFromBlock,
+    recipient: context.user.address,
+    fromBlock: sent.zoneFromBlock,
   })
   assert(
-    (await zoneBalance(context, input)) ===
-      before + receiptBalanceChange(receipt.logs, input, owner) + amount,
+    (await zoneBalance(context, token)) === sent.balance + amount,
     'Wrong private bounce balance',
   )
+  context.progress.step('RETURN', `input bounced after ${error}`, hash)
+}
+
+/** The Portal deposit one successful callback queued for `output`. */
+async function requireReturn(context: E2eZoneContext, sent: Sent, output: Address) {
+  const { logs, settlement } = await delivered(context, sent, true)
+  const { input, output: gross, zoneDepositHash } = settlement!.args
+  assert(input === sent.amount, 'Settlement does not consume the withdrawn input')
+  const deposit = portalDeposit(logs, {
+    portal: context.deployment.network.zone.portal,
+    sender: context.deployment.endpoints!.address,
+    token: output,
+    gross,
+    hash: zoneDepositHash,
+  })
+  return { ...deposit, gross, logs }
+}
+
+/** Runs `action` with a changed Portal setting, then restores it. */
+async function withPortal(
+  context: E2eZoneContext,
+  change: PortalCall,
+  restore: PortalCall,
+  action: () => Promise<void>,
+) {
+  await portalCall(context, change)
+  try {
+    await action()
+  } finally {
+    await portalCall(context, restore)
+  }
+}
+type PortalCall =
+  | { functionName: 'setZoneGasRate'; args: readonly [bigint] }
+  | { functionName: 'setGateway'; args: readonly [Address, boolean] }
+
+/** One Portal administrator call, imported by the Zone before it returns. */
+async function portalCall(context: E2eZoneContext, call: PortalCall) {
+  const { portalAdmin, registrar } = localFixture(context).local
+  const receipt = await portalAdmin.writeContractSync({
+    address: context.deployment.network.zone.portal,
+    abi: portalAdminAbi,
+    ...call,
+    throwOnReceiptRevert: true,
+  } as never)
+  await registrar.zone.waitForTempoBlock({
+    tempoBlockNumber: receipt.blockNumber,
+    timeout: TIMEOUT_MS,
+    pollingInterval: context.pollingInterval,
+  })
+}
+
+/** The endpoint's current operator, which alone registers, retires and activates. */
+async function endpointOperator(context: E2eZoneContext) {
+  const { wallet } = localFixture(context).local
+  const operator = await context.l1Public.readContract({
+    address: context.deployment.endpoints!.address,
+    abi: earnEndpointAbi,
+    functionName: 'operator',
+  })
+  assert(isAddressEqual(operator, wallet.account.address), 'Fixture is not the endpoint operator')
+  return wallet
 }
 
 // The second holder uses the same route, input amount and recovery as the first. Only its
@@ -225,10 +398,330 @@ export const endpointCases: readonly E2eCase[] = [
     async run(context) {
       requireE2eZone(context)
       const { operator, user } = context.deployment.endpoints!
-      const amount = 10_000_000n
-      await fundPrivateInput(context, amount)
-      await refused(context, operator.deposit, amount)
-      await refused(context, user.deposit, amount, false)
+      const deposit = { token: context.assets.alternate, amount: AMOUNT }
+      await fundPrivateInput(context, AMOUNT)
+      for (const terms of [
+        { ...deposit, route: operator.deposit },
+        { ...deposit, route: user.deposit, reveal: false },
+      ])
+        await requireRefusal(context, await request(context, terms), 'InvalidSource')
+    },
+  },
+  {
+    id: 'zone-endpoint-retired',
+    description: 'Retire a route after its request leaves the Zone and before L1 delivers it.',
+    environments: ['local'],
+    requiredCapabilities: ['privateRouting'],
+    default: false,
+    launch: false,
+    weight: 6,
+    async run(context) {
+      requireE2eZone(context)
+      const { address } = context.deployment.endpoints!
+      const { local } = localFixture(context)
+      const { pool, customerId } = conversionPool(context)
+      const { alternate: token } = context.assets
+      const { earnShare, earnVault } = context.contracts
+      const operator = await endpointOperator(context)
+      const amount = AMOUNT
+      // Retirement is permanent, so use further versions of the holder's own deposit terms. The Zone
+      // stops while its Portal is paused, so nothing holds the callback back: the operator's
+      // transaction normally lands one L1 block ahead of it. Try again if the callback was first.
+      let route: Hex
+      let sent: Sent
+      for (let attempt = 1; ; attempt += 1) {
+        route = await local.configure('EarnEndpoint', address, 'registerVault', [
+          local.route(1n, token, earnShare, context.user.address),
+          earnVault,
+          pool,
+          customerId,
+          true,
+          randomId(),
+        ])
+        await fundPrivateInput(context, amount)
+        sent = await request(context, { route, token, amount })
+        await operator.writeContractSync({
+          address,
+          abi: earnEndpointAbi,
+          functionName: 'disable',
+          args: [route],
+          gas: 1_000_000n,
+          throwOnReceiptRevert: true,
+        })
+        if (!(await processedWithdrawal(context, sent)).args.callbackSuccess) break
+        assert(attempt < 3, 'The callback always ran before the route was retired')
+      }
+      await requireRefusal(context, sent, 'InvalidRoute')
+      assert(
+        await context.l1Public.readContract({
+          address,
+          abi: earnEndpointAbi,
+          functionName: 'disabled',
+          args: [route],
+        }),
+        'Route is still enabled',
+      )
+    },
+  },
+  {
+    id: 'zone-endpoint-expired',
+    description: 'An instruction that expires between its signature and the L1 callback.',
+    environments: ['local'],
+    requiredCapabilities: ['privateRouting'],
+    default: false,
+    launch: false,
+    weight: 5,
+    async run(context) {
+      requireE2eZone(context)
+      await fundPrivateInput(context, AMOUNT)
+      const { timestamp: expiry } = await context.l1Public.getBlock()
+      const sent = await request(context, {
+        route: context.deployment.endpoints!.user.deposit,
+        token: context.assets.alternate,
+        amount: AMOUNT,
+        expiry,
+      })
+      await requireRefusal(context, sent, 'InvalidInstruction')
+    },
+  },
+  {
+    id: 'zone-endpoint-fee-cap',
+    description: 'A deposit fee that rises above the signed cap before the L1 callback.',
+    environments: ['local'],
+    requiredCapabilities: ['privateRouting'],
+    default: false,
+    launch: false,
+    weight: 5,
+    async run(context) {
+      requireE2eZone(context)
+      await fundPrivateInput(context, AMOUNT)
+      const { fee: feeCap } = await returnFees(context)
+      assert(feeCap === 0n, 'Expected an unpriced Portal')
+      await withPortal(
+        context,
+        { functionName: 'setZoneGasRate', args: [1n] },
+        { functionName: 'setZoneGasRate', args: [0n] },
+        async () => {
+          assert((await returnFees(context)).fee > feeCap, 'Expected a higher deposit fee')
+          const sent = await request(context, {
+            route: context.deployment.endpoints!.user.deposit,
+            token: context.assets.alternate,
+            amount: AMOUNT,
+            feeCap,
+          })
+          await requireRefusal(context, sent, 'IncorrectAmount')
+        },
+      )
+    },
+  },
+  {
+    id: 'zone-endpoint-unconverted',
+    description:
+      'Deposit the vault asset itself through an Earn route without a pool, then redeem.',
+    environments: ['local'],
+    requiredCapabilities: ['privateRouting'],
+    default: false,
+    launch: false,
+    weight: 8,
+    async run(context) {
+      requireE2eZone(context)
+      const { address } = context.deployment.endpoints!
+      const { environment, local } = localFixture(context)
+      const { base: asset } = context.assets
+      const { earnShare, earnVault } = context.contracts
+      const { portal } = context.deployment.network.zone
+      const owner = context.user.address
+      const { pool } = conversionPool(context)
+      const enabled = await context.l1Public.readContract({
+        address: portal,
+        abi: Abis.zonePortal,
+        functionName: 'isTokenEnabled',
+        args: [asset],
+      })
+      if (!enabled) await local.enable(asset)
+      await Network.waitForToken(environment.zone.publicRpcUrl, asset)
+      const route = await local.earn(
+        address,
+        earnVault,
+        zeroAddress,
+        zeroHash,
+        asset,
+        earnShare,
+        1n,
+        owner,
+      )
+      await local.apply([
+        local.policy(1n, owner, [asset], true, false),
+        local.policy(1n, address, [asset]),
+      ])
+      await fundPrivateInput(context, AMOUNT, asset)
+
+      const leg = async (terms: Terms, preview: bigint, output: Address) => {
+        const { fee, reserve } = await returnFees(context)
+        const minNet = minimumPrivateOutput(preview, fee, reserve)
+        const before = await zoneBalance(context, output)
+        const sent = await request(context, { ...terms, minNet })
+        const { hash, netAmount, logs } = await requireReturn(context, sent, output)
+        assert(
+          !logs.some((log) => isAddressEqual(log.address, pool)) &&
+            [asset, context.assets.alternate].every(
+              (token) => receiptBalanceChange(logs, token, pool) === 0n,
+            ),
+          'An unconverted route used the conversion pool',
+        )
+        await waitForDepositDelivery(context, {
+          hash,
+          token: output,
+          sender: address,
+          recipient: owner,
+          amount: netAmount,
+          fromBlock: sent.zoneFromBlock,
+        })
+        assert(
+          netAmount >= minNet && (await zoneBalance(context, output)) === before + netAmount,
+          'Wrong private return',
+        )
+        return netAmount
+      }
+      const shares = await leg(
+        { route: route.deposit, token: asset, amount: AMOUNT },
+        await previewEarnDeposit(context, AMOUNT),
+        earnShare,
+      )
+      await leg(
+        { route: route.redeem, token: earnShare, amount: shares },
+        await previewEarnRedeem(context, shares),
+        asset,
+      )
+    },
+  },
+  {
+    id: 'zone-endpoint-removed-in-flight',
+    description:
+      'Remove the member between request and return. The deposit settles once and goes to recovery.',
+    environments: ['local'],
+    requiredCapabilities: ['privateRouting'],
+    default: false,
+    launch: false,
+    weight: 8,
+    async run(context) {
+      requireE2eZone(context)
+      const { address, user, userRecovery: recovery } = context.deployment.endpoints!
+      const { earnShare: token } = context.contracts
+      const owner = context.user.address
+      const registrar = context.actors.operator.zone.submission
+      await fundPrivateInput(context, AMOUNT)
+      const [sharesBefore, recoveredBefore] = await Promise.all([
+        zoneBalance(context, token),
+        tokenBalance(context, token, recovery),
+      ])
+      const sent = await request(context, {
+        route: user.deposit,
+        token: context.assets.alternate,
+        amount: AMOUNT,
+      })
+      await registrar.writeContractSync({
+        address: identity,
+        abi: identityAbi,
+        functionName: 'removeMember',
+        args: [owner],
+        throwOnReceiptRevert: true,
+      })
+      let refunded: bigint
+      try {
+        // The request carries the org it disclosed, so the callback still settles.
+        const { hash, netAmount } = await requireReturn(context, sent, token)
+        refunded = await waitForRecipientRefund(context, {
+          depositHash: hash,
+          token,
+          sender: address,
+          recipient: recovery,
+          netAmount,
+          zoneFromBlock: sent.zoneFromBlock,
+          l1FromBlock: sent.fromBlock,
+        })
+      } finally {
+        await registrar.writeContractSync({
+          address: identity,
+          abi: identityAbi,
+          functionName: 'addMembers',
+          args: [1n, [owner]],
+          throwOnReceiptRevert: true,
+        })
+      }
+      const [shares, recovered] = await Promise.all([
+        zoneBalance(context, token),
+        tokenBalance(context, token, recovery),
+      ])
+      assert(
+        refunded > 0n && recovered === recoveredBefore + refunded && shares === sharesBefore,
+        'Return did not go to the route recovery account alone',
+      )
+      await delivered(context, sent, true)
+      await redeem(context, { earnShares: refunded, receiver: owner })
+    },
+  },
+  {
+    id: 'zone-endpoint-returns-inactive',
+    description: 'The operator cannot activate direct returns on a Portal without them.',
+    environments: ['local'],
+    requiredCapabilities: ['privateRouting'],
+    default: false,
+    launch: false,
+    async run(context) {
+      requireE2eZone(context)
+      const operator = await endpointOperator(context)
+      const { portal } = context.deployment.network.zone
+      const endpoint = {
+        address: context.deployment.endpoints!.address,
+        abi: earnEndpointAbi,
+        args: [portal],
+      } as const
+      const activate = { ...endpoint, functionName: 'activateReturns' } as const
+      await expectContractRevert(
+        () => operator.simulateContract(activate),
+        'Activated returns this Portal does not have',
+        { abi: earnEndpointAbi, errorName: 'ReturnsUnavailable' },
+      )
+      const receipt = await operator.writeContractSync({ ...activate, gas: 1_000_000n })
+      assert(
+        receipt.status === 'reverted' &&
+          !(await context.l1Public.readContract({ ...endpoint, functionName: 'returnsActive' })),
+        'Returns are active on a Portal without them',
+      )
+    },
+  },
+  {
+    id: 'zone-endpoint-rollback',
+    description: 'Deposit and redeem through the single-Zone router beside the shared endpoint.',
+    environments: ['local'],
+    requiredCapabilities: ['privateRouting'],
+    default: false,
+    launch: false,
+    weight: 8,
+    async run(context) {
+      requireE2eZone(context)
+      const { local } = localFixture(context)
+      const { earnRouter, earnShare } = context.contracts
+      const tokens = [context.assets.alternate, earnShare]
+      const allow = (on: boolean) => local.apply([local.policy(1n, earnRouter, tokens, on, on)])
+      const { endpoints: _, ...deployment } = context.deployment
+      const previous: E2eZoneContext = { ...context, deployment }
+      await withPortal(
+        context,
+        { functionName: 'setGateway', args: [earnRouter, true] },
+        { functionName: 'setGateway', args: [earnRouter, false] },
+        async () => {
+          await allow(true)
+          try {
+            const { earnShares } = await zoneDeposit(previous, { amount: ZONE_CASE_AMOUNT })
+            const { outputAmount } = await zoneRedeem(previous, { earnShares })
+            assert(outputAmount > 0n, 'Router redemption returned no assets')
+          } finally {
+            await allow(false)
+          }
+        },
+      )
     },
   },
   {

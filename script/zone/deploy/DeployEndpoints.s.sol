@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
+import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { Script, console2 } from "forge-std/Script.sol";
+import { VmSafe } from "forge-std/Vm.sol";
 
 import { IEarnVault } from "../../../src/interfaces/earn/IEarnVault.sol";
-import { IPropAMMVenue } from "../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
+import { IPropAMMPriceOracle, IPropAMMVenue } from "../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
 import { Route } from "../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { BridgeCardEndpoint } from "../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
 import { IBridgeSpenderFactory } from "../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
 import { EarnEndpoint } from "../../../src/zone/endpoints/EarnEndpoint.sol";
+import { VaultEndpoint } from "../../../src/zone/endpoints/VaultEndpoint.sol";
 import { ZoneEndpoint } from "../../../src/zone/endpoints/ZoneEndpoint.sol";
 
-/// @notice Deploys the shared Earn endpoint and, with a Bridge spender factory, the card endpoint; registers
-///         their first routes as the deployer; then nominates the operator, which accepts with acceptOperator.
+/// @notice Deploys the shared Earn endpoint and, with a Bridge spender factory, the card endpoint, both operated
+///         by `operator` from construction. A deployer that is the operator also registers the routes. Otherwise
+///         nothing is registered: `run` tries each registration as the operator against the live state, undoes it,
+///         and returns the exact calldata for the operator to submit, in order.
+///         `run` reads DEPLOYER_PRIVATE_KEY and writes the output file only with `--broadcast`. Forge runs it
+///         before anything confirms, so run `verify` against the chain once every route is registered.
 ///         docs/zone/endpoints.md#deployment is the runbook.
 contract DeployEndpointsScript is Script {
     /// @notice EarnEndpoint.registerVault's arguments. A zero pool means no conversion.
@@ -39,7 +46,7 @@ contract DeployEndpointsScript is Script {
 
     struct Input {
         uint256 expectedChainId;
-        /// @dev The multisig that takes over. It must call acceptOperator on each endpoint.
+        /// @dev Operates both endpoints from construction. Routes are registered here only if it is the deployer.
         address operator;
         /// @dev Zero deploys no card endpoint.
         IBridgeSpenderFactory spenderFactory;
@@ -48,6 +55,7 @@ contract DeployEndpointsScript is Script {
         string outputPath;
     }
 
+    /// @dev Route IDs follow the input order. They are known before the operator registers them.
     struct Output {
         EarnEndpoint earn;
         BridgeCardEndpoint cards;
@@ -55,78 +63,238 @@ contract DeployEndpointsScript is Script {
         bytes32[] cardRoutes;
     }
 
+    /// @notice Calls the operator still has to submit: `earn` to the Earn endpoint, `cards` to the card endpoint.
+    struct Registrations {
+        bytes[] earn;
+        bytes[] cards;
+    }
+
     error BindingFailed();
+    error CustomerWithoutPool(uint256 card);
     error NoOperator();
+    error OperatorMismatch(address endpoint, address operator, address pendingOperator);
+    error RouteMismatch(address endpoint, bytes32 id);
     error UnexpectedChain(uint256 actual, uint256 expected);
 
-    function run(Input calldata input) external returns (Output memory out) {
-        if (block.chainid != input.expectedChainId) revert UnexpectedChain(block.chainid, input.expectedChainId);
-        if (input.operator == address(0)) revert NoOperator();
+    /// @return out The endpoints and every route's ID.
+    /// @return pending The operator's remaining calls. Empty when the deployer is the operator.
+    function run(Input calldata input) external returns (Output memory out, Registrations memory pending) {
+        _checkInput(input);
         uint256 key = vm.envUint("DEPLOYER_PRIVATE_KEY");
-        address deployer = vm.addr(key);
-        bool cards = address(input.spenderFactory) != address(0);
-        if (!cards && input.cards.length != 0) revert BindingFailed();
+        bool direct = input.operator == vm.addr(key);
+        Registrations memory calls = _registrations(input);
 
         vm.startBroadcast(key);
-        out.earn = new EarnEndpoint(deployer);
-        out.earnRoutes = new bytes32[](input.earn.length);
+        out.earn = new EarnEndpoint(input.operator);
+        if (address(input.spenderFactory) != address(0)) {
+            out.cards = new BridgeCardEndpoint(input.operator, input.spenderFactory);
+        }
+        if (direct) {
+            _register(out, calls);
+            vm.stopBroadcast();
+            _verify(input, out);
+        } else {
+            vm.stopBroadcast();
+            uint256 deployed = vm.snapshotState();
+            vm.startPrank(input.operator);
+            _register(out, calls);
+            vm.stopPrank();
+            _verify(input, out);
+            if (!vm.revertToStateAndDelete(deployed)) revert BindingFailed();
+            pending = calls;
+        }
+
+        _log(out, pending);
+        if (_broadcasting()) _write(out, pending, input.outputPath);
+        else console2.log("dry run: the output file is written only with --broadcast");
+    }
+
+    /// @notice Checks the chain's endpoints and routes against the approved input. Sends nothing and needs no key.
+    /// @param out What `run` wrote to the output file.
+    function verify(Input calldata input, Output calldata out) external view {
+        _checkInput(input);
+        _verify(input, out);
+        console2.log("verified", out.earnRoutes.length + out.cardRoutes.length, "routes");
+    }
+
+    function _checkInput(Input calldata input) private view {
+        if (block.chainid != input.expectedChainId) revert UnexpectedChain(block.chainid, input.expectedChainId);
+        if (input.operator == address(0)) revert NoOperator();
+        if (address(input.spenderFactory) == address(0) && input.cards.length != 0) revert BindingFailed();
+        for (uint256 n; n < input.cards.length; ++n) {
+            if (address(input.cards[n].pool) == address(0) && input.cards[n].customerId != 0) {
+                revert CustomerWithoutPool(n);
+            }
+        }
+    }
+
+    function _registrations(Input calldata input) private pure returns (Registrations memory calls) {
+        calls.earn = new bytes[](input.earn.length);
         for (uint256 n; n < input.earn.length; ++n) {
             EarnRoute calldata e = input.earn[n];
-            out.earnRoutes[n] = out.earn.registerVault(e.route, e.vault, e.pool, e.customerId, e.deposit, e.version);
+            calls.earn[n] = abi.encodeCall(
+                EarnEndpoint.registerVault, (e.route, e.vault, e.pool, e.customerId, e.deposit, e.version)
+            );
         }
-        out.cardRoutes = new bytes32[](input.cards.length);
-        if (cards) {
-            out.cards = new BridgeCardEndpoint(deployer, input.spenderFactory);
-            for (uint256 n; n < input.cards.length; ++n) {
-                out.cardRoutes[n] = _registerCard(out.cards, input.cards[n]);
+        calls.cards = new bytes[](input.cards.length);
+        for (uint256 n; n < input.cards.length; ++n) {
+            CardRoute calldata c = input.cards[n];
+            calls.cards[n] = address(c.pool) == address(0)
+                ? abi.encodeCall(
+                    BridgeCardEndpoint.registerProgram,
+                    (c.route, c.programId, c.destination, c.token, c.vault, c.version)
+                )
+                : abi.encodeCall(
+                    BridgeCardEndpoint.registerConvertedProgram,
+                    (c.route, c.programId, c.destination, c.token, c.vault, c.pool, c.customerId, c.version)
+                );
+        }
+    }
+
+    function _register(Output memory out, Registrations memory calls) private {
+        out.earnRoutes = _submit(address(out.earn), calls.earn);
+        out.cardRoutes = _submit(address(out.cards), calls.cards);
+    }
+
+    function _submit(address endpoint, bytes[] memory calls) private returns (bytes32[] memory ids) {
+        ids = new bytes32[](calls.length);
+        for (uint256 n; n < calls.length; ++n) {
+            (bool ok, bytes memory result) = endpoint.call(calls[n]);
+            if (!ok) {
+                assembly ("memory-safe") {
+                    revert(add(result, 0x20), mload(result))
+                }
             }
+            ids[n] = abi.decode(result, (bytes32));
         }
-        if (input.operator != deployer) {
-            out.earn.transferOperator(input.operator);
-            if (cards) out.cards.transferOperator(input.operator);
-        }
-        vm.stopBroadcast();
-
-        _check(out.earn, deployer, input.operator);
-        for (uint256 n; n < input.earn.length; ++n) {
-            _checkRoute(out.earn, out.earnRoutes[n], input.earn[n].route);
-        }
-        if (cards) {
-            _check(out.cards, deployer, input.operator);
-            if (out.cards.factory() != input.spenderFactory) revert BindingFailed();
-            for (uint256 n; n < input.cards.length; ++n) {
-                _checkRoute(out.cards, out.cardRoutes[n], input.cards[n].route);
-            }
-        }
-        _write(out, input.outputPath);
     }
 
-    function _registerCard(BridgeCardEndpoint endpoint, CardRoute calldata c) private returns (bytes32) {
-        if (address(c.pool) == address(0)) {
-            return endpoint.registerProgram(c.route, c.programId, c.destination, c.token, c.vault, c.version);
-        }
-        return endpoint.registerConvertedProgram(
-            c.route, c.programId, c.destination, c.token, c.vault, c.pool, c.customerId, c.version
-        );
-    }
-
-    function _check(ZoneEndpoint endpoint, address deployer, address operator) private view {
-        address pending = operator == deployer ? address(0) : operator;
-        if (endpoint.operator() != deployer || endpoint.pendingOperator() != pending) revert BindingFailed();
-    }
-
-    function _checkRoute(ZoneEndpoint endpoint, bytes32 id, Route calldata expected) private view {
-        if (endpoint.disabled(id) || keccak256(abi.encode(endpoint.route(id))) != keccak256(abi.encode(expected))) {
+    function _verify(Input calldata input, Output memory out) private view {
+        _checkOperator(out.earn, input.operator);
+        if (out.earnRoutes.length != input.earn.length || out.cardRoutes.length != input.cards.length) {
             revert BindingFailed();
         }
+        for (uint256 n; n < input.earn.length; ++n) {
+            EarnRoute calldata e = input.earn[n];
+            EarnEndpoint.Position memory p =
+                EarnEndpoint.Position(_vault(e.vault), _conversion(e.pool, e.customerId), e.deposit);
+            bytes32 id = out.earnRoutes[n];
+            _checkRoute(out.earn, id, e.route, abi.encode(p), abi.encode(out.earn.position(id)), e.version);
+            _checkCustomer(out.earn, id, e.route, p.conversion);
+        }
+        if (address(input.spenderFactory) == address(0)) {
+            if (address(out.cards) != address(0)) revert BindingFailed();
+            return;
+        }
+        _checkOperator(out.cards, input.operator);
+        if (out.cards.factory() != input.spenderFactory) revert BindingFailed();
+        for (uint256 n; n < input.cards.length; ++n) {
+            CardRoute calldata c = input.cards[n];
+            BridgeCardEndpoint.Program memory p = _program(input.spenderFactory, c);
+            bytes32 id = out.cardRoutes[n];
+            _checkRoute(out.cards, id, c.route, abi.encode(p), abi.encode(out.cards.program(id)), c.version);
+            _checkCustomer(out.cards, id, c.route, p.conversion);
+        }
     }
 
-    function _write(Output memory out, string calldata path) private {
-        vm.serializeBytes32("deployment", "zoneEarnEndpointRoutes", out.earnRoutes);
-        vm.serializeBytes32("deployment", "zoneCardEndpointRoutes", out.cardRoutes);
-        vm.serializeAddress("deployment", "zoneCardEndpoint", address(out.cards));
-        vm.writeJson(vm.serializeAddress("deployment", "zoneEarnEndpoint", address(out.earn)), path, ".latestOutputs");
+    function _checkOperator(ZoneEndpoint endpoint, address expected) private view {
+        address operator = endpoint.operator();
+        address pending = endpoint.pendingOperator();
+        if (operator != expected || pending != address(0)) {
+            revert OperatorMismatch(address(endpoint), operator, pending);
+        }
+    }
+
+    /// @dev The ID also commits to the version, which the endpoint does not store.
+    function _checkRoute(
+        ZoneEndpoint endpoint,
+        bytes32 id,
+        Route calldata expected,
+        bytes memory binding,
+        bytes memory registered,
+        bytes32 version
+    ) private view {
+        if (
+            id != keccak256(abi.encode(block.chainid, endpoint, expected, keccak256(binding), version))
+                || keccak256(abi.encode(endpoint.route(id))) != keccak256(abi.encode(expected))
+                || keccak256(registered) != keccak256(binding) || endpoint.disabled(id)
+        ) revert RouteMismatch(address(endpoint), id);
+    }
+
+    function _checkCustomer(
+        VaultEndpoint endpoint,
+        bytes32 id,
+        Route calldata r,
+        VaultEndpoint.Conversion memory conversion
+    ) private view {
+        if (address(conversion.pool) == address(0)) return;
+        if (
+            endpoint.customerOwner(address(conversion.pool), conversion.customerId)
+                != keccak256(abi.encode(r.portal, r.org))
+        ) revert RouteMismatch(address(endpoint), id);
+    }
+
+    function _vault(IEarnVault vault) private view returns (VaultEndpoint.Vault memory v) {
+        if (address(vault) != address(0)) v = VaultEndpoint.Vault(vault, vault.asset(), vault.engine());
+    }
+
+    function _conversion(IPropAMMVenue pool, bytes32 customerId)
+        private
+        view
+        returns (VaultEndpoint.Conversion memory c)
+    {
+        if (address(pool) == address(0)) return c;
+        address oracle = pool.oracle();
+        c = VaultEndpoint.Conversion(pool, customerId, oracle, 10 ** uint256(IPropAMMPriceOracle(oracle).decimals()));
+    }
+
+    function _program(IBridgeSpenderFactory factory, CardRoute calldata c)
+        private
+        view
+        returns (BridgeCardEndpoint.Program memory p)
+    {
+        p.spenderId = c.programId;
+        p.destination = c.destination;
+        p.token = c.token;
+        p.clone = factory.getSpenderAddress(c.programId);
+        p.handler = factory.getSpenderHandlerWithCheckedPermissions("TS", p.clone);
+        p.delegator = IBeacon(address(factory)).implementation();
+        p.vault = _vault(c.vault);
+        p.conversion = _conversion(c.pool, c.customerId);
+    }
+
+    function _log(Output memory out, Registrations memory pending) private pure {
         console2.log("ZONE_EARN_ENDPOINT_ADDRESS", address(out.earn));
+        _logCalls(address(out.earn), pending.earn);
+        if (address(out.cards) == address(0)) return;
         console2.log("ZONE_CARD_ENDPOINT_ADDRESS", address(out.cards));
+        _logCalls(address(out.cards), pending.cards);
+    }
+
+    function _logCalls(address endpoint, bytes[] memory calls) private pure {
+        for (uint256 n; n < calls.length; ++n) {
+            console2.log("operator call to", endpoint);
+            console2.logBytes(calls[n]);
+        }
+    }
+
+    /// @dev The registration keys hold calldata for the endpoint beside them, and exist only while the operator
+    ///      has calls to submit. The card keys exist only with a card endpoint.
+    function _write(Output memory out, Registrations memory pending, string calldata path) private {
+        string memory key = "zone-endpoints";
+        if (address(out.cards) != address(0)) {
+            vm.serializeAddress(key, "zoneCardEndpoint", address(out.cards));
+            vm.serializeBytes32(key, "zoneCardEndpointRoutes", out.cardRoutes);
+            if (pending.cards.length != 0) {
+                vm.serializeBytes(key, "zoneCardEndpointRegistrations", pending.cards);
+            }
+        }
+        if (pending.earn.length != 0) vm.serializeBytes(key, "zoneEarnEndpointRegistrations", pending.earn);
+        vm.serializeBytes32(key, "zoneEarnEndpointRoutes", out.earnRoutes);
+        vm.writeJson(vm.serializeAddress(key, "zoneEarnEndpoint", address(out.earn)), path, ".latestOutputs");
+    }
+
+    function _broadcasting() internal view virtual returns (bool) {
+        return vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume);
     }
 }

@@ -3,7 +3,8 @@ name: Zones Compatibility
 on:
   workflow_dispatch:
   # Tempo builds this repository's contracts without tests or scripts (`forge build --skip test
-  # --skip script`), then runs its Earn Zone integration against the Earn and demo artifacts.
+  # --skip script`), then runs its Earn Zone integration against the Earn and demo artifacts. The Zone
+  # endpoints are built beside them and checked against the Portal Tempo builds from its main branch.
   push:
     branches: [main]
     paths:
@@ -12,6 +13,7 @@ on:
       - 'foundry.*'
       - 'solar*'
       - 'scripts/solidity-deps.sh'
+      - 'localnet/fixtures/t15-runtime.json'
       - '.github/workflows/zones-compatibility.yml'
       - '.github/actions/publish-remediation-event/**'
 
@@ -104,6 +106,27 @@ jobs:
           test -s crates/zones/contracts/out/DemoParPool.sol/DemoParPool.json
           test -s crates/zones/contracts/out/SingleZoneEarnRouter.sol/SingleZoneEarnRouter.json
 
+      # Tempo's script leaves src/zone and src/spend out of its artifacts, so build the endpoints here.
+      - name: Build Zone endpoints and check their Portal calls
+        working-directory: contracts
+        env:
+          ENDPOINTS: ${{ runner.temp }}/zone-endpoints
+          PORTAL: ${{ github.workspace }}/tempo/crates/zones/contracts/out/ZonePortal.sol/ZonePortal.json
+        run: |
+          forge build --no-cache --no-lint --out "$ENDPOINTS" \
+            src/zone/endpoints src/spend/providers/bridge/BridgeCardEndpoint.sol
+          test -s "$ENDPOINTS/EarnEndpoint.sol/EarnEndpoint.json"
+          test -s "$ENDPOINTS/BridgeCardEndpoint.sol/BridgeCardEndpoint.json"
+          # returnToZone is the one call no Portal has yet; activateReturns probes for it.
+          missing=$(jq -rn --slurpfile endpoint "$ENDPOINTS/ZoneEndpoint.sol/IOrgPortal.json" \
+            --slurpfile portal "$PORTAL" '
+              $endpoint[0].methodIdentifiers | del(.["returnToZone(address,uint128)"]) | to_entries[]
+              | select($portal[0].methodIdentifiers[.key] != .value) | .key')
+          if [[ -n "$missing" ]]; then
+            echo "::error::Tempo's ZonePortal lacks functions the Zone endpoints call: ${missing//$'\n'/, }"
+            exit 1
+          fi
+
       - name: Run Earn Zone integration
         id: integration
         working-directory: tempo
@@ -114,9 +137,58 @@ jobs:
             --test it \
             -E 'test(/^earn_zone_e2e::/)'
 
+  # The T15 E2E lanes run pinned images. Once a network activates T15, its Zone contracts are the
+  # released runtime, and the pins must match them.
+  t15-runtime:
+    name: T15 runtime pins
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: localnet/fixtures
+
+      - name: Compare the pinned runtimes with the released ones
+        run: |
+          set -euo pipefail
+          rpc() {
+            curl -sS --fail --retry 3 --max-time 30 "$1" -H 'content-type: application/json' \
+              -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$2\",\"params\":$3}" | jq -ce '.result'
+          }
+          status=0
+          for network in moderato=https://rpc.moderato.tempo.xyz mainnet=https://rpc.tempo.xyz; do
+            name=${network%%=*} url=${network#*=}
+            active=$(rpc "$url" tempo_forkSchedule '[]' | jq -re '.active')
+            # Later forks replace the Portal again, so only a chain on T15 itself is comparable.
+            if [[ "$active" != T15 ]]; then
+              echo "::notice::$name runs $active, not T15; nothing to compare"
+              continue
+            fi
+            for contract in Portal=0x5AD1 Messenger=0x5A4d Verifier=0x5A56; do
+              key=${contract%%=*} address="${contract#*=}$(printf '0%.0s' {1..36})"
+              pinned=$(jq -re --arg key "$key" '.sha256[$key]' localnet/fixtures/t15-runtime.json)
+              code=$(rpc "$url" eth_getCode "[\"$address\",\"latest\"]" | jq -r .)
+              live=$(xxd -r -p <<< "${code#0x}" | sha256sum | cut -d ' ' -f 1)
+              if [[ "$live" == "$pinned" ]]; then
+                echo "$name $key matches $pinned"
+              else
+                echo "::error file=localnet/fixtures/t15-runtime.json::$name runs $key $live, not the pinned $pinned; re-pin both T15 images and rerun the T15 E2E lanes"
+                status=1
+              fi
+            done
+          done
+          exit "$status"
+
   publish-remediation-event:
     name: Publish remediation event
-    needs: zones-compatibility
+    needs: [zones-compatibility, t15-runtime]
     # Only main has merged code to remediate; a dispatched branch run must not alert.
     if: ${{ failure() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest

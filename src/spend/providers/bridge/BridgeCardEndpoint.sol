@@ -2,10 +2,12 @@
 pragma solidity ^0.8.36;
 
 import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
+import { ERC165Checker } from "@openzeppelin/contracts/utils/introspection/ERC165Checker.sol";
 import { LibClone } from "solady/utils/LibClone.sol";
 import { StdPrecompiles } from "tempo-std/StdPrecompiles.sol";
 import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 
+import { IEarnEngineExactWithdraw } from "../../../interfaces/earn/engines/IEarnEngineExactWithdraw.sol";
 import { IEarnVault } from "../../../interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../../interfaces/external/propamm/IPropAMMVenue.sol";
 import { Instruction, Route } from "../../../interfaces/zone/IZoneEndpoint.sol";
@@ -101,6 +103,12 @@ contract BridgeCardEndpoint is VaultEndpoint {
         ) {
             revert InvalidRoute();
         }
+        // Every share-funded payment withdraws an exact amount, which not every engine supports. The route pins
+        // the engine, so checking once is enough.
+        if (
+            address(p.vault.target) != address(0)
+                && !ERC165Checker.supportsInterface(p.vault.engine, type(IEarnEngineExactWithdraw).interfaceId)
+        ) revert InvalidRoute();
         _checkProgram(p, r.input);
         id = _install(r, keccak256(abi.encode(p)), version);
         _programs[id] = p;
@@ -125,7 +133,8 @@ contract BridgeCardEndpoint is VaultEndpoint {
         }
     }
 
-    /// @dev An authorization stays consumed across funding modes, route versions, orgs and Portals.
+    /// @dev An authorization stays consumed across funding modes, route versions, orgs and Portals. Any org with
+    ///      a route to the program can use a reference, so isSettled is true for routes that never paid it.
     function _scope(bytes32 id) internal view override returns (bytes32) {
         return _programs[id].spenderId;
     }
