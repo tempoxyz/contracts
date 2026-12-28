@@ -899,7 +899,8 @@ contract EarnVault is IEarnVault {
     /// @notice Permissionlessly recognizes pre-transferred engine shares as a reward for current holders.
     /// @dev Raw engine shares are otherwise quarantined: they do not affect active backing, fees, deposits,
     ///      or exits. Absorption is subject to the same pause, capacity, and reward-rate limits as
-    ///      an asset contribution.
+    ///      an asset contribution. While fees are on it also needs a fresh fee valuation, so accrued growth is
+    ///      charged before the surplus enters.
     /// @custom:ensures !old(depositsPaused) && engineShares_ != 0
     /// @custom:ensures _openRedeemRequestCount == old(_openRedeemRequestCount) && engine == old(engine)
     /// @custom:ensures feeCheckpoints == old(feeCheckpoints) + 2
@@ -908,6 +909,7 @@ contract EarnVault is IEarnVault {
     function absorbEngineShareSurplus(uint256 engineShares_) external override nonReentrant {
         if (depositsPaused) revert DepositsPaused();
         if (engineShares_ == 0) revert ZeroAmount();
+        if (feesActiveCached) _requireFreshFeeValuation();
 
         // As in {contribute}, the checkpoint's supply is zero exactly when the supply before it was, and its raw
         // read still holds.
@@ -2179,7 +2181,8 @@ contract EarnVault is IEarnVault {
     }
 
     /// @dev Moves `assets` from the caller into the engine and measures the engine-share increase; the caller records it.
-    ///      An engine with {IEarnEngineHeldDeposit} receives the assets straight from the caller.
+    ///      An engine with {IEarnEngineHeldDeposit} receives the assets straight from the caller; any other must
+    ///      pull all of them from the vault.
     function _depositToEngine(uint256 assets, uint256 rawSharesBefore)
         internal
         returns (uint256 receivedEngineShares, uint256 rawSharesAfter)
@@ -2194,9 +2197,12 @@ contract EarnVault is IEarnVault {
             if (IERC20Like(asset_).balanceOf(engine_) != engineHeld + assets) revert InsufficientOutput();
             reportedEngineShares = IEarnEngineHeldDeposit(engine_).depositHeld(assets);
         } else {
-            _safeTransferFrom(asset, msg.sender, address(this), assets);
+            address asset_ = asset;
+            uint256 vaultHeld = IERC20Like(asset_).balanceOf(address(this));
+            _safeTransferFrom(asset_, msg.sender, address(this), assets);
             _approveEngine(engine_, assets);
             reportedEngineShares = IEarnEngine(engine_).deposit(assets);
+            if (IERC20Like(asset_).balanceOf(address(this)) != vaultHeld) revert InsufficientOutput();
         }
         rawSharesAfter = rawEngineShares();
         if (rawSharesAfter <= rawSharesBefore) revert InsufficientOutput();

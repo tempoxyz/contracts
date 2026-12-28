@@ -28,7 +28,7 @@ does not create a claim.
 
 ## Accrual checkpoints
 
-The vault checkpoints before principal enters or exits. With fresh valuation, it charges accrual that has reached the fee threshold; growth below that threshold can carry across the action. A stale fee valuation mints nothing and does not by itself block entry or exit.
+The vault checkpoints before principal enters or exits. With fresh valuation, it charges accrual that has reached the fee threshold; growth below that threshold can carry across the action. A stale fee valuation mints nothing and does not by itself block entry or exit; absorbing surplus engine shares with fees on does need a fresh one.
 [Vault tests](../../../test/earn/core/EarnVaultFees.t.sol) exercise checkpoint timing, dilution, configuration changes and exits;
 [the E2E case](../../../e2e/modules/fees/pending.ts) compares pending previews with what the checkpoint actually mints.
 

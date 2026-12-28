@@ -19,7 +19,7 @@ import {
 } from "../../../src/interfaces/earn/EarnFeeTypes.sol";
 import { IEarnFees } from "../../../src/interfaces/earn/IEarnFees.sol";
 import { DistributorConfig, DistributorFeeUpdate } from "../../../src/interfaces/earn/EarnVaultTypes.sol";
-import { CoreMockEngine, FaultyMockToken } from "../helpers/EarnVaultMocks.sol";
+import { CoreMockEngine, FaultyMockToken, earnVaultTestNoFees } from "../helpers/EarnVaultMocks.sol";
 import { EarnVaultTestDeployer } from "../helpers/EarnVaultTestDeployer.sol";
 
 contract EarnVaultFeesTest is Test {
@@ -100,6 +100,43 @@ contract EarnVaultFeesTest is Test {
         assertEq(earnVault.totalAssets(), 200 ether);
         assertEq(earnVault.surplusEngineShares(), 0);
         assertGt(fees.claimableEarnShares(fixedRecipient), 0);
+    }
+
+    /// @notice With fees on, surplus waits for a fresh valuation, so the absorbed value is charged when it lands.
+    function testAbsorbingSurplusWithFeesOnRequiresAFreshValuation() public {
+        CoreMockEngine e = _deployCoreEngine(true);
+        _deposit(user, 100e6);
+        e.mintShares(address(earnVault), 20e6);
+
+        e.setFeeValuation(true, false);
+        vm.expectRevert(EarnVault.FeeValuationStale.selector);
+        earnVault.absorbEngineShareSurplus(20e6);
+        assertEq(earnVault.surplusEngineShares(), 20e6);
+
+        e.setFeeValuation(true, true);
+        earnVault.absorbEngineShareSurplus(20e6);
+        assertEq(earnVault.surplusEngineShares(), 0);
+        assertEq(earnVault.totalAssets(), 120e6);
+        // 10% of the 20e6 gain, priced at the pre-fee value less the fee: 2e6 * 100e6 / 118e6.
+        assertEq(fees.claimableEarnShares(fixedRecipient), 1_694_915);
+    }
+
+    function testAbsorbingSurplusWithFeesOffIgnoresValuationFreshness() public {
+        asset = new FaultyMockToken("Asset", "AST", 6);
+        share = new FaultyMockToken("Earn Share", "EARN", 6);
+        CoreMockEngine e = new CoreMockEngine(asset, 6);
+        e.setFeeValuation(true, true);
+        earnVault = EarnVaultTestDeployer.deploy(address(e), address(share), address(this), earnVaultTestNoFees());
+        asset.mint(user, 100e6);
+        _deposit(user, 100e6);
+        e.mintShares(address(earnVault), 20e6);
+        uint256 supply = share.totalSupply();
+
+        e.setFeeValuation(true, false);
+        earnVault.absorbEngineShareSurplus(20e6);
+        assertEq(earnVault.surplusEngineShares(), 0);
+        assertEq(earnVault.totalAssets(), 120e6);
+        assertEq(share.totalSupply(), supply);
     }
 
     function testHigherPrecisionEngineSharesAreNormalizedForFeeAccrual() public {

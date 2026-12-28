@@ -71,6 +71,25 @@ describe('profile bundles', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+
+  test('resumes pending state only with the key of its recorded deployer', () => {
+    const root = mkdtempSync(join(tmpdir(), 'earn-profile-bundle-'))
+    try {
+      mkdirSync(join(root, 'bundle-test'))
+      const path = join(root, 'bundle-test', 'profile.json')
+      writeFileSync(path, JSON.stringify(profile))
+      const original = { DEPLOYER_PRIVATE_KEY: `0x${'1'.repeat(64)}` }
+      const resolved = loadEarnProfileForEnvironment(path, original)
+      savePendingDeployment(path, resolved, loadPendingDeployment(path, resolved))
+
+      expect(loadEarnProfileForEnvironment(path, original)).toEqual(resolved)
+      expect(() =>
+        loadEarnProfileForEnvironment(path, { DEPLOYER_PRIVATE_KEY: `0x${'2'.repeat(64)}` }),
+      ).toThrow(`was started by deployer ${resolved.deployer}`)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
 
 // Customer profiles live in a private deployments repository that pins Earn as a submodule, so the
