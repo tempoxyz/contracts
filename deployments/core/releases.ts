@@ -110,8 +110,8 @@ export const bridgeSpenderFactories: Readonly<Record<HostedEnvironmentId, Addres
  * a network has one; there the release deploys no endpoint.
  */
 export const zoneEndpointOperators: Readonly<Record<HostedEnvironmentId, Address | null>> = {
-  moderato: null,
-  mainnet: null,
+  moderato: getAddress('0x5FEDB95CDB5C512Fe93baf4D4F8c1b77f7767401'),
+  mainnet: getAddress('0xc46a0C9a0B778dfDB33cAB24A9C730152fef1C0b'),
 }
 
 /** The registry entry of the hosted network on a chain ID. */
