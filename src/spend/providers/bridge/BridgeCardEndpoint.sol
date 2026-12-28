@@ -143,6 +143,8 @@ contract BridgeCardEndpoint is VaultEndpoint {
         (bool ok, bytes memory data) = handler.staticcall(abi.encodeWithSignature("FACTORY()"));
         if (!ok || data.length != 32) return address(0);
         uint256 word = abi.decode(data, (uint256));
+        // casting to 'uint160' is safe because the upper 96 bits are checked to be zero
+        // forge-lint: disable-next-line(unsafe-typecast)
         return word >> 160 == 0 ? address(uint160(word)) : address(0);
     }
 
