@@ -89,7 +89,10 @@ contract BridgeCardEndpoint is VaultEndpoint {
         address token,
         bytes32 version
     ) private returns (bytes32 id) {
-        if (r.input != r.output || !StdPrecompiles.TIP20_FACTORY.isTIP20(token) || !_literalRecipient(destination)) revert InvalidRoute();
+        if (
+            programId == bytes32(0) || r.input != r.output || !StdPrecompiles.TIP20_FACTORY.isTIP20(token)
+                || !_literalRecipient(destination)
+        ) revert InvalidRoute();
 
         p.spenderId = programId;
         p.token = token;
@@ -103,6 +106,9 @@ contract BridgeCardEndpoint is VaultEndpoint {
         ) {
             revert InvalidRoute();
         }
+        // TS predicts the payer's clone from its own factory, so a handler built for another factory pays no
+        // program here. The route pins the handler, so checking once is enough.
+        if (_handlerFactory(p.handler) != address(factory)) revert InvalidRoute();
         // Every share-funded payment withdraws an exact amount, which not every engine supports. The route pins
         // the engine, so checking once is enough.
         if (
@@ -131,6 +137,13 @@ contract BridgeCardEndpoint is VaultEndpoint {
                 );
             if (!ok || !abi.decode(abi.decode(data, (bytes)), (bool))) revert InvalidRoute();
         }
+    }
+
+    function _handlerFactory(address handler) private view returns (address) {
+        (bool ok, bytes memory data) = handler.staticcall(abi.encodeWithSignature("FACTORY()"));
+        if (!ok || data.length != 32) return address(0);
+        uint256 word = abi.decode(data, (uint256));
+        return word >> 160 == 0 ? address(uint160(word)) : address(0);
     }
 
     /// @dev An authorization stays consumed across funding modes, route versions, orgs and Portals. Any org with

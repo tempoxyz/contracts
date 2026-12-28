@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
+import { ISpenderHandler } from "bridge-spender/src/ISpenderHandler.sol";
+import { IFactory } from "bridge-spender/src/lib/IFactory.sol";
 import { Vm } from "forge-std/Vm.sol";
 import { ITIP20, ITIP20Token } from "tempo-std/interfaces/ITIP20.sol";
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { IZoneEndpoint, Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
 import { Spend } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpender.sol";
 import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
+import { SpenderTempoSpend } from "../../../../src/spend/providers/bridge/SpenderTempoSpend.sol";
 import { IBridgeSpenderFactory } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
 import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
 import { EndpointFixture, PayWithRebate } from "./EndpointFixture.sol";
@@ -101,6 +104,27 @@ contract BridgeCardEndpointTest is EndpointFixture {
         cards.registerProgram(r, aliasId, settlement, address(usd), none, 0);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         cards.registerProgram(r, SPENDER_ID, settlement, address(usd), IEarnVault(address(earnVault)), 0);
+        // Program zero would share its references with every unregistered route ID.
+        vm.prank(bridgeManager);
+        bridgeFactory.createSpender(bytes32(0), targets);
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        cards.registerProgram(r, bytes32(0), settlement, address(usd), none, 0);
+    }
+
+    function test_noHandlerBuiltForAnotherFactory() public {
+        Route memory r = _route(first, address(usd), address(usd));
+        IEarnVault none = IEarnVault(address(0));
+        SpenderTempoSpend other = new SpenderTempoSpend(IFactory(makeAddr("other factory")));
+        vm.prank(bridgeAdmin);
+        bridgeFactory.setSpenderHandler(PREFIX_TEMPO_SPEND, ISpenderHandler(address(other)));
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        cards.registerProgram(r, SPENDER_ID, settlement, address(usd), none, 0);
+        // A handler without the getter is refused too.
+        address noGetter = address(new PayFromStock());
+        vm.prank(bridgeAdmin);
+        bridgeFactory.setSpenderHandler(PREFIX_TEMPO_SPEND, ISpenderHandler(noGetter));
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        cards.registerProgram(r, SPENDER_ID, settlement, address(usd), none, 0);
     }
 
     function test_routeMustMatchTheInputAndTheReferenceIsUsedOnce() public {
