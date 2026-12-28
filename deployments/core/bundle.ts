@@ -114,6 +114,14 @@ export function loadEarnProfileForEnvironment(
   ) {
     throw new Error(`Pending deployment ${pendingPath} does not use the current factory release`)
   }
+  // A configured key must be the one that started the pending deployment; reads may omit it.
+  if (identityPath === pendingPath && envPrivateKey(environment, 'DEPLOYER_PRIVATE_KEY')) {
+    const deployer = deploymentAccount(environment)
+    if (deployer !== recorded!.deployer)
+      throw new Error(
+        `Pending deployment ${pendingPath} was started by deployer ${recorded!.deployer}, but DEPLOYER_PRIVATE_KEY is for ${deployer}`,
+      )
+  }
   const profile = loadEarnProfile(profilePath, {
     deployer: recorded?.deployer ?? deploymentAccount(environment),
     factories: recorded?.factories ?? resolveEarnFactoryRelease(preliminary.chainId),

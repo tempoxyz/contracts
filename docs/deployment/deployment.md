@@ -38,7 +38,8 @@ the profile (the repository root for this repository's own;
 neither supplies a value it needs:
 
 - `DEPLOYER_PRIVATE_KEY`, to establish a fresh deterministic deployment identity; read-only
-  `plan` and `status` use the identity in `deployment.json` or `deployment.pending.json` without a key;
+  `plan` and `status` use the identity in `deployment.json` or `deployment.pending.json` without a key,
+  and `deploy` refuses to resume a `deployment.pending.json` that another key started;
 - `TEMPO_RPC_URL` (or `--rpc-url`), for `deploy`, `verify`, and `deposit`.
 
 `verify` and `deposit --broadcast` of a Zone profile also need `TEMPO_API_KEY` or `ZONE_RPC_URL` unless `--skip-zone` is

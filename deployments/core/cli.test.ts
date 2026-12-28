@@ -81,7 +81,12 @@ describe('earn CLI', () => {
   })
 })
 
-test.each(['plan', 'status'])('%s reads a pending deployment without a signer', async (command) => {
+test.each([
+  ['plan', 'without a signer', ''],
+  ['status', 'without a signer', ''],
+  ['plan', 'under another key', `0x${'2'.repeat(64)}`],
+  ['status', 'under another key', `0x${'2'.repeat(64)}`],
+])('%s reads a pending deployment %s', async (command, _signer, key) => {
   const root = mkdtempSync(join(tmpdir(), 'signer-free-cli-'))
   try {
     const folder = join(root, 'profiles', 'pending-cli')
@@ -101,7 +106,7 @@ test.each(['plan', 'status'])('%s reads a pending deployment without a signer', 
       DEPLOYER_PRIVATE_KEY: `0x${'1'.repeat(64)}`,
     })
     savePendingDeployment(path, profile, loadPendingDeployment(path, profile))
-    vi.stubEnv('DEPLOYER_PRIVATE_KEY', '')
+    vi.stubEnv('DEPLOYER_PRIVATE_KEY', key)
     vi.stubEnv('TEMPO_RPC_URL', '')
     const output = { log: vi.fn(), warn: vi.fn() }
     await main([command, path, '--json'], output, '/')
