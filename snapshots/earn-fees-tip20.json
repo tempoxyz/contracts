@@ -1,9 +1,9 @@
 {
   "claim.all": "318559",
-  "deposit.large-pool.one-second-yield": "163702",
-  "deposit.steady": "163246",
-  "deposit.yield": "466389",
-  "deposit.yield.after-claims": "466389",
+  "deposit.large-pool.one-second-yield": "163699",
+  "deposit.steady": "163243",
+  "deposit.yield": "466386",
+  "deposit.yield.after-claims": "466386",
   "redeem.steady": "152172",
   "redeem.yield": "457315"
 }

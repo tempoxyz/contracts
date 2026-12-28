@@ -13,6 +13,7 @@ import {
     CoreMockEngine,
     CoreMockToken,
     CoreReentrantDepositEngine,
+    MockRateEngine,
     earnVaultTestNoFees
 } from "../helpers/EarnVaultMocks.sol";
 import { EarnVaultTestDeployer } from "../helpers/EarnVaultTestDeployer.sol";
@@ -300,6 +301,39 @@ contract EarnVaultTest is Test {
         assertEq(core.engineShares(), 100 ether);
         assertEq(core.surplusEngineShares(), 1 ether);
         assertEq(core.previewRedeem(1 ether), 100 ether);
+    }
+
+    /// @notice A deposit or contribution reverts unless the engine takes every asset the caller paid in; assets the
+    ///         EarnVault already held neither mask a partial pull nor block a full one.
+    function testDepositAndContributeRequireTheEngineToTakeTheFullAmount() public {
+        MockRateEngine rateEngine = new MockRateEngine(asset, 1 ether);
+        share = new CoreMockToken("Share", "SH", 18);
+        core = EarnVaultTestDeployer.deploy(address(rateEngine), address(share), operator, earnVaultTestNoFees());
+        rateEngine.initializeEarnVault(address(core));
+        asset.mint(address(core), 5 ether);
+
+        vm.startPrank(user);
+        asset.approve(address(core), type(uint256).max);
+
+        rateEngine.setDepositPullOverride(20 ether);
+        vm.expectRevert(EarnVault.InsufficientOutput.selector);
+        core.deposit(40 ether, user, 1);
+
+        rateEngine.setDepositPullOverride(0);
+        assertEq(core.deposit(40 ether, user, 40 ether), 40 ether);
+
+        rateEngine.setDepositPullOverride(20 ether);
+        vm.expectRevert(EarnVault.InsufficientOutput.selector);
+        core.contribute(40 ether);
+
+        rateEngine.setDepositPullOverride(0);
+        assertEq(core.contribute(40 ether), 40 ether);
+        vm.stopPrank();
+
+        assertEq(asset.balanceOf(user), 20 ether);
+        assertEq(asset.balanceOf(address(core)), 5 ether);
+        assertEq(core.engineShares(), 80 ether);
+        assertTrue(core.isAccountingAligned());
     }
 
     function testDepositRejectsRecapitalizingUnbackedExistingSupply() public {

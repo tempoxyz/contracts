@@ -81,9 +81,9 @@ export async function main(
       ...(command === 'plan' || command === 'status' || options.rpcUrl ? [] : ['TEMPO_RPC_URL']),
     ],
   )
-  const profile = environment.DEPLOYER_PRIVATE_KEY
-    ? loadEarnProfileForEnvironment(profilePath, environment, trustedIdentity)
-    : loadEarnProfileForRead(profilePath, trustedIdentity)
+  const profile = recorded
+    ? loadEarnProfileForRead(profilePath, trustedIdentity)
+    : loadEarnProfileForEnvironment(profilePath, environment, trustedIdentity)
 
   if (command === 'plan') {
     const configuredRpc = rpcConfiguration('TEMPO', environment)
