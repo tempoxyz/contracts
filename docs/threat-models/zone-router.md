@@ -13,7 +13,8 @@ endpoints.
 - `src/zone/ZoneRouter.sol` (ops 0 Deposit, 1 Redeem and 2 Spend), `src/zone/ZoneRouterFactory.sol`
 - `src/zone/spenders/**`, `src/interfaces/zone/**` except `src/interfaces/zone/IZoneEndpoint.sol`
 - `src/earn/router/SingleZoneEarnRouter.sol`, which runs ops 0 and 1 with the same callback layout
-- `script/zone/**` except `script/zone/deploy/DeployEndpoints.s.sol`,
+- `script/zone/**` except `script/zone/deploy/DeployEndpoints.s.sol` and
+  `script/zone/deploy/DeployEndpointRelease.s.sol`,
   `deployments/modules/zone-router/**`, `deployments/modules/earn/zone-router/**`
 - `vendor/tempo-zones/**`, as code the covered contracts trust, not as code this model checks
 

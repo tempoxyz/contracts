@@ -198,6 +198,8 @@ contract BridgeCardEndpoint is VaultEndpoint {
                 || _balance(p.vault.asset) != beforeAsset + i.payment
         ) revert IncorrectAmount();
         _convert(p.conversion, p.vault.asset, p.token, i.payment, i.ref);
+        // The vault's engine and the pool ran their code since the first check, so check the pins again.
+        _checkProgram(p, share);
         _pay(p, p.token, i, i.payment, false);
     }
 

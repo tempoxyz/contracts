@@ -18,14 +18,15 @@ import {
   type Hex,
 } from 'viem'
 import { Addresses } from 'viem/tempo'
-import { describe, expect, test, vi } from 'vitest'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
 
 import {
   deployBridgeCardsScriptAbi,
+  deployEndpointReleaseScriptAbi,
   deployFactoryReleaseScriptAbi,
   deployRouterReleaseScriptAbi,
 } from '../abis/index.js'
-import { hostedEnvironments } from '../chain/tempo.js'
+import { hostedEnvironments, type HostedEnvironmentId } from '../chain/tempo.js'
 import {
   archiveReleaseBroadcast,
   confirmReleaseCreations,
@@ -44,10 +45,11 @@ import {
   releaseSalt,
   updateReleaseRegistry,
   type ReleaseDependencies,
+  type ReleaseKind,
   type ReleaseRun,
   type PredictedContract,
 } from './release.js'
-import { bridgeSpenderFactories } from './releases.js'
+import { bridgeSpenderFactories, zoneEndpointOperators } from './releases.js'
 
 const address = (suffix: string) => getAddress(`0x${suffix.padStart(40, '0')}`)
 const bytecode = (contract: string) =>
@@ -61,6 +63,12 @@ const create2 = (initCode: Hex) =>
     salt: releaseSalt,
     bytecode: initCode,
   })
+
+/** Each test declares the Zone endpoint operators it needs, whatever releases.ts does. */
+const operators = zoneEndpointOperators as Record<HostedEnvironmentId, Address | null>
+beforeEach(() => {
+  Object.assign(operators, { mainnet: null, moderato: null })
+})
 
 /** Forge's broadcast of CREATE2 creations: the deployer call's input is the salt, then the init code. */
 function broadcastFile(created: readonly PredictedContract[], status = '0x1') {
@@ -118,7 +126,8 @@ describe('planRelease', () => {
   })
 
   test('every release names its own registry entry, without parameters', () => {
-    for (const kind of releaseKinds.filter((kind) => kind !== 'tempoSpend')) {
+    const parameterized = ['tempoSpend', 'zoneEarnEndpoint', 'zoneCardEndpoint']
+    for (const kind of releaseKinds.filter((kind) => !parameterized.includes(kind))) {
       expect(planRelease(kind, 4217)).toMatchObject({
         kind,
         parameters: {},
@@ -199,6 +208,66 @@ describe('planRelease', () => {
     expect(planRelease('tempoSpend', 42431).parameters).toEqual({
       factory: bridgeSpenderFactories.moderato,
     })
+  })
+
+  test("the Zone endpoints are operated by the network's declared operator from construction", () => {
+    const operator = address('a11ce')
+    const factory = bridgeSpenderFactories.moderato!
+    operators.moderato = operator
+    const earn = planRelease('zoneEarnEndpoint', 42431)
+    expect(earn).toMatchObject({
+      script: 'script/zone/deploy/DeployEndpointRelease.s.sol:DeployEndpointReleaseScript',
+      parameters: { operator },
+      registryKey: 'zoneEarnEndpoint',
+    })
+    expect(
+      decodeFunctionData({ abi: deployEndpointReleaseScriptAbi, data: earn.calldata }),
+    ).toEqual({ functionName: 'zoneEarnEndpoint', args: [42431n, operator] })
+    const earnArgs = encodeAbiParameters(parseAbiParameters('address'), [operator])
+    expect(predictRelease(earn, bytecode)).toMatchObject([
+      {
+        name: 'EarnEndpoint',
+        constructorArgs: earnArgs,
+        address: create2(
+          concatHex([bytecode('src/zone/endpoints/EarnEndpoint.sol:EarnEndpoint'), earnArgs]),
+        ),
+      },
+    ])
+
+    const card = planRelease('zoneCardEndpoint', 42431)
+    expect(card).toMatchObject({
+      script: earn.script,
+      parameters: { operator, factory },
+      registryKey: 'zoneCardEndpoint',
+    })
+    expect(
+      decodeFunctionData({ abi: deployEndpointReleaseScriptAbi, data: card.calldata }),
+    ).toEqual({ functionName: 'zoneCardEndpoint', args: [42431n, operator, factory] })
+    const cardContract = 'src/spend/providers/bridge/BridgeCardEndpoint.sol:BridgeCardEndpoint'
+    const cardArgs = encodeAbiParameters(parseAbiParameters('address, address'), [
+      operator,
+      factory,
+    ])
+    expect(predictRelease(card, bytecode)).toMatchObject([
+      {
+        name: 'BridgeCardEndpoint',
+        constructorArgs: cardArgs,
+        address: create2(concatHex([bytecode(cardContract), cardArgs])),
+      },
+    ])
+  })
+
+  test("the Zone endpoints need the network's declared operator, the card endpoint its SpenderFactory too", () => {
+    for (const kind of ['zoneEarnEndpoint', 'zoneCardEndpoint'])
+      for (const chainId of [4217, 42431, 1337])
+        expect(() => planRelease(kind, chainId)).toThrow(
+          `No Zone endpoint operator is declared for chain ${chainId} (zoneEndpointOperators in deployments/core/releases.ts)`,
+        )
+    operators.mainnet = address('a11ce')
+    expect(planRelease('zoneEarnEndpoint', 4217).parameters).toEqual({ operator: address('a11ce') })
+    expect(() => planRelease('zoneCardEndpoint', 4217)).toThrow(
+      'No Bridge SpenderFactory is declared for chain 4217',
+    )
   })
 })
 
@@ -522,10 +591,21 @@ describe('redactRpcCredentials', () => {
 describe('network releases', () => {
   test('a network takes every shared contract in order, the card releases only with a Bridge SpenderFactory', () => {
     const shared = ['core', 'rewards', 'erc4626Engine', 'zoneRouterFactory', 'sendSpender']
-    expect(releaseKinds).toEqual([...shared, 'cardFactory', 'tempoSpend'])
-    expect(networkReleaseKinds('moderato')).toEqual([...shared, 'cardFactory', 'tempoSpend'])
+    const cards = ['cardFactory', 'tempoSpend']
+    expect(releaseKinds).toEqual([...shared, ...cards, 'zoneEarnEndpoint', 'zoneCardEndpoint'])
+    expect(networkReleaseKinds('moderato')).toEqual([...shared, ...cards])
     expect(networkReleaseKinds('mainnet')).toEqual(shared)
     expect(() => networkReleaseKinds('devnet')).toThrow('Unknown hosted network devnet')
+  })
+
+  test('a network that declares their operator also takes the Zone endpoints, the card endpoint only with a Bridge SpenderFactory', () => {
+    Object.assign(operators, { mainnet: address('a11ce'), moderato: address('a11ce') })
+    expect(networkReleaseKinds('moderato')).toEqual(releaseKinds)
+    expect(networkReleaseKinds('mainnet')).toEqual(
+      releaseKinds.filter(
+        (kind) => !['cardFactory', 'tempoSpend', 'zoneCardEndpoint'].includes(kind),
+      ),
+    )
   })
 })
 
@@ -543,10 +623,7 @@ describe('release CLI', () => {
 })
 
 describe('registry updates', () => {
-  const release = (
-    network: 'mainnet' | 'moderato',
-    kind: 'core' | 'erc4626Engine' | 'zoneRouterFactory' | 'sendSpender',
-  ) => {
+  const release = (network: 'mainnet' | 'moderato', kind: Exclude<ReleaseKind, 'tempoSpend'>) => {
     const chainId = hostedEnvironments[network].chainId
     const plan = planRelease(kind, chainId)
     const contracts = predictRelease(plan, bytecode).map(
@@ -556,6 +633,7 @@ describe('registry updates', () => {
       network,
       chainId,
       kind,
+      ...(Object.keys(plan.parameters).length > 0 ? { parameters: plan.parameters } : {}),
       broadcast: true,
       contracts,
       registry: { [plan.registryKey]: contracts.at(-1)!.address },
@@ -604,6 +682,28 @@ describe('registry updates', () => {
       ['zoneRouterFactory', factory!.address],
       ['sendSpender', spender!.address],
     ])
+  })
+
+  test('records each Zone endpoint on its own, only for the operator the network declares', () => {
+    operators.moderato = address('a11ce')
+    const endpoints = run('moderato', {
+      releases: [release('moderato', 'zoneEarnEndpoint'), release('moderato', 'zoneCardEndpoint')],
+    })
+    const [earn, card] = endpoints.releases.map(({ contracts }) => contracts[0]!.address)
+    const { updates, skipped } = registry([endpoints])
+    expect(updates.map((update) => [update.key, update.address])).toEqual([
+      ['zoneEarnEndpoint', earn],
+      ['zoneCardEndpoint', card],
+    ])
+    expect(skipped).toEqual([])
+    const source = readFileSync(new URL('./releases.ts', import.meta.url), 'utf8')
+    expect(updateReleaseRegistry(source, updates)).toContain(
+      `    zoneEarnEndpoint: getAddress('${earn}'),\n    zoneCardEndpoint: getAddress('${card}'),`,
+    )
+    operators.moderato = address('b0b')
+    expect(() => registry([endpoints])).toThrow(
+      'releases.0.parameters do not match the zoneEarnEndpoint release',
+    )
   })
 
   test('records the router factory only together with the releases bound to it', () => {

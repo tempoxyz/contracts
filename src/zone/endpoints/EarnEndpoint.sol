@@ -75,15 +75,17 @@ contract EarnEndpoint is VaultEndpoint {
         Position memory p = _positions[i.route];
         Vault memory v = p.vault;
         address share = p.deposit ? r.output : r.input;
-        _checkVault(v, share);
         bool convert = address(p.conversion.pool) != address(0);
         uint256 base = convert ? _balance(v.asset) : 0;
         if (p.deposit) {
             if (convert) _convert(p.conversion, r.input, v.asset, amount, i.ref);
+            // After the pool's code has run, right before the vault is called.
+            _checkVault(v, share);
             _approve(v.asset, address(v.target), amount);
             out = v.target.deposit(amount, address(this), i.minNet);
             _spent(v.asset, address(v.target));
         } else {
+            _checkVault(v, share);
             // The settlement check enforces minNet plus the fee. Conversion is at par, so this is a floor.
             _approve(share, address(v.target), amount);
             out = v.target.redeem(amount, address(this), i.minNet);

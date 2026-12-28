@@ -137,7 +137,7 @@ with margin:
 | -------------------------- | ------------ | ------- | ------------------ |
 | Card, stablecoin           | 0.94 – 1.20M | 1.5M    | 2                  |
 | Card, from Earn            | 1.31 – 1.58M | 2.1M    | 2                  |
-| Card, from Earn converted  | 2.15M        | 2.9M    | 2                  |
+| Card, from Earn converted  | 2.16M        | 2.9M    | 2                  |
 | Earn deposit, converted    | 2.08M        | 2.8M    | 2                  |
 | Earn redemption, converted | 1.82M        | 2.4M    | 2                  |
 
@@ -207,11 +207,20 @@ change.
 
 ## Deployment
 
-[DeployEndpointsScript](../../script/zone/deploy/DeployEndpoints.s.sol) deploys one `EarnEndpoint` and,
-given Bridge's spender factory, one `BridgeCardEndpoint`. The operator multisig is the constructor
-operator of both, so the deployer never holds the role. The script then registers nothing itself: it
-tries each registration as the operator against the live state and outputs the calldata for the
-multisig. Only a deployer that is also the operator, as on a local chain, registers directly.
+On a hosted network the [Deploy workflow](../deployment/deployment.md#deploying-the-hosted-stack-from-ci)
+creates one `EarnEndpoint` and one `BridgeCardEndpoint` at their
+[release](../deployment/deployment.md#releases) addresses, once the network's operator is declared in
+`zoneEndpointOperators` ([`releases.ts`](../../deployments/core/releases.ts)). The card endpoint also needs
+the network's `bridgeSpenderFactories` entry. The operator multisig is the constructor operator of both,
+so the deployer never holds the role, and the workflow registers no route. That takes three steps, after
+the [prerequisites](#before-the-script): [`plan`](#plan-the-routes) outputs the calldata, the multisig
+submits it, and [`verify`](#after-the-script) checks the chain. `plan`, `verify` and `run`, which
+[deploys another pair](#deploy-another-pair), are the entry points of
+[DeployEndpointsScript](../../script/zone/deploy/DeployEndpoints.s.sol).
+
+The operator is part of a release address. Changing the declaration, or an endpoint's build, releases a new
+endpoint without routes, and the old one keeps its own. So after a [handover](#enabling-a-route), change the
+declaration only together with a new build.
 
 ### Before the script
 
@@ -236,16 +245,34 @@ others**, so read them back: a route registers without them and its callbacks bo
 The Bridge calls are those of steps [1](../spend/bridge/deploy.md#1-deploy-the-handler-once) and
 [3](../spend/bridge/deploy.md#3-turn-it-on-for-a-program) of its deployment, which write their calldata.
 
-### Run the script
+### Plan the routes
 
-Encode the typed input with `deployEndpointsScriptAbi` from `@tempoxyz/contracts/abis`. Its
-`outputPath` must be in an existing directory that `foundry.toml` lets scripts write, such as
-`reports/`. Use Forge
-1.10.1, which CI uses for T15: the version this repository pins cannot select `tempo:T15`. Set
-`FOUNDRY_HARDFORK` to the chain's active fork. Dry-run without `--broadcast` first, which writes no file.
+Encode the typed input with `deployEndpointsScriptAbi` from `@tempoxyz/contracts/abis`: the endpoints'
+operator and spender factory, and the first routes. `plan` takes it with the network's `zoneEarnEndpoint` and
+`zoneCardEndpoint` from the release registry (zero without a card endpoint) and does not use its
+`outputPath`. It tries each registration as the operator against the live state, sends nothing and needs no
+key. Use Forge 1.10.1, which CI uses for T15: the version this repository pins cannot select `tempo:T15`.
+Set `FOUNDRY_HARDFORK` to the chain's active fork.
 
 ```sh
 export FOUNDRY_PROFILE=deploy FOUNDRY_HARDFORK=tempo:T15
+CALLDATA=0x... # encodeFunctionData({ abi: deployEndpointsScriptAbi, functionName: 'plan', args: [input, earn, cards] })
+forge script script/zone/deploy/DeployEndpoints.s.sol:DeployEndpointsScript \
+  --sig "$CALLDATA" --network tempo --rpc-url "$TEMPO_RPC_URL"
+```
+
+It returns `out`, the endpoints and the route IDs in input order, which `verify` takes, and `pending`, the
+multisig's calldata for each endpoint. Keep both, then go to [After the script](#after-the-script).
+
+### Deploy another pair
+
+`run` deploys a new pair away from the release addresses and plans its routes in the same step. Use it
+on a local chain or for a [canary](#activating-returns), not for the pair the workflow releases. Only a
+deployer that is also the operator, as on a local chain, registers the routes directly. Its
+`outputPath` must be in an existing directory that `foundry.toml` lets scripts write, such as
+`reports/`. Dry-run without `--broadcast` first, which writes no file.
+
+```sh
 CALLDATA=0x... # encodeFunctionData({ abi: deployEndpointsScriptAbi, functionName: 'run', args: [input] })
 DEPLOYER_PRIVATE_KEY=... forge script script/zone/deploy/DeployEndpoints.s.sol:DeployEndpointsScript \
   --sig "$CALLDATA" --network tempo --rpc-url "$TEMPO_RPC_URL" --broadcast --slow
@@ -284,8 +311,8 @@ its own `outputPath`.
 
 ### After the script
 
-1. **Register.** The multisig sends each `zoneEarnEndpointRegistrations` entry to `zoneEarnEndpoint`
-   and each `zoneCardEndpointRegistrations` entry to `zoneCardEndpoint`, in order.
+1. **Register.** The multisig sends each Earn registration to the Earn endpoint and each card
+   registration to the card endpoint, in order.
 2. **Verify.** Run the script's `verify` with the same input and the recorded output. It sends nothing
    and needs no key. It reads the operator, each route with its vault, conversion and program, each
    customer binding, each vault's share token and `disabled` from the chain, and reverts on the first
@@ -347,7 +374,9 @@ A later route on the same endpoints follows the same order: its prerequisites, t
 registration, `verify`, then its own admissions and a small payment. Do not use `run`, which deploys a
 new pair.
 
-Run the script's `plan` first, with an input that lists only the routes to add and the existing endpoints. It tries the registrations as the operator, sends nothing, and returns the multisig's calldata and the output that `verify` takes. Run it after any dependency change, because registration reads live values. A route still registered under the same ID reverts, so leave unaffected routes out.
+Run [`plan`](#plan-the-routes) first, with an input that lists only the routes to add and the existing
+endpoints. Run it after any dependency change, because registration reads live values. A route still
+registered under the same ID reverts, so leave unaffected routes out.
 
 Give `verify` that same input and the output `plan` returned, which names the existing endpoints and
 the IDs the multisig approved. Do not take the IDs from `Configured`: a dependency that changed between
@@ -362,8 +391,8 @@ probe proves only that `returnToZone` exists: if the live function charged anoth
 hash, every callback on that Portal would bounce until the routes moved to new endpoints. So prove it on
 a canary first.
 
-1. **Canary.** Run the script again, with another output file, for a second pair of endpoints with the
-   same operator. Register routes on the same Portal and org with a small `maxInput`, and repeat the
+1. **Canary.** [Deploy another pair](#deploy-another-pair) of endpoints with the same operator, with
+   its own output file. Register routes on the same Portal and org with a small `maxInput`, and repeat the
    prerequisites, admissions and Bridge's acceptance above. The `T15 runtime pins` do not cover the
    upgraded Portal. No withdrawal to the canary predates the upgrade. The multisig calls
    `activateReturns(portal)` on the canary endpoints only. Then run a deposit, a redemption and a card

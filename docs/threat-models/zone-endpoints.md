@@ -10,7 +10,7 @@ program behind a card route, and the [Zone router model](zone-router.md) owns th
 
 - `src/zone/endpoints/**`, `src/interfaces/zone/IZoneEndpoint.sol`
 - `src/spend/providers/bridge/BridgeCardEndpoint.sol`
-- `script/zone/deploy/DeployEndpoints.s.sol`
+- `script/zone/deploy/DeployEndpointRelease.s.sol`, `script/zone/deploy/DeployEndpoints.s.sol`
 
 ## Problem
 
@@ -76,13 +76,14 @@ alerts on endpoint events.
 
 ## Components
 
-| Component               | Role in this model                                                                                                   | Code                                                                                                                            |
-| :---------------------- | :------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------ |
-| `ZoneEndpoint`          | Authenticates callbacks, consumes references, returns output, holds routes and the operator role. In both endpoints. | `src/zone/endpoints/ZoneEndpoint.sol`: `onWithdrawalReceived`, `_settle`, `_install`, `disable`, `activateReturns`              |
-| `VaultEndpoint`         | Pins a vault and a par conversion, and binds each pool customer to one org. In both endpoints.                       | `src/zone/endpoints/VaultEndpoint.sol`: `_checkVault`, `_convert`, `_bindCustomer`                                              |
-| `EarnEndpoint`          | Deposits into or redeems from the route's vault.                                                                     | `src/zone/endpoints/EarnEndpoint.sol`: `registerVault`, `_execute`                                                              |
-| `BridgeCardEndpoint`    | Pays the route's settlement account through the program's clone, as its payer.                                       | `src/spend/providers/bridge/BridgeCardEndpoint.sol`: `registerProgram`, `registerConvertedProgram`, `_checkProgram`, `_execute` |
-| `DeployEndpointsScript` | Deploys with the operator set, outputs its registration calldata, and compares the chain with the input.             | `script/zone/deploy/DeployEndpoints.s.sol`: `run`, `verify`                                                                     |
+| Component                     | Role in this model                                                                                                                        | Code                                                                                                                            |
+| :---------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------ |
+| `ZoneEndpoint`                | Authenticates callbacks, consumes references, returns output, holds routes and the operator role. In both endpoints.                      | `src/zone/endpoints/ZoneEndpoint.sol`: `onWithdrawalReceived`, `_settle`, `_install`, `disable`, `activateReturns`              |
+| `VaultEndpoint`               | Pins a vault and a par conversion, and binds each pool customer to one org. In both endpoints.                                            | `src/zone/endpoints/VaultEndpoint.sol`: `_checkVault`, `_convert`, `_bindCustomer`                                              |
+| `EarnEndpoint`                | Deposits into or redeems from the route's vault.                                                                                          | `src/zone/endpoints/EarnEndpoint.sol`: `registerVault`, `_execute`                                                              |
+| `BridgeCardEndpoint`          | Pays the route's settlement account through the program's clone, as its payer.                                                            | `src/spend/providers/bridge/BridgeCardEndpoint.sol`: `registerProgram`, `registerConvertedProgram`, `_checkProgram`, `_execute` |
+| `DeployEndpointReleaseScript` | Creates each hosted endpoint at its release address with the operator set, and checks its operator and factory.                           | `script/zone/deploy/DeployEndpointRelease.s.sol`: `zoneEarnEndpoint`, `zoneCardEndpoint`                                        |
+| `DeployEndpointsScript`       | Outputs the operator's registration calldata, and compares the chain with the input. Off the release, also deploys with the operator set. | `script/zone/deploy/DeployEndpoints.s.sol`: `plan`, `verify`, `run`                                                             |
 
 ## Actors
 

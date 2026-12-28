@@ -23,7 +23,8 @@ import { ZoneEndpoint } from "../../../src/zone/endpoints/ZoneEndpoint.sol";
 ///         and returns the exact calldata for the operator to submit, in order.
 ///         `run` reads DEPLOYER_PRIVATE_KEY and writes the output file only with `--broadcast`. Forge runs it
 ///         before anything confirms, so run `verify` against the chain once every route is registered.
-///         `plan` tries more routes on existing endpoints the same way.
+///         `plan` tries routes on existing endpoints the same way. Hosted networks release their endpoints
+///         (DeployEndpointReleaseScript) and register routes only through `plan` and `verify`.
 ///         docs/zone/endpoints.md#deployment is the runbook.
 contract DeployEndpointsScript is Script {
     /// @notice EarnEndpoint.registerVault's arguments. A zero pool means no conversion.

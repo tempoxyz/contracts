@@ -4,6 +4,7 @@ pragma solidity ^0.8.36;
 import { ISpenderHandler } from "bridge-spender/src/ISpenderHandler.sol";
 import { SpenderFactory } from "bridge-spender/src/SpenderFactory.sol";
 import { IFactory } from "bridge-spender/src/lib/IFactory.sol";
+import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 
 import { Simple4626Vault } from "../../../../src/demo/Simple4626Vault.sol";
 import { EarnFactory } from "../../../../src/earn/core/EarnFactory.sol";
@@ -25,6 +26,37 @@ import { SpenderTempoSpend } from "../../../../src/spend/providers/bridge/Spende
 import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
 import { MockUpshiftShareToken, MockUpshiftVault } from "../../../earn/helpers/UpshiftEngineMocks.sol";
 import { DirectPoolFixture, IDirectPoolAdmin, ParOracle } from "./DirectPoolFixture.sol";
+
+/// @dev Fills at par, then calls back the test, which plays a dependency owner acting during the fill.
+contract CallbackPool {
+    address public immutable baseToken;
+    address public immutable quoteToken;
+    address public immutable oracle = address(this);
+    uint8 public constant decimals = 8;
+    EndpointDependenciesTest private immutable _test;
+
+    constructor(address base, address quote) {
+        (baseToken, quoteToken, _test) = (base, quote, EndpointDependenciesTest(msg.sender));
+    }
+
+    function swapExactInput(
+        bool sell,
+        uint256 amount,
+        uint256,
+        address to,
+        bytes32,
+        bytes32,
+        uint256,
+        uint256,
+        uint256,
+        uint256
+    ) external returns (uint256) {
+        require(ITIP20(sell ? baseToken : quoteToken).transferFrom(msg.sender, address(this), amount));
+        require(ITIP20(sell ? quoteToken : baseToken).transfer(to, amount));
+        _test.duringFill();
+        return amount;
+    }
+}
 
 /// @dev Routes pin the vault's engine, the pool's oracle and the program's handler and delegator. Replacing one
 ///      through its real owner call stops the old route. The same terms can then be registered as a new version.
@@ -120,12 +152,59 @@ contract EndpointDependenciesTest is DirectPoolFixture {
         assertNotEq(_position(first, false, "v2"), 0);
     }
 
-    function _migrateEngine() private {
+    /// @dev A pool's fill runs other code, so the pins are checked again after it, right before they are used.
+    function test_engineReplacedDuringAConversionStopsTheDeposit() public {
+        bytes32 id = _convertedPosition(_callbackPool(), true, 0);
+        _onFill = _swapEngine;
+        _replacement = address(_nextEngine());
+        _stopped(address(earn), address(unit), _instruction(id, 0));
+        _onFill = _nothing;
+        _settles(address(earn), address(unit), _instruction(id, 0));
+    }
+
+    function test_handlerReplacedDuringAConversionStopsThePayment() public {
+        bytes32 id = _convertedProgram(_callbackPool(), 0);
+        _onFill = _swapHandler;
+        _replacement = address(new SpenderTempoSpend(IFactory(address(bridgeFactory))));
+        _stopped(address(cards), address(earnShare), _instruction(id, PAYMENT));
+        _onFill = _nothing;
+        _pays(address(unit), _instruction(id, PAYMENT), "after");
+    }
+
+    function(address) internal _onFill = _nothing;
+    address private _replacement;
+
+    function duringFill() external {
+        _onFill(_replacement);
+    }
+
+    function _nothing(address) private { }
+
+    function _swapEngine(address replacement) private {
+        earnVault.migrateEngine(replacement, 1, earnVault.totalAssets() - 10);
+    }
+
+    function _swapHandler(address replacement) private {
+        vm.prank(bridgeAdmin);
+        bridgeFactory.setSpenderHandler(PREFIX_TEMPO_SPEND, ISpenderHandler(replacement));
+    }
+
+    function _callbackPool() private returns (IPropAMMVenue pool) {
+        pool = IPropAMMVenue(address(new CallbackPool(address(usd), address(unit))));
+        _mintUsd(address(pool), 100e6);
+        unit.mint(address(pool), 100e6);
+        unit.mint(address(first), 100e6);
+    }
+
+    function _nextEngine() private returns (ERC4626Engine replacement) {
         Simple4626Vault next = new Simple4626Vault(address(usd), "Next vault", "vNEXT", 6);
-        ERC4626Engine replacement = new ERC4626Engine(IERC4626Vault(address(next)), address(this), "", "");
+        replacement = new ERC4626Engine(IERC4626Vault(address(next)), address(this), "", "");
         replacement.initializeEarnVault(address(earnVault));
-        uint256 assets = earnVault.totalAssets();
-        earnVault.migrateEngine(address(replacement), 1, assets - 10);
+    }
+
+    function _migrateEngine() private {
+        ERC4626Engine replacement = _nextEngine();
+        _swapEngine(address(replacement));
         assertEq(earnVault.engine(), address(replacement));
     }
 

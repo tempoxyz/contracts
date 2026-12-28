@@ -118,13 +118,17 @@ jobs:
             src/zone/endpoints src/spend/providers/bridge/BridgeCardEndpoint.sol
           test -s "$ENDPOINTS/EarnEndpoint.sol/EarnEndpoint.json"
           test -s "$ENDPOINTS/BridgeCardEndpoint.sol/BridgeCardEndpoint.json"
-          # returnToZone is the one call no Portal has yet; activateReturns probes for it.
+          # Compares inputs and outputs, since a selector leaves out the return types. returnToZone is the
+          # one call no Portal has yet; activateReturns probes for it.
           missing=$(jq -rn --slurpfile endpoint "$ENDPOINTS/ZoneEndpoint.sol/IOrgPortal.json" \
             --slurpfile portal "$PORTAL" '
-              $endpoint[0].methodIdentifiers | del(.["returnToZone(address,uint128)"]) | to_entries[]
-              | select($portal[0].methodIdentifiers[.key] != .value) | .key')
+              def abiType: if .type | startswith("tuple")
+                then "(" + ([.components[] | abiType] | join(",")) + ")" + .type[5:] else .type end;
+              def calls: .abi | map(select(.type == "function")
+                | "\(.name)(\([.inputs[] | abiType] | join(","))) returns (\([.outputs[] | abiType] | join(",")))");
+              ($endpoint[0] | calls | map(select(startswith("returnToZone(") | not))) - ($portal[0] | calls) | .[]')
           if [[ -n "$missing" ]]; then
-            echo "::error::Tempo's ZonePortal lacks functions the Zone endpoints call: ${missing//$'\n'/, }"
+            echo "::error::Tempo's ZonePortal lacks or changed functions the Zone endpoints call: ${missing//$'\n'/, }"
             exit 1
           fi
 
