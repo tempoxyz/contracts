@@ -15,7 +15,7 @@
   "dependencies": {
     "@tempoxyz/contracts": "workspace:*",
     "prool": "0.3.0",
-    "testcontainers": "12.2.2",
+    "testcontainers": "12.2.3",
     "viem": "catalog:"
   },
   "devDependencies": {
