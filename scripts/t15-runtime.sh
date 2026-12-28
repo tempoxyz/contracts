@@ -37,6 +37,11 @@ compare() {
     unreadable "$name's fork schedule" "$url"
     return 2
   }
+  # Only a fork name proves the chain is elsewhere. Anything else is an answer it cannot read.
+  if [[ ! "$active" =~ ^T[0-9]+$ ]]; then
+    unreadable "$name's fork schedule" "$url"
+    return 2
+  fi
   # Later forks replace the Portal again, so only a chain on T15 itself is comparable.
   if [[ "$active" != T15 ]]; then
     echo "::notice::$name runs $active, not T15; nothing to compare"

@@ -47,6 +47,8 @@ contract IdleEndpoint is ZoneEndpoint {
 }
 
 contract EndpointTest is EndpointFixture, IExactInputMarket {
+    address private constant NOMINEE = address(0x4E0);
+
     function test_noResultCanLeaveTheInputBehind() public {
         IdleEndpoint idle = new IdleEndpoint();
         Route memory r = _route(first, address(usd), address(unit));
@@ -86,14 +88,15 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         bytes32 id = transport.registerMarket(_route(first, address(usd), address(unit)), this, 0);
         unit.mint(address(this), AMOUNT);
         uint256 before = usd.balanceOf(address(this));
-        transport.transferOperator(address(this));
+        transport.transferOperator(NOMINEE);
         _deliver(first, address(transport), address(usd), AMOUNT, _instruction(id, 0));
         assertEq(usd.balanceOf(address(this)), before + AMOUNT);
         assertEq(first.net(), AMOUNT - FEE);
         assertFalse(transport.disabled(buy));
         assertEq(usd.allowance(address(transport), address(this)), 0);
         // Outside the callback the nominee can accept.
-        assertEq(transport.pendingOperator(), address(this));
+        assertEq(transport.pendingOperator(), NOMINEE);
+        vm.prank(NOMINEE);
         transport.acceptOperator();
     }
 
@@ -123,9 +126,10 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         require(ITIP20(input).allowance(msg.sender, address(this)) == 0);
         (bool pulled,) = input.call(abi.encodeCall(ITIP20.transferFrom, (msg.sender, address(second), amount)));
         require(!pulled);
-        // The configured operator and nominee is also the venue in this test.
+        // The configured operator is also the venue in this test.
         (bool ok, bytes memory reason) = address(transport).call(abi.encodeCall(transport.disable, (buy)));
         require(!ok && bytes4(reason) == ZoneEndpoint.Unauthorized.selector);
+        vm.prank(NOMINEE);
         (ok, reason) = address(transport).call(abi.encodeCall(transport.acceptOperator, ()));
         require(!ok && bytes4(reason) == ZoneEndpoint.Unauthorized.selector);
         (ok, reason) = address(transport)
@@ -242,9 +246,12 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
         transport.transferOperator(address(0));
         transport.transferOperator(address(this));
-        // Nominating itself cancels the transfer.
+        // Nominating itself cancels the transfer and leaves none pending.
+        vm.expectEmit(address(transport));
+        emit IZoneEndpoint.PendingOperatorSet(address(0));
         transport.transferOperator(next);
         vm.stopPrank();
+        assertEq(transport.pendingOperator(), address(0));
         vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
         transport.acceptOperator();
     }

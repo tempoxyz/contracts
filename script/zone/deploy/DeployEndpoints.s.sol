@@ -213,6 +213,7 @@ contract DeployEndpointsScript is Script {
                 EarnEndpoint.Position(_vault(e.vault), _conversion(e.pool, e.customerId), e.deposit);
             bytes32 id = out.earnRoutes[n];
             _checkRoute(out.earn, id, e.route, abi.encode(p), abi.encode(out.earn.position(id)), e.version);
+            _checkShare(out.earn, id, e.vault, e.deposit ? e.route.output : e.route.input);
             _checkCustomer(out.earn, id, e.route, p.conversion);
         }
         if (address(input.spenderFactory) == address(0)) {
@@ -226,6 +227,7 @@ contract DeployEndpointsScript is Script {
             BridgeCardEndpoint.Program memory p = _program(input.spenderFactory, c);
             bytes32 id = out.cardRoutes[n];
             _checkRoute(out.cards, id, c.route, abi.encode(p), abi.encode(out.cards.program(id)), c.version);
+            _checkShare(out.cards, id, c.vault, c.route.input);
             _checkCustomer(out.cards, id, c.route, p.conversion);
             _checkSettles(out.cards, id, p);
         }
@@ -253,6 +255,11 @@ contract DeployEndpointsScript is Script {
                 || keccak256(abi.encode(endpoint.route(id))) != keccak256(abi.encode(expected))
                 || keccak256(registered) != keccak256(binding) || endpoint.disabled(id)
         ) revert RouteMismatch(address(endpoint), id);
+    }
+
+    /// @dev Every vault callback compares the vault's share with the route's, which the binding does not hold.
+    function _checkShare(ZoneEndpoint endpoint, bytes32 id, IEarnVault vault, address share) private view {
+        if (address(vault) != address(0) && vault.earnShare() != share) revert RouteMismatch(address(endpoint), id);
     }
 
     function _checkCustomer(

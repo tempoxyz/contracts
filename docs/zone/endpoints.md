@@ -64,8 +64,9 @@ bytes32 exit = earn.registerVault(back, vault, IPropAMMVenue(address(0)), 0, fal
 ```
 
 The operator is a multisig from construction and registers every route. Its role moves in two steps:
-`transferOperator`, then `acceptOperator` by the nominee. Disabling the last route does not erase a
-receiving org's deposit permissions.
+`transferOperator`, then `acceptOperator` by the nominee. The operator cancels a handover by nominating
+itself, which leaves no nominee. Disabling the last route does not erase a receiving org's deposit
+permissions.
 
 ## What the wallet signs
 
@@ -287,9 +288,10 @@ its own `outputPath`.
    and each `zoneCardEndpointRegistrations` entry to `zoneCardEndpoint`, in order.
 2. **Verify.** Run the script's `verify` with the same input and the recorded output. It sends nothing
    and needs no key. It reads the operator, each route with its vault, conversion and program, each
-   customer binding and `disabled` from the chain, and reverts on the first difference. For each card
-   route it also makes the checks that every callback repeats: Bridge's factory is not paused, the
-   settlement account is authorized, and the vault, if the route has one, is allowed.
+   customer binding, each vault's share token and `disabled` from the chain, and reverts on the first
+   difference. For each card route it also makes the checks that every callback repeats: Bridge's
+   factory is not paused, the settlement account is authorized, and the vault, if the route has one, is
+   allowed.
 
    ```sh
    CALLDATA=0x... # encodeFunctionData({ abi: deployEndpointsScriptAbi, functionName: 'verify', args: [input, output] })
@@ -347,9 +349,11 @@ new pair.
 
 Run the script's `plan` first, with an input that lists only the routes to add and the existing endpoints. It tries the registrations as the operator, sends nothing, and returns the multisig's calldata and the output that `verify` takes. Run it after any dependency change, because registration reads live values. A route still registered under the same ID reverts, so leave unaffected routes out.
 
-Give `verify` an input with only the new routes and the endpoints' own `operator` and `spenderFactory`,
-and an output that names the existing endpoints and the new IDs in input order. `Configured` has each ID.
-`verify` recomputes the IDs from the approved input, so a wrong registration does not pass.
+Give `verify` that same input and the output `plan` returned, which names the existing endpoints and
+the IDs the multisig approved. Do not take the IDs from `Configured`: a dependency that changed between
+`plan` and execution is pinned under a different ID, and `verify` recomputes from live values, so it
+would pass the new one. A `Configured` ID that differs from the plan's means that change happened.
+Review it and `disable` the route unless it was intended, then plan again.
 
 ### Activating returns
 

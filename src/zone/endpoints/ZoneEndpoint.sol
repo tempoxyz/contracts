@@ -91,9 +91,10 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     }
 
     /// @inheritdoc IZoneEndpoint
-    /// @dev Nominating the current operator cancels a pending transfer.
+    /// @dev Nominating the current operator cancels a pending transfer and leaves none pending.
     function transferOperator(address next) external onlyOperator {
         if (next == address(0)) revert Unauthorized();
+        if (next == operator) next = address(0);
         pendingOperator = next;
         emit PendingOperatorSet(next);
     }

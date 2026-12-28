@@ -160,6 +160,12 @@ contract DeployEndpointsTest is EndpointFixture {
         out.cards.transferOperator(multisig);
         _expectOperatorMismatch(address(out.cards), deployer, multisig);
         script.verify(input, out);
+        // A cancelled handover leaves nothing pending, so the endpoint verifies again.
+        vm.prank(deployer);
+        out.cards.transferOperator(deployer);
+        script.verify(input, out);
+        vm.prank(deployer);
+        out.cards.transferOperator(multisig);
         vm.prank(multisig);
         out.cards.acceptOperator();
         _expectOperatorMismatch(address(out.cards), multisig, address(0));
@@ -243,6 +249,37 @@ contract DeployEndpointsTest is EndpointFixture {
         out.cards.disable(out.cardRoutes[1]);
         _expectMismatch(address(out.cards), out.cardRoutes[1]);
         script.verify(input, out);
+    }
+
+    /// @dev Every vault callback compares the vault's share with the route's, so verify does too.
+    function test_verifyChecksTheVaultShare() public {
+        _setUpScript();
+        DeployEndpointsScript.Input memory input = _input(deployer);
+        (DeployEndpointsScript.Output memory out,) = script.run(input);
+        vm.mockCall(address(earnVault), abi.encodeCall(earnVault.earnShare, ()), abi.encode(stray));
+        // A deposit pins the share as its output.
+        _expectMismatch(address(out.earn), out.earnRoutes[0]);
+        script.verify(input, out);
+
+        DeployEndpointsScript.Input memory only = _input(deployer);
+        only.earn = new DeployEndpointsScript.EarnRoute[](1);
+        only.earn[0] = input.earn[1];
+        only.cards = new DeployEndpointsScript.CardRoute[](2);
+        (only.cards[0], only.cards[1]) = (input.cards[0], input.cards[1]);
+        (bytes32 redeem, bytes32 stable, bytes32 funded) = (out.earnRoutes[1], out.cardRoutes[0], out.cardRoutes[1]);
+        out.earnRoutes = new bytes32[](1);
+        out.earnRoutes[0] = redeem;
+        out.cardRoutes = new bytes32[](2);
+        (out.cardRoutes[0], out.cardRoutes[1]) = (stable, funded);
+        // A redemption pins it as its input.
+        _expectMismatch(address(out.earn), redeem);
+        script.verify(only, out);
+
+        // So does a share-funded card. A stablecoin card has no vault to compare.
+        only.earn = new DeployEndpointsScript.EarnRoute[](0);
+        out.earnRoutes = new bytes32[](0);
+        _expectMismatch(address(out.cards), funded);
+        script.verify(only, out);
     }
 
     function test_verifyChecksThatEachCardProgramSettles() public {
