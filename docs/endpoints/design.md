@@ -82,7 +82,7 @@ direction for Earn, and the payment token for cards.
 
 The operator is a multisig from construction and registers every route. Its role moves in two steps:
 `transferOperator`, then `acceptOperator` by the nominee. The operator cancels a handover by nominating
-itself, which leaves no nominee. Disabling the last route does not erase a receiving org's deposit
+itself, which leaves no nominee. Unregistering the last route does not erase a receiving org's deposit
 permissions.
 
 ## What the wallet signs
@@ -351,7 +351,19 @@ its own `outputPath`.
 ### After the script
 
 1. **Register.** The multisig sends each Earn registration to the Earn endpoint and each card
-   registration to the card endpoint, in order.
+   registration to the card endpoint, in order. How the Safe builds the transactions is up to its signers;
+   each one is a plain call with no value. Signers see `terms` as bytes. Before signing, decode the call and
+   compare it with the approved input. The ID the call returns must be the one `plan` recorded:
+
+   ```sh
+   cast calldata-decode "register((address,uint64,address,address,address),bytes)" "$REGISTRATION"
+   cast abi-decode --input "f(address,address)" "$TERMS"                 # Earn: vault, pool
+   cast abi-decode --input "f(bytes32,address,address,address)" "$TERMS" # Card: program, destination, vault, pool
+   ```
+
+   The route tuple is `(portal, org, input, output, recovery)`. The other operator calls take one argument:
+   `unregister(bytes32 id)`, `activateReturns(address portal)` and `transferOperator(address next)`.
+
 2. **Verify.** Run the script's `verify` with the same input and the recorded output. It sends nothing
    and needs no key. It reads the operator, each route with its vault, pool and program, each vault's
    share token from the chain, and reverts on the first difference. For each card route it
