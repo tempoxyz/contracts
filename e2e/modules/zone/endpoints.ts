@@ -1,14 +1,6 @@
 import { earnEndpointAbi } from '@tempoxyz/contracts/abis'
 import { Network } from 'localnet'
-import {
-  isAddressEqual,
-  parseAbi,
-  parseEventLogs,
-  zeroAddress,
-  zeroHash,
-  type Address,
-  type Hex,
-} from 'viem'
+import { isAddressEqual, parseAbi, parseEventLogs, zeroAddress, type Address, type Hex } from 'viem'
 import { Abis, Addresses } from 'viem/tempo'
 import { waitForWithdrawalProcessed } from '@tempoxyz/contracts/tempo/zone'
 import {
@@ -419,7 +411,7 @@ export const endpointCases: readonly E2eCase[] = [
       requireE2eZone(context)
       const { address } = context.deployment.endpoints!
       const { local } = localFixture(context)
-      const { pool, customerId } = conversionPool(context)
+      const { pool } = conversionPool(context)
       const { alternate: token } = context.assets
       const { earnShare, earnVault } = context.contracts
       const operator = await endpointOperator(context)
@@ -434,8 +426,6 @@ export const endpointCases: readonly E2eCase[] = [
           local.route(1n, token, earnShare, context.user.address),
           earnVault,
           pool,
-          customerId,
-          true,
           randomId(),
         ])
         await fundPrivateInput(context, amount)
@@ -540,16 +530,7 @@ export const endpointCases: readonly E2eCase[] = [
       })
       if (!enabled) await local.enable(asset)
       await Network.waitForToken(environment.zone.publicRpcUrl, asset)
-      const route = await local.earn(
-        address,
-        earnVault,
-        zeroAddress,
-        zeroHash,
-        asset,
-        earnShare,
-        1n,
-        owner,
-      )
+      const route = await local.earn(address, earnVault, zeroAddress, asset, earnShare, 1n, owner)
       await local.apply([
         local.policy(1n, owner, [asset], true, false),
         local.policy(1n, address, [asset]),

@@ -53,7 +53,8 @@ contract EndpointConfigTest is EndpointFixture {
     function test_productBindingIsPartOfTheRouteId() public {
         // Same shared terms: another literal destination of the same program is another route.
         Route memory r = _route(first, address(usd), address(usd));
-        bytes32 id = cards.registerProgram(r, SPENDER_ID, programWallet, address(usd), IEarnVault(address(0)), 0);
+        bytes32 id =
+            cards.registerProgram(r, SPENDER_ID, programWallet, IEarnVault(address(0)), IPropAMMVenue(address(0)), 0);
         assertNotEq(id, stable);
         assertEq(cards.program(id).destination, programWallet);
         // Direction is also bound, and another endpoint of the same kind has its own IDs.
@@ -63,8 +64,6 @@ contract EndpointConfigTest is EndpointFixture {
             _route(first, address(usd), address(earnShare)),
             IEarnVault(address(earnVault)),
             IPropAMMVenue(address(0)),
-            0,
-            true,
             0
         );
         assertNotEq(twin, entry);
@@ -76,7 +75,7 @@ contract EndpointConfigTest is EndpointFixture {
         new BridgeCardEndpoint(address(this), IBridgeSpenderFactory(stray));
     }
 
-    function test_rejectUnregisteredPortalInvalidTokensAndEmptyBudget() public {
+    function test_rejectUnregisteredPortalInvalidTokensAndUnknownRoutes() public {
         Route memory r = _route(first, address(usd), address(unit));
         r.portal = stray;
         _invalidMarket(r, market);
@@ -85,9 +84,6 @@ contract EndpointConfigTest is EndpointFixture {
         _invalidMarket(r, market);
         r.input = address(usd);
         r.output = stray;
-        _invalidMarket(r, market);
-        r.output = address(unit);
-        r.maxInput = 0;
         _invalidMarket(r, market);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         transport.disable("unknown");
@@ -143,29 +139,40 @@ contract EndpointConfigTest is EndpointFixture {
         transport.registerMarket(r, m, "invalid");
     }
 
-    function test_vaultShareAndAssetMustMatchTheDirection() public {
-        IEarnVault v = IEarnVault(address(earnVault));
-        Route memory r = _route(first, address(usd), address(unit));
+    /// @dev The side that is the vault's share sets the direction, so a route with neither or both has none.
+    function test_theVaultShareSetsTheDirection() public {
+        assertTrue(earn.position(entry).deposit);
+        assertFalse(earn.position(exit).deposit);
         IPropAMMVenue none = IPropAMMVenue(address(0));
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        earn.registerVault(r, v, none, 0, true, 0);
-        r.output = address(earnShare);
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        earn.registerVault(r, v, none, "unused pool id", true, "v2");
-        r.input = address(unit);
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        earn.registerVault(r, v, none, "missing pool", true, 0);
-        r.input = r.output;
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        earn.registerVault(r, v, none, 0, false, 0);
-        r.input = address(usd);
+        _invalidVault(_route(first, address(usd), address(unit)), none, "share on neither side");
+        _invalidVault(_route(first, address(unit), address(usd)), none, "share on neither side");
+        _invalidVault(_route(first, address(earnShare), address(earnShare)), none, "share on both sides");
+    }
+
+    function test_theCashSideMustBeTheVaultAssetWithoutAPool() public {
+        IPropAMMVenue none = IPropAMMVenue(address(0));
+        _invalidVault(_route(first, address(unit), address(earnShare)), none, "missing pool");
+        _invalidVault(_route(first, address(earnShare), address(unit)), none, "missing pool");
+        // Nor may a pool be named that the route would never use.
+        IPropAMMVenue unused = IPropAMMVenue(address(market));
+        _invalidVault(_route(first, address(usd), address(earnShare)), unused, "unused pool");
+        _invalidVault(_route(first, address(earnShare), address(usd)), unused, "unused pool");
+    }
+
+    function test_vaultMustHaveATip20AssetAndAnEngine() public {
+        IEarnVault v = IEarnVault(address(earnVault));
+        Route memory r = _route(first, address(usd), address(earnShare));
+        IPropAMMVenue none = IPropAMMVenue(address(0));
         vm.mockCall(address(v), abi.encodeCall(v.asset, ()), abi.encode(stray));
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        earn.registerVault(r, v, none, 0, true, "invalid asset");
+        _invalidVault(r, none, "invalid asset");
         vm.mockCall(address(v), abi.encodeCall(v.asset, ()), abi.encode(address(usd)));
         vm.mockCall(address(v), abi.encodeCall(v.engine, ()), abi.encode(stray));
+        _invalidVault(r, none, "no engine");
+    }
+
+    function _invalidVault(Route memory r, IPropAMMVenue pool, bytes32 version) private {
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        earn.registerVault(r, v, none, 0, true, "no engine");
+        earn.registerVault(r, IEarnVault(address(earnVault)), pool, version);
     }
 
     function test_aVaultCannotBeItsOwnUnderlyingShare() public {
@@ -173,29 +180,32 @@ contract EndpointConfigTest is EndpointFixture {
         Route memory r = _route(first, token, token);
         vm.mockCall(address(earnVault), abi.encodeCall(earnVault.asset, ()), abi.encode(token));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, SPENDER_ID, settlement, token, IEarnVault(address(earnVault)), "share as cash");
+        cards.registerProgram(
+            r, SPENDER_ID, settlement, IEarnVault(address(earnVault)), IPropAMMVenue(address(0)), "share as cash"
+        );
     }
 
-    function test_programCurrencyCannotChangeOrImplicitlyConvert() public {
-        Route memory r = _route(first, address(usd), address(usd));
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, SPENDER_ID, settlement, address(unit), IEarnVault(address(0)), 0);
-        // A card route returns change in its input token, even when the other token's path is checked.
-        r.output = address(unit);
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, SPENDER_ID, settlement, address(usd), IEarnVault(address(0)), "other change");
-        r.input = r.output = address(earnShare);
+    function test_cardFundingMustMatchTheInput() public {
+        IEarnVault noVault = IEarnVault(address(0));
         IEarnVault vault = IEarnVault(address(earnVault));
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, SPENDER_ID, settlement, address(unit), vault, 0);
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerConvertedProgram(
-            r, SPENDER_ID, settlement, address(usd), vault, IPropAMMVenue(address(0)), 0, "v2"
-        );
-        // Even a correctly identified vault must have current program admission at installation.
+        IPropAMMVenue none = IPropAMMVenue(address(0));
+        // A card route returns change in its input token.
+        _invalidProgram(_route(first, address(usd), address(unit)), noVault, none, "other change");
+        // Only a vault's asset converts. A stablecoin never does.
+        _invalidProgram(_route(first, address(usd), address(usd)), noVault, IPropAMMVenue(address(market)), "no vault");
+        // A vault is funded in its own share.
+        _invalidProgram(_route(first, address(usd), address(usd)), vault, none, "asset, not share");
+        _invalidProgram(_route(first, address(unit), address(unit)), vault, none, "neither");
+        // Even the right vault must have current program admission at installation.
         _bridgeGovernorCall(abi.encodePacked("TSUV", uint8(0), address(earnVault)));
+        _invalidProgram(_route(first, address(earnShare), address(earnShare)), vault, none, "not admitted");
+        _bridgeGovernorCall(abi.encodePacked("TSUV", uint8(1), address(earnVault)));
+        assertNotEq(_program(first, true, "admitted"), 0);
+    }
+
+    function _invalidProgram(Route memory r, IEarnVault vault, IPropAMMVenue pool, bytes32 version) private {
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, SPENDER_ID, settlement, address(usd), vault, "v2");
+        cards.registerProgram(r, SPENDER_ID, settlement, vault, pool, version);
     }
 
     function test_rejectInvalidDestinationsEvenWhenTheProgramWouldAcceptThem() public {
@@ -210,19 +220,13 @@ contract EndpointConfigTest is EndpointFixture {
                 abi.encode(true)
             );
             vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-            cards.registerProgram(r, SPENDER_ID, invalid[i], address(usd), IEarnVault(address(0)), "bad payee");
+            cards.registerProgram(
+                r, SPENDER_ID, invalid[i], IEarnVault(address(0)), IPropAMMVenue(address(0)), "bad payee"
+            );
         }
     }
 
-    function test_handlerAndDelegatorMustBeContracts() public {
-        vm.mockCall(address(bridgeFactory), abi.encodeCall(bridgeFactory.implementation, ()), abi.encode(stray));
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        _program(first, false, "v2");
-        vm.mockCall(
-            address(bridgeFactory),
-            abi.encodeCall(bridgeFactory.implementation, ()),
-            abi.encode(cards.program(stable).delegator)
-        );
+    function test_handlerMustBeAContract() public {
         vm.mockCall(
             address(bridgeFactory),
             abi.encodeCall(bridgeFactory.getSpenderHandlerWithCheckedPermissions, ("TS", spender)),

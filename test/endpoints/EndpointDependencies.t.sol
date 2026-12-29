@@ -18,6 +18,7 @@ import {
     EarnVaultControls,
     EngineMigrationMode
 } from "../../src/interfaces/earn/EarnVaultTypes.sol";
+import { IEarnEngineExactWithdraw } from "../../src/interfaces/earn/engines/IEarnEngineExactWithdraw.sol";
 import { IEarnEngineRedeem } from "../../src/interfaces/earn/engines/IEarnEngineRedeem.sol";
 import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
@@ -58,71 +59,97 @@ contract CallbackPool {
     }
 }
 
-/// @dev Routes pin the vault's engine, the pool's oracle and the program's handler and delegator. Replacing one
-///      through its real owner call stops the old route. The same terms can then be registered as a new version.
+/// @dev Routes pin the vault and pool, and the program by its ID. The vault's engine, the pool's oracle, Bridge's
+///      handler and its clone implementation are their owners' to replace, through the real owner calls here.
+///      The route keeps its ID and settles on the replacement.
 contract EndpointDependenciesTest is DirectPoolFixture {
-    function test_engineMigrationNeedsNewVersionsOfEveryVaultRoute() public {
+    function test_routesSettleAfterAnEngineMigration() public {
         IPropAMMVenue pool = _directPool();
         bytes32 convertedCard = _convertedProgram(pool, 0);
+        bytes memory position = abi.encode(earn.position(entry));
         _migrateEngine();
 
-        _stopped(address(earn), address(usd), _instruction(entry, 0));
-        _stopped(address(earn), address(earnShare), _instruction(exit, 0));
-        _stopped(address(cards), address(earnShare), _instruction(shares, PAYMENT));
-        _stopped(address(cards), address(earnShare), _instruction(convertedCard, PAYMENT));
-
-        // Even with the same version label the pinned engine makes a different route.
-        _settles(address(earn), address(usd), _instruction(_position(first, true, 0), 0));
-        _settles(address(earn), address(earnShare), _instruction(_position(first, false, 0), 0));
-        _pays(address(usd), _instruction(_program(first, true, 0), PAYMENT), "vault");
-        _pays(address(unit), _instruction(_convertedProgram(pool, 0), PAYMENT), "converted");
-        // A stablecoin card has no engine to replace.
-        _pays(address(usd), _instruction(stable, PAYMENT), "stable");
+        // The same terms are the same route, so they cannot be registered again.
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        _position(first, true, 0);
+        assertEq(abi.encode(earn.position(entry)), position);
+        _settles(address(earn), address(usd), _instruction(entry, 0));
+        _settles(address(earn), address(earnShare), _instruction(exit, 0));
+        _pays(address(usd), _instruction(shares, PAYMENT), "vault");
+        _pays(address(unit), _instruction(convertedCard, PAYMENT), "converted");
     }
 
-    function test_oracleReplacementNeedsNewVersionsOfConvertedRoutesOnly() public {
+    /// @dev Registration asks the engine once. Later the vault refuses what its engine cannot do.
+    function test_aLaterEngineWithoutExactWithdrawalBouncesOnlyShareFundedCards() public {
+        ERC4626Engine replacement = _nextEngine();
+        vm.mockCall(
+            address(replacement),
+            abi.encodeCall(replacement.supportsInterface, (type(IEarnEngineExactWithdraw).interfaceId)),
+            abi.encode(false)
+        );
+        _swapEngine(address(replacement));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                EarnVault.EngineCapabilityUnsupported.selector, type(IEarnEngineExactWithdraw).interfaceId
+            )
+        );
+        earnVault.previewWithdraw(PAYMENT);
+        Instruction memory ins = _instruction(shares, PAYMENT);
+        uint256 held = earnShare.balanceOf(address(first));
+        _rejected();
+        _deliver(first, address(cards), address(earnShare), AMOUNT, ins);
+        assertEq(earnShare.balanceOf(address(first)), held);
+        assertFalse(cards.isSettled(shares, REF));
+        _settles(address(earn), address(usd), _instruction(entry, 0));
+        _settles(address(earn), address(earnShare), _instruction(exit, 0));
+        // An engine that can brings the same route back.
+        _migrateEngine();
+        _pays(address(usd), ins, REF);
+    }
+
+    function test_convertedRoutesSettleAfterAnOracleReplacement() public {
         IDirectPoolAdmin pool = _directPool();
         bytes32 deposit = _convertedPosition(pool, true, 0);
         bytes32 redeem = _convertedPosition(pool, false, 0);
         bytes32 card = _convertedProgram(pool, 0);
+        address previous = pool.oracle();
         // The pool takes a new oracle only while paused.
         pool.pause();
         pool.setOracle(address(new ParOracle()));
         pool.unpause();
+        assertNotEq(pool.oracle(), previous);
 
-        _stopped(address(earn), address(unit), _instruction(deposit, 0));
-        _stopped(address(earn), address(earnShare), _instruction(redeem, 0));
-        _stopped(address(cards), address(earnShare), _instruction(card, PAYMENT));
-
-        _settles(address(earn), address(unit), _instruction(_convertedPosition(pool, true, "v2"), 0));
-        _settles(address(earn), address(earnShare), _instruction(_convertedPosition(pool, false, "v2"), 0));
-        _pays(address(unit), _instruction(_convertedProgram(pool, "v2"), PAYMENT), "converted");
-        _settles(address(earn), address(usd), _instruction(entry, 0));
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        _convertedPosition(pool, true, 0);
+        _settles(address(earn), address(unit), _instruction(deposit, 0));
+        _settles(address(earn), address(earnShare), _instruction(redeem, 0));
+        _pays(address(unit), _instruction(card, PAYMENT), "converted");
     }
 
-    function test_handlerReplacementNeedsNewVersionsOfCardRoutes() public {
-        ISpenderHandler next = ISpenderHandler(address(new SpenderTempoSpend(IFactory(address(bridgeFactory)))));
-        vm.prank(bridgeAdmin);
-        bridgeFactory.setSpenderHandler(PREFIX_TEMPO_SPEND, next);
-        _checkProgramReplacement();
-        assertNotEq(cards.program(stable).handler, address(next));
+    function test_cardRoutesSettleAfterAHandlerReplacement() public {
+        bytes32 convertedCard = _convertedProgram(_directPool(), 0);
+        address previous = _handler();
+        _swapHandler(address(new SpenderTempoSpend(IFactory(address(bridgeFactory)))));
+        assertNotEq(_handler(), previous);
+        _checkCardsStillSettle(convertedCard);
     }
 
-    function test_delegatorReplacementNeedsNewVersionsOfCardRoutes() public {
+    function test_cardRoutesSettleAfterACloneImplementationUpgrade() public {
+        bytes32 convertedCard = _convertedProgram(_directPool(), 0);
         address previous = bridgeFactory.implementation();
         address next = address(new SpenderFactory());
         vm.prank(bridgeAdmin);
         bridgeFactory.upgradeToAndCall(next, abi.encodeCall(SpenderFactory.initializeV2, ()));
         assertNotEq(bridgeFactory.implementation(), previous);
-        _checkProgramReplacement();
+        _checkCardsStillSettle(convertedCard);
     }
 
-    function _checkProgramReplacement() private {
-        _stopped(address(cards), address(usd), _instruction(stable, PAYMENT));
-        _stopped(address(cards), address(earnShare), _instruction(shares, PAYMENT));
-        _pays(address(usd), _instruction(_program(first, false, "v2"), PAYMENT), "stable");
-        _pays(address(usd), _instruction(_program(first, true, "v2"), PAYMENT), "vault");
-        _settles(address(earn), address(usd), _instruction(entry, 0));
+    function _checkCardsStillSettle(bytes32 convertedCard) private {
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        _program(first, false, 0);
+        _pays(address(usd), _instruction(stable, PAYMENT), "stable");
+        _pays(address(usd), _instruction(shares, PAYMENT), "vault");
+        _pays(address(unit), _instruction(convertedCard, PAYMENT), "converted");
     }
 
     /// @dev The program admits this vault and it redeems, but a card payment needs an exact withdrawal.
@@ -132,12 +159,12 @@ contract EndpointDependenciesTest is DirectPoolFixture {
         IPropAMMVenue pool = _directPool();
         Route memory r = _route(first, share, share);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, SPENDER_ID, settlement, address(usd), vault, 0);
+        cards.registerProgram(r, SPENDER_ID, settlement, vault, IPropAMMVenue(address(0)), 0);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerConvertedProgram(r, SPENDER_ID, settlement, address(unit), vault, pool, CUSTOMER, 0);
+        cards.registerProgram(r, SPENDER_ID, settlement, vault, pool, 0);
         // Earn only deposits and redeems, so the same vault works there.
         r.output = address(usd);
-        assertNotEq(earn.registerVault(r, vault, IPropAMMVenue(address(0)), 0, false, 0), 0);
+        assertNotEq(earn.registerVault(r, vault, IPropAMMVenue(address(0)), 0), 0);
     }
 
     /// @dev The converse: an engine that only withdraws exactly takes deposits and funds cards.
@@ -152,33 +179,60 @@ contract EndpointDependenciesTest is DirectPoolFixture {
         assertNotEq(_position(first, false, "v2"), 0);
     }
 
-    /// @dev A pool's fill runs other code, so the pins are checked again after it, right before they are used.
-    function test_engineReplacedDuringAConversionStopsTheDeposit() public {
+    /// @dev A pool's fill runs other code, so what the route relies on is checked again after it.
+    function test_vaultShareChangedDuringAConversionStopsTheDeposit() public {
         bytes32 id = _convertedPosition(_callbackPool(), true, 0);
-        _onFill = _swapEngine;
-        _replacement = address(_nextEngine());
+        _onFill = _reportShare;
+        _argument = stray;
         _stopped(address(earn), address(unit), _instruction(id, 0));
-        _onFill = _nothing;
+        _argument = address(earnShare);
         _settles(address(earn), address(unit), _instruction(id, 0));
     }
 
-    function test_handlerReplacedDuringAConversionStopsThePayment() public {
+    function test_programRevokedDuringAConversionStopsThePayment() public {
         bytes32 id = _convertedProgram(_callbackPool(), 0);
-        _onFill = _swapHandler;
-        _replacement = address(new SpenderTempoSpend(IFactory(address(bridgeFactory))));
+        _onFill = _revokeDestination;
+        _argument = settlement;
         _stopped(address(cards), address(earnShare), _instruction(id, PAYMENT));
         _onFill = _nothing;
         _pays(address(unit), _instruction(id, PAYMENT), "after");
     }
 
+    function test_replacementsDuringAConversionStillSettle() public {
+        IPropAMMVenue pool = _callbackPool();
+        bytes32 deposit = _convertedPosition(pool, true, 0);
+        bytes32 card = _convertedProgram(pool, 0);
+        _onFill = _swapEngine;
+        _argument = address(_nextEngine());
+        _settles(address(earn), address(unit), _instruction(deposit, 0));
+        assertEq(earnVault.engine(), _argument);
+        _onFill = _swapHandler;
+        _argument = address(new SpenderTempoSpend(IFactory(address(bridgeFactory))));
+        _pays(address(unit), _instruction(card, PAYMENT), "replaced");
+        assertEq(_handler(), _argument);
+    }
+
+    function _handler() private view returns (address) {
+        return address(bridgeFactory.getSpenderHandlerWithCheckedPermissions(PREFIX_TEMPO_SPEND, spender));
+    }
+
     function(address) internal _onFill = _nothing;
-    address private _replacement;
+    address private _argument;
 
     function duringFill() external {
-        _onFill(_replacement);
+        _onFill(_argument);
     }
 
     function _nothing(address) private { }
+
+    function _reportShare(address share) private {
+        vm.mockCall(address(earnVault), abi.encodeCall(earnVault.earnShare, ()), abi.encode(share));
+    }
+
+    function _revokeDestination(address destination) private {
+        vm.prank(bridgeGovernor);
+        bridgeFactory.updateSpenderDestination(SPENDER_ID, destination, false);
+    }
 
     function _swapEngine(address replacement) private {
         earnVault.migrateEngine(replacement, 1, earnVault.totalAssets() - 10);

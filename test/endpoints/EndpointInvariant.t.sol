@@ -111,7 +111,7 @@ contract EndpointHandler is Test {
         ins.encrypted.ciphertext = abi.encode(NAMED, bytes32(0));
 
         Before memory b = _before(lane);
-        bool blocked = _mustBounce(lane, ins, amount);
+        bool blocked = _mustBounce(lane, ins);
         bool fits = !blocked && _fits(lane, ins, amount);
         vm.recordLogs();
         // forge-lint: disable-next-line(unsafe-typecast)
@@ -211,8 +211,8 @@ contract EndpointHandler is Test {
     }
 
     /// @dev Terms that never settle, whatever the vault or pool does.
-    function _mustBounce(Lane memory lane, Instruction memory ins, uint256 amount) private view returns (bool) {
-        return lane.retired || used[_scope(lane)][ins.ref] || amount > 100e6 || ins.minNet == 0
+    function _mustBounce(Lane memory lane, Instruction memory ins) private view returns (bool) {
+        return lane.retired || used[_scope(lane)][ins.ref] || ins.minNet == 0
             || lane.portal.calculateDepositFee() > ins.feeCap || (_isCard(lane.kind) && ins.payment == 0);
     }
 
@@ -309,25 +309,14 @@ contract EndpointHandler is Test {
         lane.input = deposit ? cash : w.share;
         lane.output = deposit ? w.share : cash;
         if (_isCard(kind)) lane.input = lane.output = kind == Kind.StableCard ? w.usd : w.share;
-        Route memory r =
-            Route(address(portal), w.org, address(lane.input), address(lane.output), address(0xb0b0b0), 100e6);
+        Route memory r = Route(address(portal), w.org, address(lane.input), address(lane.output), address(0xb0b0b0));
         bytes32 version = bytes32(lanes.length);
-        // A pool customer belongs to one Portal and org on each endpoint.
-        bytes32 customer = bytes32(uint256(portal.zone()));
-        IPropAMMVenue none = IPropAMMVenue(address(0));
-        if (!_isCard(kind)) {
-            lane.id = w.earn
-                .registerVault(
-                    r, w.vault, converted ? w.pool : none, converted ? customer : bytes32(0), deposit, version
-                );
-        } else if (kind == Kind.ConvertedCard) {
-            lane.id = w.cards
-                .registerConvertedProgram(
-                    r, w.programId, w.settlement, address(w.unit), w.vault, w.pool, customer, version
-                );
+        IPropAMMVenue pool = converted || kind == Kind.ConvertedCard ? w.pool : IPropAMMVenue(address(0));
+        if (_isCard(kind)) {
+            IEarnVault vault = kind == Kind.StableCard ? IEarnVault(address(0)) : w.vault;
+            lane.id = w.cards.registerProgram(r, w.programId, w.settlement, vault, pool, version);
         } else {
-            IEarnVault vault = kind == Kind.ShareCard ? w.vault : IEarnVault(address(0));
-            lane.id = w.cards.registerProgram(r, w.programId, w.settlement, address(w.usd), vault, version);
+            lane.id = w.earn.registerVault(r, w.vault, pool, version);
         }
         lanes.push(lane);
     }

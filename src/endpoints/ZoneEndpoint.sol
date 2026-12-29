@@ -112,7 +112,7 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     /// @dev Replacing any term, including the product binding, creates a different signed route.
     function _install(Route calldata r, bytes32 binding, bytes32 version) internal returns (bytes32 id) {
         if (
-            r.org == 0 || r.maxInput == 0 || !FACTORY.isZonePortal(r.portal) || !_literalRecipient(r.recovery)
+            r.org == 0 || !FACTORY.isZonePortal(r.portal) || !_literalRecipient(r.recovery)
                 || !StdPrecompiles.TIP20_FACTORY.isTIP20(r.input) || !StdPrecompiles.TIP20_FACTORY.isTIP20(r.output)
         ) revert InvalidRoute();
         id = keccak256(abi.encode(block.chainid, address(this), r, binding, version));
@@ -168,7 +168,7 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         // forge-lint: disable-next-line(block-timestamp)
         if (block.timestamp > i.expiry) revert InvalidInstruction();
         // Every callback returns something, so the holder always names a positive net return.
-        if (amount == 0 || amount > r.maxInput || i.ref == 0 || i.minNet == 0) revert InvalidInstruction();
+        if (amount == 0 || i.ref == 0 || i.minNet == 0) revert InvalidInstruction();
 
         bytes32 scope = _scope(i.route);
         if (_settled[scope][i.ref]) revert AlreadySettled();

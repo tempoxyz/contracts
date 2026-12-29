@@ -15,7 +15,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { Actions } from 'viem/tempo'
 import { bridgeCardEndpointAbi, zoneRouterAbi } from '@tempoxyz/contracts/abis'
 import { portalDeposit } from '../../../modules/zone/delivery.js'
-import { encodeInstruction, randomId, type Recipient } from '../../../endpoints/interface.js'
+import { encodeInstruction, type Recipient } from '../../../endpoints/interface.js'
 import {
   identity,
   localEndpoints,
@@ -87,39 +87,21 @@ export async function setupCards(
 ) {
   const local = localEndpoints(network, zone, operator, admin)
   const route = (input: Address) => local.route(1n, input, input, recovery)
-  const bind = (input: Address, token: Address, earn: Address = zeroAddress) =>
-    local.configure('BridgeCardEndpoint', card, 'registerProgram', [
-      route(input),
-      program.spenderId,
-      program.settlement,
-      token,
-      earn,
-      zeroHash,
-    ])
-  const terms = (input: Address, token: Address, earn: Address = zeroAddress) => ({
+  // The payment token follows from the vault and pool. `check` reads it back.
+  const terms = (input: Address, earn: Address = zeroAddress, pool: Address = zeroAddress) => ({
     route: route(input),
     programId: program.spenderId,
     destination: program.settlement,
-    token,
     vault: earn,
-    pool: zeroAddress,
-    customerId: zeroHash,
+    pool,
     version: zeroHash,
   })
   const { cards: card, cardRoutes } = await local.deployEndpoints({
     spenderFactory: program.factory,
     cards: [
-      terms(pathUsd, pathUsd),
-      ...(vault ? [terms(vault.earnShare, vault.asset, vault.vault)] : []),
-      ...(vault && flows
-        ? [
-            {
-              ...terms(vault.earnShare, flows.privateAsset, vault.vault),
-              pool: flows.pool,
-              customerId: randomId(),
-            },
-          ]
-        : []),
+      terms(pathUsd),
+      ...(vault ? [terms(vault.earnShare, vault.vault)] : []),
+      ...(vault && flows ? [terms(vault.earnShare, vault.vault, flows.pool)] : []),
     ],
   })
   const [stable, shares, converted] = cardRoutes
@@ -156,13 +138,19 @@ export async function setupCards(
       gateway,
       earn.vault,
       r.pool,
-      randomId(),
       r.privateAsset,
       earn.earnShare,
       1n,
       recovery,
     )
-    const cash = await bind(r.privateAsset, r.privateAsset)
+    const cash = await local.configure('BridgeCardEndpoint', card, 'registerProgram', [
+      route(r.privateAsset),
+      program.spenderId,
+      program.settlement,
+      zeroAddress,
+      zeroAddress,
+      zeroHash,
+    ])
     await local.admit(r.pool, card)
     assert(!!converted, 'Missing converted card route')
     // The peer can receive Earn returns; only the payer's permissions should decide this request.
@@ -192,7 +180,20 @@ export async function setupCards(
     local.registrar.readContract({ ...org, functionName: 'orgOf', args: [holder] }),
   ])
   assert(enforced && !open && admitted && !legacy && member === 1n, 'Unexpected card admission')
-  async function check(id: Hex, token: Address, currency: Address, target: Address = zeroAddress) {
+  const clone = await local.wallet.readContract({
+    address: card,
+    abi: bridgeCardEndpointAbi,
+    functionName: 'cloneOf',
+    args: [program.spenderId],
+  })
+  assert(isAddressEqual(clone, program.clone), 'Unexpected program clone')
+  async function check(
+    id: Hex,
+    token: Address,
+    currency: Address,
+    target: Address = zeroAddress,
+    pool: Address = zeroAddress,
+  ) {
     const binding = { address: card, abi: bridgeCardEndpointAbi, args: [id] } as const
     const [terms, payment, disabled, policy, edge, peerEdge, [deposit, withdraw]] =
       await Promise.all([
@@ -217,10 +218,10 @@ export async function setupCards(
         isAddressEqual(terms.input, token) &&
         isAddressEqual(terms.output, token) &&
         payment.spenderId === program.spenderId &&
-        isAddressEqual(payment.clone, program.clone) &&
         isAddressEqual(payment.token, currency) &&
         isAddressEqual(payment.destination, program.settlement) &&
-        isAddressEqual(payment.vault.target, target),
+        isAddressEqual(payment.vault.target, target) &&
+        isAddressEqual(payment.pool, pool),
       'Unexpected card funding route',
     )
   }
@@ -228,7 +229,7 @@ export async function setupCards(
   if (shares && vault) await check(shares, vault.earnShare, vault.asset, vault.vault)
   if (extra && flows && vault) {
     await check(extra.cash, flows.privateAsset, flows.privateAsset)
-    await check(extra.converted, vault.earnShare, flows.privateAsset, vault.vault)
+    await check(extra.converted, vault.earnShare, flows.privateAsset, vault.vault, flows.pool)
     const spender = (address: Address) =>
       local.wallet.readContract({
         address: flows.router,
@@ -309,7 +310,7 @@ export async function setupCards(
       other.route(1n, pathUsd, pathUsd, recovery),
       program.spenderId,
       program.settlement,
-      pathUsd,
+      zeroAddress,
       zeroAddress,
       zeroHash,
     ])

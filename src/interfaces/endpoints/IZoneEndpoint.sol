@@ -10,7 +10,6 @@ struct Route {
     address input;
     address output;
     address recovery; // L1 recipient of a failed return deposit. Never supplied by the withdrawal.
-    uint128 maxInput;
 }
 
 /// @notice What one withdrawal asks a route to do. Callback data is abi.encode(Instruction).

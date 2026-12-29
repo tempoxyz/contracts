@@ -8,7 +8,6 @@ import {
   erc20Abi,
   http,
   isAddressEqual,
-  maxUint128,
   parseAbi,
   parseEventLogs,
   zeroAddress,
@@ -234,7 +233,7 @@ export function localEndpoints(
     return logs[0]!.args.id
   }
   function route(org: bigint, input: Address, output: Address, recovery: Address) {
-    return { portal, org, input, output, recovery, maxInput: maxUint128 }
+    return { portal, org, input, output, recovery }
   }
   async function enable(token: Address) {
     await portalAdmin.writeContractSync({
@@ -325,7 +324,6 @@ export function localEndpoints(
   function vaultRoutes(
     vault: Address,
     pool: Address,
-    customerId: Hex,
     cash: Address,
     share: Address,
     orgId: bigint,
@@ -335,22 +333,13 @@ export function localEndpoints(
       route: route(orgId, deposit ? cash : share, deposit ? share : cash, recovery),
       vault,
       pool,
-      customerId,
-      deposit,
       version: zeroHash,
     })
     return [terms(true), terms(false)] as const
   }
   async function earn(endpoint: Address, ...terms: Parameters<typeof vaultRoutes>) {
     const bind = (r: ScriptInput['earn'][number]) =>
-      configure('EarnEndpoint', endpoint, 'registerVault', [
-        r.route,
-        r.vault,
-        r.pool,
-        r.customerId,
-        r.deposit,
-        r.version,
-      ])
+      configure('EarnEndpoint', endpoint, 'registerVault', [r.route, r.vault, r.pool, r.version])
     const [deposit, redeem] = vaultRoutes(...terms)
     return { deposit: await bind(deposit), redeem: await bind(redeem) }
   }

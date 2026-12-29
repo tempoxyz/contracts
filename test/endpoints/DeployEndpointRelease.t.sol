@@ -64,12 +64,10 @@ contract DeployEndpointReleaseTest is EndpointFixture {
         input.earn = new DeployEndpointsScript.EarnRoute[](1);
         input.earn[0].route = _route(first, address(usd), address(earnShare));
         input.earn[0].vault = IEarnVault(address(earnVault));
-        input.earn[0].deposit = true;
         input.cards = new DeployEndpointsScript.CardRoute[](1);
         input.cards[0].route = _route(first, address(usd), address(usd));
         input.cards[0].programId = SPENDER_ID;
         input.cards[0].destination = settlement;
-        input.cards[0].token = address(usd);
 
         DeployEndpointsScript routes = new DeployEndpointsScript();
         (DeployEndpointsScript.Output memory out, DeployEndpointsScript.Registrations memory pending) =

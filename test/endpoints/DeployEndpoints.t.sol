@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
-import { SpenderStatus } from "bridge-spender/src/ISpenderHandler.sol";
+import { ISpenderHandler, SpenderStatus } from "bridge-spender/src/ISpenderHandler.sol";
+import { SpenderFactory } from "bridge-spender/src/SpenderFactory.sol";
+import { IFactory } from "bridge-spender/src/lib/IFactory.sol";
 import { SpenderFactoryErrorsAndEvents } from "bridge-spender/src/SpenderFactoryErrorsAndEvents.sol";
 
 import { DeployEndpointsScript } from "../../script/endpoints/DeployEndpoints.s.sol";
@@ -9,6 +11,7 @@ import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
 import { Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
 import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
+import { SpenderTempoSpend } from "../../src/spend/providers/bridge/SpenderTempoSpend.sol";
 import { IBridgeSpenderFactory } from "../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
 import { EarnEndpoint } from "../../src/endpoints/EarnEndpoint.sol";
 import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
@@ -32,7 +35,6 @@ contract BroadcastingDeployEndpoints is KeyedDeployEndpoints {
 }
 
 contract DeployEndpointsTest is EndpointFixture {
-    bytes32 internal constant CUSTOMER = "account";
     address internal deployer = vm.addr(DEPLOYER_PK);
     address internal multisig = makeAddr("multisig");
     IPropAMMVenue internal pool;
@@ -54,14 +56,10 @@ contract DeployEndpointsTest is EndpointFixture {
         assertEq(pending.cards.length, 3);
         for (uint256 n; n < 3; ++n) {
             assertEq(pending.earn[n], _earnCall(input.earn[n]));
+            assertEq(pending.cards[n], _cardCall(input.cards[n]));
             assertEq(out.earn.route(out.earnRoutes[n]).portal, address(0));
             assertEq(out.cards.route(out.cardRoutes[n]).portal, address(0));
         }
-        assertEq(pending.cards[0], _programCall(input.cards[0]));
-        assertEq(pending.cards[1], _programCall(input.cards[1]));
-        assertEq(pending.cards[2], _convertedCall(input.cards[2]));
-        assertEq(out.earn.customerOwner(address(pool), CUSTOMER), 0);
-        assertEq(out.cards.customerOwner(address(pool), CUSTOMER), 0);
 
         // The deployer never had the role.
         for (uint256 n; n < 3; ++n) {
@@ -177,7 +175,7 @@ contract DeployEndpointsTest is EndpointFixture {
         (DeployEndpointsScript.Output memory out,) = script.run(_input(deployer));
 
         DeployEndpointsScript.Input memory input = _input(deployer);
-        input.earn[0].route.maxInput += 1;
+        input.earn[0].route.recovery = stray;
         _expectMismatch(address(out.earn), out.earnRoutes[0]);
         script.verify(input, out);
 
@@ -187,7 +185,7 @@ contract DeployEndpointsTest is EndpointFixture {
         script.verify(input, out);
 
         input = _input(deployer);
-        input.earn[2].customerId = "another";
+        input.earn[2].pool = IPropAMMVenue(stray);
         _expectMismatch(address(out.earn), out.earnRoutes[2]);
         script.verify(input, out);
 
@@ -201,8 +199,9 @@ contract DeployEndpointsTest is EndpointFixture {
         _expectMismatch(address(out.cards), out.cardRoutes[1]);
         script.verify(input, out);
 
+        // Without its pool the same card would settle in the vault's asset.
         input = _input(deployer);
-        input.cards[2].token = address(usd);
+        input.cards[2].pool = IPropAMMVenue(address(0));
         _expectMismatch(address(out.cards), out.cardRoutes[2]);
         script.verify(input, out);
 
@@ -221,23 +220,16 @@ contract DeployEndpointsTest is EndpointFixture {
         DeployEndpointsScript.Input memory input = _input(deployer);
         (DeployEndpointsScript.Output memory out,) = script.run(input);
 
-        vm.mockCall(address(earnVault), abi.encodeCall(earnVault.engine, ()), abi.encode(stray));
+        vm.mockCall(address(earnVault), abi.encodeCall(earnVault.asset, ()), abi.encode(stray));
         _expectMismatch(address(out.earn), out.earnRoutes[0]);
         script.verify(input, out);
-        vm.mockCall(address(earnVault), abi.encodeCall(earnVault.engine, ()), abi.encode(address(engine)));
+        vm.mockCall(address(earnVault), abi.encodeCall(earnVault.asset, ()), abi.encode(address(usd)));
 
-        vm.mockCall(
-            address(out.cards),
-            abi.encodeWithSignature("customerOwner(address,bytes32)", pool, CUSTOMER),
-            abi.encode(bytes32("another org"))
-        );
+        // The pool's other token is what a converted card settles in.
+        vm.mockCall(address(pool), abi.encodeCall(pool.quoteToken, ()), abi.encode(stray));
         _expectMismatch(address(out.cards), out.cardRoutes[2]);
         script.verify(input, out);
-        vm.mockCall(
-            address(out.cards),
-            abi.encodeWithSignature("customerOwner(address,bytes32)", pool, CUSTOMER),
-            abi.encode(keccak256(abi.encode(address(first), ORG)))
-        );
+        vm.mockCall(address(pool), abi.encodeCall(pool.quoteToken, ()), abi.encode(address(unit)));
         script.verify(input, out);
 
         vm.mockCall(address(out.cards), abi.encodeCall(out.cards.factory, ()), abi.encode(stray));
@@ -248,6 +240,22 @@ contract DeployEndpointsTest is EndpointFixture {
         vm.prank(deployer);
         out.cards.disable(out.cardRoutes[1]);
         _expectMismatch(address(out.cards), out.cardRoutes[1]);
+        script.verify(input, out);
+    }
+
+    /// @dev Their owners may replace these without a new route, so an approved input still verifies.
+    function test_verifyAcceptsAReplacedEngineOracleHandlerAndImplementation() public {
+        _setUpScript();
+        DeployEndpointsScript.Input memory input = _input(deployer);
+        (DeployEndpointsScript.Output memory out,) = script.run(input);
+        vm.mockCall(address(earnVault), abi.encodeCall(earnVault.engine, ()), abi.encode(stray));
+        vm.mockCall(address(pool), abi.encodeCall(pool.oracle, ()), abi.encode(stray));
+        ISpenderHandler handler = ISpenderHandler(address(new SpenderTempoSpend(IFactory(address(bridgeFactory)))));
+        address implementation = address(new SpenderFactory());
+        vm.startPrank(bridgeAdmin);
+        bridgeFactory.setSpenderHandler(PREFIX_TEMPO_SPEND, handler);
+        bridgeFactory.upgradeToAndCall(implementation, abi.encodeCall(SpenderFactory.initializeV2, ()));
+        vm.stopPrank();
         script.verify(input, out);
     }
 
@@ -301,6 +309,14 @@ contract DeployEndpointsTest is EndpointFixture {
         _bridgeGovernorCall(abi.encodePacked("TSUV", uint8(1), address(earnVault)));
         script.verify(input, out);
 
+        // The program ID must still name the clone the endpoint pays through.
+        bytes memory named = abi.encodeCall(bridgeFactory.getSpenderAddress, (SPENDER_ID));
+        vm.mockCall(address(bridgeFactory), named, abi.encode(stray));
+        _expectNotSettling(address(out.cards), out.cardRoutes[0]);
+        script.verify(input, out);
+        vm.mockCall(address(bridgeFactory), named, abi.encode(spender));
+        script.verify(input, out);
+
         uint256 state = vm.snapshotState();
         vm.prank(bridgePauser);
         bridgeFactory.pause();
@@ -327,31 +343,24 @@ contract DeployEndpointsTest is EndpointFixture {
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         script.plan(input, live.earn, live.cards);
 
-        // A replaced engine stops every route but the stablecoin card. The rest register again under new IDs.
-        address replaced = makeAddr("engine");
-        vm.etch(replaced, address(engine).code);
-        vm.mockCall(address(earnVault), abi.encodeCall(earnVault.engine, ()), abi.encode(replaced));
-        _expectMismatch(address(live.earn), live.earnRoutes[0]);
-        script.verify(input, live);
-
-        DeployEndpointsScript.CardRoute[] memory funded = new DeployEndpointsScript.CardRoute[](2);
-        (funded[0], funded[1]) = (input.cards[1], input.cards[2]);
-        input.cards = funded;
+        // The same terms under another version are other routes, beside the live ones.
+        for (uint256 n; n < 3; ++n) {
+            input.earn[n].version = input.cards[n].version = "v2";
+        }
         DeployEndpointsScript.Output memory out;
         (out, pending) = script.plan(input, live.earn, live.cards);
         assertEq(address(out.earn), address(live.earn));
         assertEq(address(out.cards), address(live.cards));
         assertEq(pending.earn.length, 3);
-        assertEq(pending.cards.length, 2);
+        assertEq(pending.cards.length, 3);
         for (uint256 n; n < 3; ++n) {
             assertEq(pending.earn[n], _earnCall(input.earn[n]));
+            assertEq(pending.cards[n], _cardCall(input.cards[n]));
             assertNotEq(out.earnRoutes[n], live.earnRoutes[n]);
+            assertNotEq(out.cardRoutes[n], live.cardRoutes[n]);
             assertEq(out.earn.route(out.earnRoutes[n]).portal, address(0));
+            assertEq(out.cards.route(out.cardRoutes[n]).portal, address(0));
         }
-        assertEq(pending.cards[0], _programCall(input.cards[0]));
-        assertEq(pending.cards[1], _convertedCall(input.cards[1]));
-        assertEq(out.cards.route(out.cardRoutes[0]).portal, address(0));
-        assertEq(out.cards.route(out.cardRoutes[1]).portal, address(0));
 
         _submit(address(out.earn), pending.earn, out.earnRoutes);
         _submit(address(out.cards), pending.cards, out.cardRoutes);
@@ -381,28 +390,20 @@ contract DeployEndpointsTest is EndpointFixture {
         script.run(input);
     }
 
+    /// @dev A pool converts only a vault's asset.
+    function test_aCardPoolWithoutAVaultFailsTheRun() public {
+        _setUpScript();
+        DeployEndpointsScript.Input memory input = _input(multisig);
+        input.cards[0].pool = pool;
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        script.run(input);
+    }
+
     function test_refusesABadInput() public {
         _setUpScript();
         DeployEndpointsScript.Input memory input = _input(multisig);
         input.spenderFactory = IBridgeSpenderFactory(address(0));
         vm.expectRevert(DeployEndpointsScript.BindingFailed.selector);
-        script.run(input);
-
-        input = _input(multisig);
-        input.earn[0].customerId = CUSTOMER;
-        _expectIncompleteConversion(address(0), CUSTOMER);
-        script.run(input);
-        input = _input(multisig);
-        input.earn[2].customerId = 0;
-        _expectIncompleteConversion(address(pool), 0);
-        script.run(input);
-        input = _input(multisig);
-        input.cards[1].customerId = CUSTOMER;
-        _expectIncompleteConversion(address(0), CUSTOMER);
-        script.run(input);
-        input = _input(multisig);
-        input.cards[2].customerId = 0;
-        _expectIncompleteConversion(address(pool), 0);
         script.run(input);
 
         input = _input(address(0));
@@ -439,26 +440,19 @@ contract DeployEndpointsTest is EndpointFixture {
         EarnEndpoint.Position memory p = out.earn.position(out.earnRoutes[2]);
         assertTrue(p.deposit);
         assertEq(address(p.vault.target), address(earnVault));
-        assertEq(address(p.conversion.pool), address(pool));
-        assertEq(p.conversion.par, 1e8);
+        assertEq(address(p.pool), address(pool));
         assertFalse(out.earn.position(out.earnRoutes[1]).deposit);
-        assertEq(address(out.earn.position(out.earnRoutes[1]).conversion.pool), address(0));
+        assertEq(address(out.earn.position(out.earnRoutes[1]).pool), address(0));
 
         assertEq(address(out.cards.program(out.cardRoutes[0]).vault.target), address(0));
         BridgeCardEndpoint.Program memory funded = out.cards.program(out.cardRoutes[1]);
         assertEq(address(funded.vault.target), address(earnVault));
-        assertEq(address(funded.conversion.pool), address(0));
+        assertEq(address(funded.pool), address(0));
         assertEq(funded.token, address(usd));
         BridgeCardEndpoint.Program memory converted = out.cards.program(out.cardRoutes[2]);
         assertEq(address(converted.vault.target), address(earnVault));
-        assertEq(address(converted.conversion.pool), address(pool));
-        assertEq(converted.conversion.customerId, CUSTOMER);
+        assertEq(address(converted.pool), address(pool));
         assertEq(converted.token, address(unit));
-        assertEq(converted.clone, spender);
-
-        bytes32 owner = keccak256(abi.encode(address(first), ORG));
-        assertEq(out.earn.customerOwner(address(pool), CUSTOMER), owner);
-        assertEq(out.cards.customerOwner(address(pool), CUSTOMER), owner);
     }
 
     function _assertAddresses(string memory json, DeployEndpointsScript.Output memory out) private pure {
@@ -492,10 +486,6 @@ contract DeployEndpointsTest is EndpointFixture {
         vm.expectRevert(abi.encodeWithSelector(DeployEndpointsScript.NotSettling.selector, endpoint, id));
     }
 
-    function _expectIncompleteConversion(address pool_, bytes32 customerId) private {
-        vm.expectRevert(abi.encodeWithSelector(DeployEndpointsScript.IncompleteConversion.selector, pool_, customerId));
-    }
-
     function _expectOperatorMismatch(address endpoint, address operator, address pendingOperator) private {
         vm.expectRevert(
             abi.encodeWithSelector(DeployEndpointsScript.OperatorMismatch.selector, endpoint, operator, pendingOperator)
@@ -512,20 +502,12 @@ contract DeployEndpointsTest is EndpointFixture {
     }
 
     function _earnCall(DeployEndpointsScript.EarnRoute memory e) private pure returns (bytes memory) {
-        return
-            abi.encodeCall(EarnEndpoint.registerVault, (e.route, e.vault, e.pool, e.customerId, e.deposit, e.version));
+        return abi.encodeCall(EarnEndpoint.registerVault, (e.route, e.vault, e.pool, e.version));
     }
 
-    function _programCall(DeployEndpointsScript.CardRoute memory c) private pure returns (bytes memory) {
+    function _cardCall(DeployEndpointsScript.CardRoute memory c) private pure returns (bytes memory) {
         return abi.encodeCall(
-            BridgeCardEndpoint.registerProgram, (c.route, c.programId, c.destination, c.token, c.vault, c.version)
-        );
-    }
-
-    function _convertedCall(DeployEndpointsScript.CardRoute memory c) private pure returns (bytes memory) {
-        return abi.encodeCall(
-            BridgeCardEndpoint.registerConvertedProgram,
-            (c.route, c.programId, c.destination, c.token, c.vault, c.pool, c.customerId, c.version)
+            BridgeCardEndpoint.registerProgram, (c.route, c.programId, c.destination, c.vault, c.pool, c.version)
         );
     }
 
@@ -538,36 +520,31 @@ contract DeployEndpointsTest is EndpointFixture {
         address cash = address(usd);
         address share = address(earnShare);
         input.earn = new DeployEndpointsScript.EarnRoute[](3);
-        input.earn[0] = _earnRoute(_route(first, cash, share), true);
-        input.earn[1] = _earnRoute(_route(first, share, cash), false);
-        input.earn[2] = _earnRoute(_route(first, address(unit), share), true);
-        (input.earn[2].pool, input.earn[2].customerId) = (pool, CUSTOMER);
+        IPropAMMVenue none = IPropAMMVenue(address(0));
+        input.earn[0] = _earnRoute(_route(first, cash, share), none);
+        input.earn[1] = _earnRoute(_route(first, share, cash), none);
+        input.earn[2] = _earnRoute(_route(first, address(unit), share), pool);
         input.cards = new DeployEndpointsScript.CardRoute[](3);
-        input.cards[0] = _cardRoute(cash, cash, address(0));
-        input.cards[1] = _cardRoute(share, cash, address(earnVault));
-        input.cards[2] = _cardRoute(share, address(unit), address(earnVault));
-        (input.cards[2].pool, input.cards[2].customerId) = (pool, CUSTOMER);
+        input.cards[0] = _cardRoute(cash, address(0), none);
+        input.cards[1] = _cardRoute(share, address(earnVault), none);
+        input.cards[2] = _cardRoute(share, address(earnVault), pool);
     }
 
-    function _earnRoute(Route memory r, bool deposit) private view returns (DeployEndpointsScript.EarnRoute memory) {
-        return
-            DeployEndpointsScript.EarnRoute(r, IEarnVault(address(earnVault)), IPropAMMVenue(address(0)), 0, deposit, 0);
+    function _earnRoute(Route memory r, IPropAMMVenue venue)
+        private
+        view
+        returns (DeployEndpointsScript.EarnRoute memory)
+    {
+        return DeployEndpointsScript.EarnRoute(r, IEarnVault(address(earnVault)), venue, 0);
     }
 
-    function _cardRoute(address input, address token, address vault)
+    function _cardRoute(address input, address vault, IPropAMMVenue venue)
         private
         view
         returns (DeployEndpointsScript.CardRoute memory)
     {
         return DeployEndpointsScript.CardRoute(
-            _route(first, input, input),
-            SPENDER_ID,
-            settlement,
-            token,
-            IEarnVault(vault),
-            IPropAMMVenue(address(0)),
-            0,
-            0
+            _route(first, input, input), SPENDER_ID, settlement, IEarnVault(vault), venue, 0
         );
     }
 }

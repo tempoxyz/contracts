@@ -230,7 +230,7 @@ abstract contract EndpointFixture is TempoEnv {
     }
 
     function _route(Delivery p, address input, address output) internal view returns (Route memory) {
-        return Route(address(p), ORG, input, output, recovery, 100e6);
+        return Route(address(p), ORG, input, output, recovery);
     }
 
     function _position(Delivery p, bool deposit, bytes32 version) internal returns (bytes32) {
@@ -240,8 +240,6 @@ abstract contract EndpointFixture is TempoEnv {
             _route(p, deposit ? cash : share, deposit ? share : cash),
             IEarnVault(address(earnVault)),
             IPropAMMVenue(address(0)),
-            0,
-            deposit,
             version
         );
     }
@@ -252,8 +250,8 @@ abstract contract EndpointFixture is TempoEnv {
             _route(p, token, token),
             SPENDER_ID,
             settlement,
-            address(usd),
             IEarnVault(fromVault ? address(earnVault) : address(0)),
+            IPropAMMVenue(address(0)),
             version
         );
     }

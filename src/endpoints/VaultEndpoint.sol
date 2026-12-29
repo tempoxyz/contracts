@@ -8,66 +8,43 @@ import { IPropAMMPriceOracle, IPropAMMVenue } from "../interfaces/external/propa
 import { ZoneEndpoint } from "./ZoneEndpoint.sol";
 
 /// @dev The vault and optional, strictly one-to-one conversion shared by Earn and share-funded cards.
+///      A route pins the vault and pool, not their replaceable parts: the vault's engine and the pool's oracle
+///      are read on each callback, and exact balance checks decide whether it settles.
 abstract contract VaultEndpoint is ZoneEndpoint {
     struct Vault {
         IEarnVault target;
         address asset;
-        address engine;
     }
-
-    struct Conversion {
-        IPropAMMVenue pool;
-        bytes32 customerId;
-        address oracle;
-        uint256 par;
-    }
-
-    /// @notice On this endpoint a pool customer's rounding credit belongs to one org on one Portal:
-    ///         keccak256(portal, org). Org numbers are local to a Zone, so the Portal is part of the owner.
-    ///         The pool keeps credit per taker and customer ID, and the endpoint is the taker, so an ID need not
-    ///         be unique across endpoints or routers.
-    mapping(address pool => mapping(bytes32 customerId => bytes32 owner)) public customerOwner;
-
-    event CustomerBound(address indexed pool, bytes32 indexed customerId, address indexed portal, uint64 org);
 
     function _vault(IEarnVault target, address share) internal view returns (Vault memory v) {
-        v = Vault(target, target.asset(), target.engine());
+        v = Vault(target, target.asset());
         if (
-            v.asset == share || !StdPrecompiles.TIP20_FACTORY.isTIP20(v.asset) || v.engine.code.length == 0
+            v.asset == share || !StdPrecompiles.TIP20_FACTORY.isTIP20(v.asset) || target.engine().code.length == 0
                 || target.earnShare() != share
         ) revert InvalidRoute();
     }
 
     function _checkVault(Vault memory v, address share) internal view {
-        if (v.target.engine() != v.engine || v.target.asset() != v.asset || v.target.earnShare() != share) {
-            revert InvalidRoute();
-        }
+        if (v.target.asset() != v.asset || v.target.earnShare() != share) revert InvalidRoute();
     }
 
-    function _conversion(address asset, address cash, IPropAMMVenue pool, bytes32 customerId)
-        internal
-        view
-        returns (Conversion memory c)
-    {
+    /// @dev Zero pool iff the cash is already the vault asset. Otherwise the pool trades exactly that pair.
+    function _checkPool(IPropAMMVenue pool, address asset, address cash) internal view {
         if (asset == cash) {
-            if (address(pool) != address(0) || customerId != 0) revert InvalidRoute();
+            if (address(pool) != address(0)) revert InvalidRoute();
         } else {
-            // TIP-20 decimals are fixed, so par needs no decimal check.
-            if (address(pool) == address(0) || customerId == 0) revert InvalidRoute();
+            if (address(pool) == address(0)) revert InvalidRoute();
             _direction(pool, asset, cash);
-            address oracle = pool.oracle();
-            c = Conversion(pool, customerId, oracle, 10 ** uint256(IPropAMMPriceOracle(oracle).decimals()));
         }
     }
 
-    function _bindCustomer(Conversion memory c, address portal, uint64 org) internal {
-        if (address(c.pool) == address(0)) return;
-        bytes32 owner = keccak256(abi.encode(portal, org));
-        bytes32 bound = customerOwner[address(c.pool)][c.customerId];
-        if (bound == owner) return;
-        if (bound != 0) revert InvalidRoute();
-        customerOwner[address(c.pool)][c.customerId] = owner;
-        emit CustomerBound(address(c.pool), c.customerId, portal, org);
+    /// @dev The pool's other token, which a converted card route settles in.
+    function _counterpart(IPropAMMVenue pool, address asset) internal view returns (address) {
+        address base = pool.baseToken();
+        address quote = pool.quoteToken();
+        if (base == asset) return quote;
+        if (quote == asset) return base;
+        revert InvalidRoute();
     }
 
     function _direction(IPropAMMVenue pool, address from, address to) private view returns (bool) {
@@ -79,18 +56,22 @@ abstract contract VaultEndpoint is ZoneEndpoint {
     }
 
     /// @dev The pool enforces freshness and zero tolerance at par. Check both sides, not just its report.
-    function _convert(Conversion memory c, address from, address to, uint256 amount, bytes32 ref) internal {
-        bool sell = _direction(c.pool, from, to);
-        if (c.pool.oracle() != c.oracle) revert InvalidRoute();
+    ///      The route ID is the pool customer: every route is one Portal and org, so rounding credit, which a
+    ///      fill at par never leaves, cannot pass between orgs.
+    function _convert(IPropAMMVenue pool, address from, address to, uint256 amount, bytes32 customer, bytes32 ref)
+        internal
+    {
+        bool sell = _direction(pool, from, to);
+        // TIP-20 decimals are fixed, so par needs no decimal check.
+        uint256 par = 10 ** uint256(IPropAMMPriceOracle(pool.oracle()).decimals());
         uint256 beforeIn = _balance(from);
         uint256 beforeOut = _balance(to);
-        _approve(from, address(c.pool), amount);
+        _approve(from, address(pool), amount);
         uint256 out =
-            c.pool.swapExactInput(sell, amount, amount, address(this), c.customerId, ref, block.timestamp, c.par, 0, 0);
-        _spent(from, address(c.pool));
+            pool.swapExactInput(sell, amount, amount, address(this), customer, ref, block.timestamp, par, 0, 0);
+        _spent(from, address(pool));
         if (out != amount || _balance(from) != beforeIn - amount || _balance(to) != beforeOut + amount) {
             revert IncorrectAmount();
         }
-        if (c.pool.oracle() != c.oracle || _direction(c.pool, from, to) != sell) revert InvalidRoute();
     }
 }

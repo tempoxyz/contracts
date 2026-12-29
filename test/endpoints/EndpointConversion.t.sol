@@ -7,17 +7,15 @@ import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVen
 import { Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
 import { IBridgeSpenderClone } from "../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
 import { EarnEndpoint } from "../../src/endpoints/EarnEndpoint.sol";
-import { VaultEndpoint } from "../../src/endpoints/VaultEndpoint.sol";
+import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
 import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
-import { DirectPoolFixture, IDirectPoolAdmin } from "./DirectPoolFixture.sol";
+import { DirectPoolFixture } from "./DirectPoolFixture.sol";
 import { PayWithRebate } from "./EndpointFixture.sol";
 
-/// @dev DirectPropAMM itself is in DirectPoolFixture. This double can change terms inside a fill.
+/// @dev DirectPropAMM itself is in DirectPoolFixture. This double can misfill, and keeps the last customer.
 contract ParityPool {
     enum Fault {
         None,
-        Reprice,
-        Reverse,
         Short,
         Misreport,
         Refund
@@ -26,8 +24,9 @@ contract ParityPool {
     address public baseToken;
     address public quoteToken;
     address public oracle = address(this);
-    uint8 public constant decimals = 8;
+    uint8 public decimals = 8;
     Fault public fault;
+    bytes32 public customer;
 
     constructor(address base, address quote) {
         baseToken = base;
@@ -36,6 +35,10 @@ contract ParityPool {
 
     function change(Fault mode) external {
         fault = mode;
+    }
+
+    function setDecimals(uint8 next) external {
+        decimals = next;
     }
 
     function swapExactInput(
@@ -50,14 +53,13 @@ contract ParityPool {
         uint256 tolerance,
         uint256
     ) external returns (uint256) {
-        require(minimum == amount && expected == 1e8 && tolerance == 0 && expiry == block.timestamp);
-        require(recipient == msg.sender && account == "account" && ref != 0);
+        require(minimum == amount && expected == 10 ** uint256(decimals) && tolerance == 0 && expiry == block.timestamp);
+        require(recipient == msg.sender && ref != 0);
+        customer = account;
         ITIP20 from = ITIP20(sell ? baseToken : quoteToken);
         ITIP20 to = ITIP20(sell ? quoteToken : baseToken);
         require(from.transferFrom(msg.sender, address(this), amount));
         require(to.transfer(recipient, amount - (fault == Fault.Short ? 1 : 0)));
-        if (fault == Fault.Reprice) oracle = msg.sender;
-        if (fault == Fault.Reverse) (baseToken, quoteToken) = (quoteToken, baseToken);
         if (fault == Fault.Refund) require(from.transfer(recipient, 1));
         return amount + (fault == Fault.Misreport ? 1 : 0);
     }
@@ -125,36 +127,10 @@ contract EndpointConversionTest is DirectPoolFixture {
         unit.mint(address(first), 100e6);
     }
 
-    function _install(IPropAMMVenue pool, bool deposit) private returns (bytes32) {
-        address cash = address(unit);
-        address share = address(earnShare);
-        return earn.registerVault(
-            _route(first, deposit ? cash : share, deposit ? share : cash),
-            IEarnVault(address(earnVault)),
-            pool,
-            "account",
-            deposit,
-            0
-        );
-    }
-
-    function _card(IPropAMMVenue pool) private returns (bytes32) {
-        return cards.registerConvertedProgram(
-            _route(first, address(earnShare), address(earnShare)),
-            SPENDER_ID,
-            settlement,
-            address(unit),
-            IEarnVault(address(earnVault)),
-            pool,
-            "account",
-            0
-        );
-    }
-
     function test_convertInBothDirectionsWithoutKeepingAssetsOrAllowances() public {
         IPropAMMVenue pool = _pool();
-        bytes32 deposit = _install(pool, true);
-        bytes32 redeem = _install(pool, false);
+        bytes32 deposit = _convertedPosition(pool, true, 0);
+        bytes32 redeem = _convertedPosition(pool, false, 0);
         _deliver(first, address(earn), address(unit), AMOUNT, _instruction(deposit, 0));
         uint128 minted = first.net();
         uint128 assets = uint128(earnVault.previewRedeem(minted));
@@ -171,7 +147,7 @@ contract EndpointConversionTest is DirectPoolFixture {
     function test_earnEventsReportBothSidesOfEachRoute() public {
         IPropAMMVenue pool = _pool();
         _checkEarnEvents(entry, exit, address(usd));
-        _checkEarnEvents(_install(pool, true), _install(pool, false), address(unit));
+        _checkEarnEvents(_convertedPosition(pool, true, 0), _convertedPosition(pool, false, 0), address(unit));
     }
 
     /// @dev A direct deposit into the vault gives the expected shares.
@@ -201,9 +177,9 @@ contract EndpointConversionTest is DirectPoolFixture {
         address cash = address(usd);
         address share = address(earnShare);
         address vault = address(earnVault);
-        bytes32 deposit = _install(pool, true);
-        bytes32 redeem = _install(pool, false);
-        bytes32 card = _card(pool);
+        bytes32 deposit = _convertedPosition(pool, true, 0);
+        bytes32 redeem = _convertedPosition(pool, false, 0);
+        bytes32 card = _convertedProgram(pool, 0);
         _unspent(address(transport), address(unit), address(first), cash, _instruction(buy, 0));
         _unspent(address(earn), cash, vault, cash, _instruction(entry, 0));
         _unspent(address(earn), share, vault, share, _instruction(exit, 0));
@@ -225,7 +201,7 @@ contract EndpointConversionTest is DirectPoolFixture {
 
     function test_convertedCardPaysCashAndReturnsShares() public {
         IPropAMMVenue pool = _pool();
-        Instruction memory ins = _instruction(_card(pool), PAYMENT);
+        Instruction memory ins = _instruction(_convertedProgram(pool, 0), PAYMENT);
         uint256 cost = earnVault.previewWithdraw(PAYMENT);
         vm.expectCall(address(earnShare), abi.encodeCall(ITIP20.approve, (address(earnVault), 0)), 0);
         _deliver(first, address(cards), address(earnShare), AMOUNT, ins);
@@ -241,7 +217,7 @@ contract EndpointConversionTest is DirectPoolFixture {
     }
 
     function test_unusedShareBudgetIsReturnedAndCannotBePulledLater() public {
-        Instruction memory ins = _instruction(_card(_pool()), PAYMENT);
+        Instruction memory ins = _instruction(_convertedProgram(_pool(), 0), PAYMENT);
         uint256 cost = earnVault.previewWithdraw(PAYMENT);
         vm.mockCall(address(earnVault), abi.encodeCall(earnVault.previewWithdraw, (PAYMENT)), abi.encode(cost + 1));
         _deliver(first, address(cards), address(earnShare), AMOUNT, ins);
@@ -250,7 +226,7 @@ contract EndpointConversionTest is DirectPoolFixture {
     }
 
     function test_convertedPaymentCannotLeaveASurplusInTheOtherCurrency() public {
-        Instruction memory ins = _instruction(_card(_pool()), PAYMENT);
+        Instruction memory ins = _instruction(_convertedProgram(_pool(), 0), PAYMENT);
         unit.grantRole(ISSUER_ROLE, spender);
         vm.etch(spender, type(PayWithRebate).runtimeCode);
         _rejected();
@@ -266,7 +242,7 @@ contract EndpointConversionTest is DirectPoolFixture {
 
     function test_vaultMustDeliverExactAssetsAndReportActualCostBeforeConversion() public {
         IPropAMMVenue pool = _pool();
-        Instruction memory ins = _instruction(_card(pool), PAYMENT);
+        Instruction memory ins = _instruction(_convertedProgram(pool, 0), PAYMENT);
         vm.expectCall(address(pool), abi.encodeWithSelector(pool.swapExactInput.selector), 0);
         _replaceVault(PAYMENT, 0);
         _rejected();
@@ -281,7 +257,7 @@ contract EndpointConversionTest is DirectPoolFixture {
 
     function test_redeemNetMinimumAndReportedOutputMustBothHold() public {
         IPropAMMVenue pool = _pool();
-        bytes32 id = _install(pool, false);
+        bytes32 id = _convertedPosition(pool, false, 0);
         Instruction memory ins = _instruction(id, 0);
         _replaceVault(PAYMENT, PAYMENT);
         ins.minNet = PAYMENT - FEE + 1;
@@ -296,7 +272,7 @@ contract EndpointConversionTest is DirectPoolFixture {
     }
 
     function test_depositCannotLeaveIntermediateAssetsBehind() public {
-        bytes32 id = _install(_pool(), true);
+        bytes32 id = _convertedPosition(_pool(), true, 0);
         _replaceVault(AMOUNT, PAYMENT);
         vm.prank(address(first));
         earnShare.transfer(address(earnVault), PAYMENT);
@@ -306,7 +282,7 @@ contract EndpointConversionTest is DirectPoolFixture {
     }
 
     function test_convertedCardStillRequiresCurrentVaultAdmission() public {
-        Instruction memory ins = _instruction(_card(_pool()), PAYMENT);
+        Instruction memory ins = _instruction(_convertedProgram(_pool(), 0), PAYMENT);
         _bridgeGovernorCall(abi.encodePacked("TSUV", uint8(0), address(earnVault)));
         _rejected();
         _deliver(first, address(cards), address(earnShare), AMOUNT, ins);
@@ -315,7 +291,7 @@ contract EndpointConversionTest is DirectPoolFixture {
 
     function test_badFillsCannotPayOrConsumeShares() public {
         IPropAMMVenue pool = _pool();
-        Instruction memory ins = _instruction(_card(pool), PAYMENT);
+        Instruction memory ins = _instruction(_convertedProgram(pool, 0), PAYMENT);
         uint256 balance = earnShare.balanceOf(address(first));
         vm.expectCall(spender, abi.encodeWithSelector(IBridgeSpenderClone.publicCall.selector), 0);
         for (uint8 fault = 1; fault <= uint8(type(ParityPool.Fault).max); ++fault) {
@@ -327,82 +303,93 @@ contract EndpointConversionTest is DirectPoolFixture {
         }
     }
 
-    function test_aPoolCustomerBelongsToOneOrgOnOnePortal() public {
-        IPropAMMVenue pool = _pool();
-        _install(pool, true);
-        assertEq(earn.customerOwner(address(pool), "account"), keccak256(abi.encode(address(first), ORG)));
-        // The same org may share it across directions and products.
-        _install(pool, false);
-        _card(pool);
+    /// @dev The pool keeps rounding credit per customer, and a route belongs to one org on one Portal.
+    function test_eachRouteIsItsOwnPoolCustomer() public {
+        ParityPool pool = ParityPool(address(_pool()));
+        IPropAMMVenue venue = IPropAMMVenue(address(pool));
         Route memory r = _route(first, address(unit), address(earnShare));
         r.org = ORG + 1;
-        IEarnVault vault = IEarnVault(address(earnVault));
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        earn.registerVault(r, vault, pool, "account", true, 0);
-        earn.registerVault(r, vault, pool, "another account", true, 0);
-        Route memory c = _route(first, address(earnShare), address(earnShare));
-        c.org = ORG + 1;
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerConvertedProgram(c, SPENDER_ID, settlement, address(unit), vault, pool, "account", 0);
-        // Org numbers are local to a Zone: the same number on another Portal is another org.
-        Route memory other = _route(second, address(unit), address(earnShare));
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        earn.registerVault(other, vault, pool, "account", true, 0);
-        earn.registerVault(other, vault, pool, "second zone account", true, 0);
+        bytes32 peer = earn.registerVault(r, IEarnVault(address(earnVault)), venue, 0);
+        bytes32 deposit = _convertedPosition(venue, true, 0);
+        bytes32 redeem = _convertedPosition(venue, false, 0);
+        bytes32 card = _convertedProgram(venue, 0);
+        assertNotEq(peer, deposit);
+        _deliver(first, address(earn), address(unit), AMOUNT, _instruction(deposit, 0));
+        assertEq(pool.customer(), deposit);
+        first.relay(address(earn), address(unit), AMOUNT, ORG + 1, TAG, _data(_instruction(peer, 0)));
+        assertEq(pool.customer(), peer);
+        _deliver(first, address(earn), address(earnShare), AMOUNT, _instruction(redeem, 0));
+        assertEq(pool.customer(), redeem);
+        _deliver(first, address(cards), address(earnShare), AMOUNT, _instruction(card, PAYMENT));
+        assertEq(pool.customer(), card);
     }
 
-    /// @dev The pool keeps credit per taker and customer ID, so another org may use the same ID on another endpoint.
-    function test_aPoolCustomerIsBoundPerEndpoint() public {
-        IDirectPoolAdmin pool = _directPool();
-        assertNotEq(
-            pool.roundingRouteKey(address(earn), address(earn), "account"),
-            pool.roundingRouteKey(address(cards), address(cards), "account")
+    /// @dev Par is one unit at the oracle's own precision, read on each fill.
+    function test_parFollowsTheLiveOracleDecimals() public {
+        IPropAMMVenue pool = _pool();
+        bytes32 id = _convertedPosition(pool, true, 0);
+        ParityPool(address(pool)).setDecimals(18);
+        vm.expectCall(
+            address(pool),
+            abi.encodeCall(
+                pool.swapExactInput, (false, AMOUNT, AMOUNT, address(earn), id, REF, block.timestamp, 1e18, 0, 0)
+            )
         );
-        vm.expectEmit(address(earn));
-        emit VaultEndpoint.CustomerBound(address(pool), "account", address(first), ORG);
-        _install(pool, true);
-        Route memory r = _route(second, address(earnShare), address(earnShare));
-        r.org = ORG + 1;
-        vm.expectEmit(address(cards));
-        emit VaultEndpoint.CustomerBound(address(pool), "account", address(second), ORG + 1);
-        cards.registerConvertedProgram(
-            r, SPENDER_ID, settlement, address(unit), IEarnVault(address(earnVault)), pool, "account", 0
-        );
-        assertEq(earn.customerOwner(address(pool), "account"), keccak256(abi.encode(address(first), ORG)));
-        assertEq(cards.customerOwner(address(pool), "account"), keccak256(abi.encode(address(second), ORG + 1)));
+        _deliver(first, address(earn), address(unit), AMOUNT, _instruction(id, 0));
+        assertGt(first.credited(address(earnShare), address(this)), 0);
+    }
+
+    /// @dev No vault pays in the input, a vault in its asset, and a vault with a pool in the pool's other token.
+    function test_vaultAndPoolSetTheSettlementToken() public {
+        IPropAMMVenue pool = _pool();
+        IPropAMMVenue reversed = IPropAMMVenue(address(new ParityPool(address(unit), address(usd))));
+        unit.mint(address(reversed), 100e6);
+        _checkFunding(stable, address(0), IPropAMMVenue(address(0)), address(usd));
+        _checkFunding(shares, address(earnVault), IPropAMMVenue(address(0)), address(usd));
+        _checkFunding(_convertedProgram(pool, 0), address(earnVault), pool, address(unit));
+        _checkFunding(_convertedProgram(reversed, 0), address(earnVault), reversed, address(unit));
+    }
+
+    function _checkFunding(bytes32 id, address vault, IPropAMMVenue pool, address token) private {
+        BridgeCardEndpoint.Program memory p = cards.program(id);
+        assertEq(p.spenderId, SPENDER_ID);
+        assertEq(p.destination, settlement);
+        assertEq(p.token, token);
+        assertEq(address(p.vault.target), vault);
+        assertEq(p.vault.asset, vault == address(0) ? address(0) : address(usd));
+        assertEq(address(p.pool), address(pool));
+        ITIP20 other = ITIP20(token == address(usd) ? address(unit) : address(usd));
+        uint256 paid = ITIP20(token).balanceOf(settlement);
+        uint256 otherPaid = other.balanceOf(settlement);
+        Instruction memory ins = _instruction(id, PAYMENT);
+        // Card routes of one program share their references.
+        ins.ref = id;
+        _deliver(first, address(cards), cards.route(id).input, AMOUNT, ins);
+        assertEq(ITIP20(token).balanceOf(settlement), paid + PAYMENT);
+        assertEq(other.balanceOf(settlement), otherPaid);
     }
 
     function test_convertedCardsNeedADistinctTip20PaymentToken() public {
-        Route memory r = _route(first, address(earnShare), address(earnShare));
-        IEarnVault vault = IEarnVault(address(earnVault));
-        // Paying in the vault asset is a share-funded program, not an unconverted converted one.
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerConvertedProgram(
-            r, SPENDER_ID, settlement, address(usd), vault, IPropAMMVenue(address(0)), 0, "new"
-        );
-        IPropAMMVenue fake = IPropAMMVenue(address(new ParityPool(address(usd), stray)));
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerConvertedProgram(r, SPENDER_ID, settlement, stray, vault, fake, "account", 0);
+        // The pool's other token is not a TIP-20, is the share itself, or belongs to a pool without the asset.
+        address[2][3] memory pairs =
+            [[address(usd), stray], [address(earnShare), address(usd)], [address(unit), address(earnShare)]];
+        for (uint256 n; n < pairs.length; ++n) {
+            IPropAMMVenue pool = IPropAMMVenue(address(new ParityPool(pairs[n][0], pairs[n][1])));
+            vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+            _convertedProgram(pool, 0);
+        }
     }
 
-    function test_noImplicitPairOrCustomerAndNoOracleReplacement() public {
-        IPropAMMVenue pool = _pool();
-        Route memory r = _route(first, address(unit), address(earnShare));
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        earn.registerVault(r, IEarnVault(address(earnVault)), pool, 0, true, 0);
+    function test_thePoolMustTradeExactlyTheRoutePair() public {
         IPropAMMVenue wrong = IPropAMMVenue(address(new ParityPool(address(usd), address(earnShare))));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        _install(wrong, true);
+        _convertedPosition(wrong, true, 0);
         IPropAMMVenue backward = IPropAMMVenue(address(new ParityPool(address(earnShare), address(usd))));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        _install(backward, false);
-        r.input = address(earnShare);
+        _convertedPosition(backward, false, 0);
+        // The share is never the cash side, even on a pool that trades it.
+        Route memory r = _route(first, address(earnShare), address(earnShare));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        earn.registerVault(r, IEarnVault(address(earnVault)), wrong, "account", true, 0);
-        Instruction memory ins = _instruction(_install(pool, true), 0);
-        vm.mockCall(address(pool), abi.encodeCall(pool.oracle, ()), abi.encode(stray));
-        vm.expectCall(address(pool), abi.encodeWithSelector(pool.swapExactInput.selector), 0);
-        _rejected();
-        _deliver(first, address(earn), address(unit), AMOUNT, ins);
+        earn.registerVault(r, IEarnVault(address(earnVault)), wrong, 0);
     }
 }

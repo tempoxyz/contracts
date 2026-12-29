@@ -1,4 +1,4 @@
-import { isAddressEqual, maxUint128, parseAbi, zeroHash, type Address, type Hex } from 'viem'
+import { isAddressEqual, maxUint128, parseAbi, type Address, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { Abis, Actions } from 'viem/tempo'
 import { setAccessEligibility } from '@tempoxyz/contracts/deployments/operations'
@@ -51,14 +51,10 @@ export async function setupEarn(context: E2eContext, environment: Environment.St
     privateKeyToAccount(environment.accounts.deployer.privateKey),
     privateKeyToAccount(environment.accounts.zoneAdministrator.privateKey),
   )
-  // A pool customer's credit belongs to one org on one Portal, so the second org gets its own ID.
-  const terms = (org: bigint, recovery: Address, customerId: Hex) =>
-    local.vaultRoutes(earnVault, conversion.pool, customerId, cash, earnShare, org, recovery)
+  const terms = (org: bigint, recovery: Address) =>
+    local.vaultRoutes(earnVault, conversion.pool, cash, earnShare, org, recovery)
   const { earn: address, earnRoutes: ids } = await local.deployEndpoints({
-    earn: [
-      ...terms(1n, user.address, conversion.customerId),
-      ...terms(2n, operator.address, randomId()),
-    ],
+    earn: [...terms(1n, user.address), ...terms(2n, operator.address)],
   })
   if (context.deployment.access.kind === 'tip403-whitelist') {
     await setAccessEligibility({
@@ -158,16 +154,12 @@ export async function prepareEarn(
       terms.org === (actor === 'operator' ? 2n : 1n) &&
       isAddressEqual(terms.input, token) &&
       isAddressEqual(terms.output, output) &&
-      terms.maxInput >= input.amount &&
       isAddressEqual(terms.recovery, common.tempoRefundRecipient) &&
       position.deposit === input.deposit &&
       isAddressEqual(position.vault.target, common.vault) &&
       isAddressEqual(position.vault.asset, context.contracts.asset) &&
-      isAddressEqual(position.vault.engine, context.contracts.engine) &&
       !!pool &&
-      isAddressEqual(position.conversion.pool, pool.pool) &&
-      // Each route's org owns its pool customer. The endpoint refuses one another org registered.
-      position.conversion.customerId !== zeroHash,
+      isAddressEqual(position.pool, pool.pool),
     'Earn route does not match this withdrawal',
   )
   // Conversion fills exactly at par, so the only bound is the net return. A deposit's vault assets
@@ -256,8 +248,6 @@ export async function withSecondZone(
       endpoints.address,
       earnVault,
       pool.pool,
-      // Org numbers are local to a Zone. This Zone's org 1 is another org and needs its own customer.
-      randomId(),
       cash,
       earnShare,
       1n,

@@ -14,7 +14,7 @@ import { VaultEndpoint } from "./VaultEndpoint.sol";
 contract EarnEndpoint is VaultEndpoint {
     struct Position {
         Vault vault;
-        Conversion conversion;
+        IPropAMMVenue pool;
         bool deposit;
     }
 
@@ -47,25 +47,23 @@ contract EarnEndpoint is VaultEndpoint {
         return _positions[id];
     }
 
-    /// @param pool Zero iff the private asset is already the vault asset.
-    function registerVault(
-        Route calldata r,
-        IEarnVault target,
-        IPropAMMVenue pool,
-        bytes32 customerId,
-        bool deposit,
-        bytes32 version
-    ) external onlyOperator returns (bytes32 id) {
+    /// @notice A route whose output is the vault's share deposits; one whose input is the share redeems.
+    /// @param pool Zero iff the cash side is already the vault asset.
+    function registerVault(Route calldata r, IEarnVault target, IPropAMMVenue pool, bytes32 version)
+        external
+        onlyOperator
+        returns (bytes32 id)
+    {
         if (r.input == r.output) revert InvalidRoute();
+        bool deposit = r.output == target.earnShare();
         Vault memory v = _vault(target, deposit ? r.output : r.input);
-        // Not every engine redeems at once. The route pins the engine, so checking once is enough.
-        if (!deposit && !ERC165Checker.supportsInterface(v.engine, type(IEarnEngineRedeem).interfaceId)) {
+        // Not every engine redeems at once. A later engine that cannot makes the vault revert, and the input
+        // bounces; this only refuses a route that could never settle.
+        if (!deposit && !ERC165Checker.supportsInterface(target.engine(), type(IEarnEngineRedeem).interfaceId)) {
             revert InvalidRoute();
         }
-        address cash = deposit ? r.input : r.output;
-        Conversion memory c = _conversion(v.asset, cash, pool, customerId);
-        _bindCustomer(c, r.portal, r.org);
-        Position memory p = Position(v, c, deposit);
+        _checkPool(pool, v.asset, deposit ? r.input : r.output);
+        Position memory p = Position(v, pool, deposit);
         id = _install(r, keccak256(abi.encode(p)), version);
         _positions[id] = p;
     }
@@ -75,10 +73,10 @@ contract EarnEndpoint is VaultEndpoint {
         Position memory p = _positions[i.route];
         Vault memory v = p.vault;
         address share = p.deposit ? r.output : r.input;
-        bool convert = address(p.conversion.pool) != address(0);
+        bool convert = address(p.pool) != address(0);
         uint256 base = convert ? _balance(v.asset) : 0;
         if (p.deposit) {
-            if (convert) _convert(p.conversion, r.input, v.asset, amount, i.ref);
+            if (convert) _convert(p.pool, r.input, v.asset, amount, i.route, i.ref);
             // After the pool's code has run, right before the vault is called.
             _checkVault(v, share);
             _approve(v.asset, address(v.target), amount);
@@ -92,7 +90,7 @@ contract EarnEndpoint is VaultEndpoint {
             _spent(share, address(v.target));
             if (convert) {
                 if (_balance(v.asset) != base + out) revert IncorrectAmount();
-                _convert(p.conversion, v.asset, r.output, out, i.ref);
+                _convert(p.pool, v.asset, r.output, out, i.route, i.ref);
             }
         }
         if (convert && _balance(v.asset) != base) revert IncorrectAmount();

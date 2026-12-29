@@ -27,8 +27,6 @@ contract ParOracle {
 
 /// @dev Routes that convert through the pinned DirectPropAMM build, on real TIP-20s.
 abstract contract DirectPoolFixture is EndpointFixture {
-    bytes32 internal constant CUSTOMER = "account";
-
     /// @dev Vault asset against the second token, stocked on both sides and open to both endpoints.
     function _directPool() internal returns (IDirectPoolAdmin pool) {
         // Built with the pool's own compiler, so deployed from the committed artifact.
@@ -61,24 +59,17 @@ abstract contract DirectPoolFixture is EndpointFixture {
         address cash = address(unit);
         address share = address(earnShare);
         return earn.registerVault(
-            _route(first, deposit ? cash : share, deposit ? share : cash),
-            IEarnVault(address(earnVault)),
-            pool,
-            CUSTOMER,
-            deposit,
-            version
+            _route(first, deposit ? cash : share, deposit ? share : cash), IEarnVault(address(earnVault)), pool, version
         );
     }
 
     function _convertedProgram(IPropAMMVenue pool, bytes32 version) internal returns (bytes32) {
-        return cards.registerConvertedProgram(
+        return cards.registerProgram(
             _route(first, address(earnShare), address(earnShare)),
             SPENDER_ID,
             settlement,
-            address(unit),
             IEarnVault(address(earnVault)),
             pool,
-            CUSTOMER,
             version
         );
     }

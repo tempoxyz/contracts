@@ -241,8 +241,6 @@ const reviewedAdministration: Record<string, string> = {
     'adds a route under a new ID; an existing ID never changes',
   'src/endpoints/BridgeCardEndpoint.sol registerProgram':
     'adds a route under a new ID, to a destination the program already authorizes',
-  'src/endpoints/BridgeCardEndpoint.sol registerConvertedProgram':
-    'as registerProgram, for a route that converts at par',
 }
 
 test('routers, spenders, endpoints and card programs are immutable apart from the reviewed endpoint operator', () => {

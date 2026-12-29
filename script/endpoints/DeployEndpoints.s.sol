@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
-import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { Script, console2 } from "forge-std/Script.sol";
 import { VmSafe } from "forge-std/Vm.sol";
 
 import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
-import { IPropAMMPriceOracle, IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
+import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
 import { Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
 import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
 import {
@@ -27,25 +26,22 @@ import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
 ///         (DeployEndpointReleaseScript) and register routes only through `plan` and `verify`.
 ///         docs/endpoints/design.md#deployment is the runbook.
 contract DeployEndpointsScript is Script {
-    /// @notice EarnEndpoint.registerVault's arguments. A zero pool means no conversion.
+    /// @notice EarnEndpoint.registerVault's arguments. A zero pool means no conversion. The route's side that is
+    ///         the vault's share sets the direction.
     struct EarnRoute {
         Route route;
         IEarnVault vault;
         IPropAMMVenue pool;
-        bytes32 customerId;
-        bool deposit;
         bytes32 version;
     }
 
-    /// @notice BridgeCardEndpoint.registerProgram's arguments, or registerConvertedProgram's with a pool.
+    /// @notice BridgeCardEndpoint.registerProgram's arguments. The settlement token follows from vault and pool.
     struct CardRoute {
         Route route;
         bytes32 programId;
         address destination;
-        address token;
         IEarnVault vault;
         IPropAMMVenue pool;
-        bytes32 customerId;
         bytes32 version;
     }
 
@@ -75,7 +71,6 @@ contract DeployEndpointsScript is Script {
     }
 
     error BindingFailed();
-    error IncompleteConversion(IPropAMMVenue pool, bytes32 customerId);
     error NoOperator();
     /// @dev The program does not settle this route now. Its registration stands if the setting is restored.
     error NotSettling(address endpoint, bytes32 id);
@@ -140,38 +135,20 @@ contract DeployEndpointsScript is Script {
         if (block.chainid != input.expectedChainId) revert UnexpectedChain(block.chainid, input.expectedChainId);
         if (input.operator == address(0)) revert NoOperator();
         if (address(input.spenderFactory) == address(0) && input.cards.length != 0) revert BindingFailed();
-        for (uint256 n; n < input.earn.length; ++n) {
-            _checkConversion(input.earn[n].pool, input.earn[n].customerId);
-        }
-        for (uint256 n; n < input.cards.length; ++n) {
-            _checkConversion(input.cards[n].pool, input.cards[n].customerId);
-        }
-    }
-
-    function _checkConversion(IPropAMMVenue pool, bytes32 customerId) private pure {
-        if ((address(pool) == address(0)) != (customerId == 0)) revert IncompleteConversion(pool, customerId);
     }
 
     function _registrations(Input calldata input) private pure returns (Registrations memory calls) {
         calls.earn = new bytes[](input.earn.length);
         for (uint256 n; n < input.earn.length; ++n) {
             EarnRoute calldata e = input.earn[n];
-            calls.earn[n] = abi.encodeCall(
-                EarnEndpoint.registerVault, (e.route, e.vault, e.pool, e.customerId, e.deposit, e.version)
-            );
+            calls.earn[n] = abi.encodeCall(EarnEndpoint.registerVault, (e.route, e.vault, e.pool, e.version));
         }
         calls.cards = new bytes[](input.cards.length);
         for (uint256 n; n < input.cards.length; ++n) {
             CardRoute calldata c = input.cards[n];
-            calls.cards[n] = address(c.pool) == address(0)
-                ? abi.encodeCall(
-                    BridgeCardEndpoint.registerProgram,
-                    (c.route, c.programId, c.destination, c.token, c.vault, c.version)
-                )
-                : abi.encodeCall(
-                    BridgeCardEndpoint.registerConvertedProgram,
-                    (c.route, c.programId, c.destination, c.token, c.vault, c.pool, c.customerId, c.version)
-                );
+            calls.cards[n] = abi.encodeCall(
+                BridgeCardEndpoint.registerProgram, (c.route, c.programId, c.destination, c.vault, c.pool, c.version)
+            );
         }
     }
 
@@ -210,12 +187,11 @@ contract DeployEndpointsScript is Script {
         }
         for (uint256 n; n < input.earn.length; ++n) {
             EarnRoute calldata e = input.earn[n];
-            EarnEndpoint.Position memory p =
-                EarnEndpoint.Position(_vault(e.vault), _conversion(e.pool, e.customerId), e.deposit);
+            bool deposit = e.route.output == e.vault.earnShare();
+            EarnEndpoint.Position memory p = EarnEndpoint.Position(_vault(e.vault), e.pool, deposit);
             bytes32 id = out.earnRoutes[n];
             _checkRoute(out.earn, id, e.route, abi.encode(p), abi.encode(out.earn.position(id)), e.version);
-            _checkShare(out.earn, id, e.vault, e.deposit ? e.route.output : e.route.input);
-            _checkCustomer(out.earn, id, e.route, p.conversion);
+            _checkShare(out.earn, id, e.vault, deposit ? e.route.output : e.route.input);
         }
         if (address(input.spenderFactory) == address(0)) {
             if (address(out.cards) != address(0)) revert BindingFailed();
@@ -225,11 +201,10 @@ contract DeployEndpointsScript is Script {
         if (out.cards.factory() != input.spenderFactory) revert BindingFailed();
         for (uint256 n; n < input.cards.length; ++n) {
             CardRoute calldata c = input.cards[n];
-            BridgeCardEndpoint.Program memory p = _program(input.spenderFactory, c);
+            BridgeCardEndpoint.Program memory p = _program(c);
             bytes32 id = out.cardRoutes[n];
             _checkRoute(out.cards, id, c.route, abi.encode(p), abi.encode(out.cards.program(id)), c.version);
             _checkShare(out.cards, id, c.vault, c.route.input);
-            _checkCustomer(out.cards, id, c.route, p.conversion);
             _checkSettles(out.cards, id, p);
         }
     }
@@ -263,59 +238,41 @@ contract DeployEndpointsScript is Script {
         if (address(vault) != address(0) && vault.earnShare() != share) revert RouteMismatch(address(endpoint), id);
     }
 
-    function _checkCustomer(
-        VaultEndpoint endpoint,
-        bytes32 id,
-        Route calldata r,
-        VaultEndpoint.Conversion memory conversion
-    ) private view {
-        if (address(conversion.pool) == address(0)) return;
-        if (
-            endpoint.customerOwner(address(conversion.pool), conversion.customerId)
-                != keccak256(abi.encode(r.portal, r.org))
-        ) revert RouteMismatch(address(endpoint), id);
-    }
-
-    /// @dev What the card endpoint rereads on every callback beyond the values the route pins.
+    /// @dev What the card endpoint rereads on every callback beyond the values the route pins, and Bridge's TS
+    ///      handler, which the clone pays through. The factory's own error says why it names none.
     function _checkSettles(BridgeCardEndpoint endpoint, bytes32 id, BridgeCardEndpoint.Program memory p) private view {
         IBridgeSpenderFactory factory = endpoint.factory();
-        if (factory.paused() || !factory.isAuthorizedDestination(p.spenderId, p.destination)) {
-            revert NotSettling(address(endpoint), id);
-        }
+        address clone = endpoint.cloneOf(p.spenderId);
+        if (
+            factory.paused() || factory.getSpenderAddress(p.spenderId) != clone
+                || !factory.isAuthorizedDestination(p.spenderId, p.destination)
+        ) revert NotSettling(address(endpoint), id);
+        factory.getSpenderHandlerWithCheckedPermissions("TS", clone);
         address vault = address(p.vault.target);
         if (vault == address(0)) return;
         (bool ok, bytes memory data) =
-            p.clone.staticcall(abi.encodeCall(IBridgeSpenderClone.publicGetCall, (abi.encodePacked("TSGV", vault))));
+            clone.staticcall(abi.encodeCall(IBridgeSpenderClone.publicGetCall, (abi.encodePacked("TSGV", vault))));
         if (!ok || !abi.decode(abi.decode(data, (bytes)), (bool))) revert NotSettling(address(endpoint), id);
     }
 
     function _vault(IEarnVault vault) private view returns (VaultEndpoint.Vault memory v) {
-        if (address(vault) != address(0)) v = VaultEndpoint.Vault(vault, vault.asset(), vault.engine());
+        if (address(vault) != address(0)) v = VaultEndpoint.Vault(vault, vault.asset());
     }
 
-    function _conversion(IPropAMMVenue pool, bytes32 customerId)
-        private
-        view
-        returns (VaultEndpoint.Conversion memory c)
-    {
-        if (address(pool) == address(0)) return c;
-        address oracle = pool.oracle();
-        c = VaultEndpoint.Conversion(pool, customerId, oracle, 10 ** uint256(IPropAMMPriceOracle(oracle).decimals()));
-    }
-
-    function _program(IBridgeSpenderFactory factory, CardRoute calldata c)
-        private
-        view
-        returns (BridgeCardEndpoint.Program memory p)
-    {
+    /// @dev The settlement token is the input, the vault's asset or, with a pool, the pool's other token.
+    function _program(CardRoute calldata c) private view returns (BridgeCardEndpoint.Program memory p) {
         p.spenderId = c.programId;
         p.destination = c.destination;
-        p.token = c.token;
-        p.clone = factory.getSpenderAddress(c.programId);
-        p.handler = factory.getSpenderHandlerWithCheckedPermissions("TS", p.clone);
-        p.delegator = IBeacon(address(factory)).implementation();
         p.vault = _vault(c.vault);
-        p.conversion = _conversion(c.pool, c.customerId);
+        p.pool = c.pool;
+        if (address(c.vault) == address(0)) {
+            p.token = c.route.input;
+        } else if (address(c.pool) == address(0)) {
+            p.token = p.vault.asset;
+        } else {
+            address base = c.pool.baseToken();
+            p.token = base == p.vault.asset ? c.pool.quoteToken() : base;
+        }
     }
 
     function _log(Output memory out, Registrations memory pending) private pure {

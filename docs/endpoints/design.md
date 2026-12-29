@@ -11,10 +11,10 @@ the actors, invariants and accepted risks.
 
 ## What runs on L1
 
-| Receiver                                                         | Configure once per route                                              | One successful callback                                                                                        |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| [EarnEndpoint](../../src/endpoints/EarnEndpoint.sol)             | Vault, direction, optional DirectPropAMM pool and customer ID         | Deposit cash and return shares, or redeem shares and return cash. Conversion, if configured, must fill at par. |
-| [BridgeCardEndpoint](../../src/endpoints/BridgeCardEndpoint.sol) | Program, literal settlement account, payment token and optional vault | Pay via the existing program clone's TS handler. Return change in the input token.                             |
+| Receiver                                                         | Configure once per route                                                             | One successful callback                                                                                        |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| [EarnEndpoint](../../src/endpoints/EarnEndpoint.sol)             | Vault and optional DirectPropAMM pool                                                | Deposit cash and return shares, or redeem shares and return cash. Conversion, if configured, must fill at par. |
+| [BridgeCardEndpoint](../../src/endpoints/BridgeCardEndpoint.sol) | Program, literal settlement account, optional vault and, with a vault, optional pool | Pay via the existing program clone's TS handler. Return change in the input token.                             |
 
 Why separate addresses? An org enables an L1 address per token and direction, not per operation.
 An org can allow withdrawing shares to Earn for redemption without permitting the same withdrawal
@@ -30,12 +30,16 @@ Swaps are not part of this proposal. A venue that settles later needs its own de
    gateway. The org admin uses `setL1Target` for the input (withdraw to) and output (deposit from).
    An open direction does not require a target. The policy covers future members too.
 2. The product operator registers an immutable [route](../../src/interfaces/endpoints/IZoneEndpoint.sol).
-   Its ID commits to the chain, endpoint, terms, product binding and version. There is no route
-   setter or global pause. The operator can permanently retire individual IDs, including requests
-   still in flight. Replacing any term needs a new ID and a new signed instruction. A redemption
-   route needs an engine that redeems at once (`IEarnEngineRedeem`), and a share-funded card route
-   one that withdraws an exact amount (`IEarnEngineExactWithdraw`). Registration refuses others. It
-   also refuses program ID zero, and a TS handler whose `FACTORY()` is another factory.
+   Its ID commits to the chain, endpoint, route terms, product terms and version. The product terms are
+   the vault, its asset, the pool and the direction for Earn, and the program, settlement account, payment
+   token, vault, its asset and the pool for cards. The vault's engine, the pool's oracle, and Bridge's TS
+   handler and clone implementation are not terms: each callback uses the current ones
+   ([Upgrading a dependency](#upgrading-a-dependency)). There is no route setter or global pause. The
+   operator can permanently retire individual IDs, including requests still in flight. Replacing any term
+   needs a new ID and a new signed instruction. Registration refuses a route that could not settle now: a
+   redemption route needs an engine that redeems at once (`IEarnEngineRedeem`), and a share-funded card
+   route one that withdraws an exact amount (`IEarnEngineExactWithdraw`). It also refuses program ID zero,
+   and a TS handler whose `FACTORY()` is another factory.
 3. Admit the actual token recipients and the pool taker separately. For cards, program governance
    must authorize the literal destination, clone, TS handler and any vault used. An org permission
    cannot replace these checks, account eligibility, or a wallet's authorization. Admit the
@@ -46,21 +50,27 @@ Swaps are not part of this proposal. A venue that settles later needs its own de
    able to claim, so do not use a vault, engine, program clone or the other endpoint for recovery.
    Verify current Portal admission, token eligibility and the ability to claim each output token.
    [Deployment](#deployment) names each call and its readback.
-4. For a converted route, choose the org's pool customer ID. A pool keeps rounding credit per taker
-   and customer ID. The endpoint is the taker for every org, so each org gets its own ID there: an ID
-   belongs to the first Portal and org that register it, recorded by `CustomerBound`, and registration
-   refuses it for another. Org numbers are local to a Zone, so the same number on another Portal is
-   another org and needs its own ID. Another endpoint or router is another taker, so it can reuse an
-   ID. A conversion at par leaves no credit.
+
+The contracts derive the rest. An Earn route whose output is the vault's share deposits, and one whose input
+is the share redeems. A card route's payment token follows from how it is funded:
+
+| Vault | Pool | The program is paid in                                     |
+| ----- | ---- | ---------------------------------------------------------- |
+| None  | None | The input token                                            |
+| Set   | None | The vault asset, from an exact withdrawal of shares        |
+| Set   | Set  | The pool's other token, after converting that asset at par |
+
+A pool keeps rounding credit per taker and customer ID. The endpoint is the taker for every org and passes
+the route ID as the customer ID, so no two orgs share a credit. A conversion at par leaves none.
 
 For example, for a vault with no conversion:
 
 ```solidity
-Route memory r = Route(portal, org, asset, share, recovery, cap);
-bytes32 entry = earn.registerVault(r, vault, IPropAMMVenue(address(0)), 0, true, version);
-// The inverse route has its own input cap and can outlive entry.
-Route memory back = Route(portal, org, share, asset, recovery, shareCap);
-bytes32 exit = earn.registerVault(back, vault, IPropAMMVenue(address(0)), 0, false, version);
+Route memory r = Route(portal, org, asset, share, recovery);
+bytes32 entry = earn.registerVault(r, vault, IPropAMMVenue(address(0)), version);
+// The inverse route is separate and can outlive entry.
+Route memory back = Route(portal, org, share, asset, recovery);
+bytes32 exit = earn.registerVault(back, vault, IPropAMMVenue(address(0)), version);
 ```
 
 The operator is a multisig from construction and registers every route. Its role moves in two steps:
@@ -167,8 +177,9 @@ reference, approves at most the amount quoted, clears any remainder and checks b
 the Messenger is admitted at rest; the receive policy opens only while the product runs, and exact
 balance checks decide what counts. An existing balance cannot stand in for the output. The operator
 controls new routes and availability, not a sweep or an update to an existing ID. Trust the approved
-dependencies and their administrators: checking the engine, pair, oracle, handler and beacon does not
-attest to arbitrary proxy internals. Vault, pool, clone and Portal calls can pull only what was
+dependencies and their administrators, who can replace an engine, oracle, handler or implementation under
+a live route. Each callback checks the vault's asset and share, the pool's pair, the program's clone and its
+authorizations, not the code behind them. Vault, pool, clone and Portal calls can pull only what was
 approved. Approve those implementations and their upgrade governance for the entire shared address,
 not just for the org requesting a route.
 
@@ -225,22 +236,21 @@ declaration only together with a new build.
 ### Before the script
 
 Registration, which the script tries and the multisig repeats, refuses a card route unless the last
-three items are true, and any route whose pool customer ID belongs to another org. **Nothing checks the
-others**, so read them back: a route registers without them and its callbacks bounce.
+three items are true. **Nothing checks the others**, so read them back: a route registers without them and
+its callbacks bounce.
 
-| Item                                       | Call, and who makes it                                                                                                                                           | Readback                                                                                                                                                                          |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The chain runs T15                         | None                                                                                                                                                             | `tempo_forkSchedule` reports T15 or later as `active`                                                                                                                             |
-| The tested runtime is the live one, on T15 | Run [Zones Compatibility](../../.github/workflows/zones-compatibility.yml) on `main`                                                                             | Its `T15 runtime pins` job compares this network and passes; a "nothing to compare" notice is not a pass                                                                          |
-| The same, on a later fork                  | Re-pin both [images](#run-locally) to that network's release, and move the lane's fork check with them. The T15 job no longer applies                            | The endpoint E2E lane passes on the new pins. The small flows of [Try each route](#after-the-script) are the live evidence                                                        |
-| Identity is enforced                       | Portal admin: `setIdentityConfig(registrar, true)`                                                                                                               | `portal.isIdentityEnforced()`                                                                                                                                                     |
-| The org exists, with its members           | Registrar: `createOrg(admin)`. Org admin: `addMembers(org, accounts)`                                                                                            | `OrgCreated` gives the ID for the route; `orgOf(account)` for each holder                                                                                                         |
-| Input and output tokens are enabled        | Portal admin: `enableToken(token)`                                                                                                                               | `isTokenEnabled(token)` and `areDepositsActive(token)`                                                                                                                            |
-| Outflow limits are agreed (TIP-1150)       | Portal admin: says whether it uses `setWithdrawalLimit(token, maxAmount, period)`. Operator: with a limit, keeps each route's `maxInput` at or below `maxAmount` | For each input token, `withdrawalLimit(token)` returns `(maxAmount, period, available)`, all zero without a limit, and `queuedWithdrawals(token)` returns equal `head` and `tail` |
-| Pool customer ID is the org's own          | Operator: choose one for each org on the endpoint                                                                                                                | `customerOwner(pool, id)` on this endpoint is zero, or `keccak256(abi.encode(portal, org))` for this org                                                                          |
-| TS runs for the program                    | Bridge admin: `setSpenderHandler("TS", handler)`. Governance, while TS is gated: `updateSpenderHandlerAllowlist("TS", spenderId, true)`                          | `factory.getSpenderHandlerWithCheckedPermissions("TS", clone)` returns the handler, whose `FACTORY()` is the factory; `paused()` is false                                         |
-| Settlement account is authorized           | Bridge governance: `updateSpenderDestination(spenderId, destination, true)`                                                                                      | `factory.isAuthorizedDestination(spenderId, destination)`                                                                                                                         |
-| Vault is allowed, for share funding        | Bridge governance: `governorCall(spenderId, "TS" "UV" 0x01 vault)`                                                                                               | `clone.publicGetCall("TS" "GV" vault)` decodes to true. The engine must support exact withdrawals                                                                                 |
+| Item                                       | Call, and who makes it                                                                                                                                                   | Readback                                                                                                                                                                          |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The chain runs T15                         | None                                                                                                                                                                     | `tempo_forkSchedule` reports T15 or later as `active`                                                                                                                             |
+| The tested runtime is the live one, on T15 | Run [Zones Compatibility](../../.github/workflows/zones-compatibility.yml) on `main`                                                                                     | Its `T15 runtime pins` job compares this network and passes; a "nothing to compare" notice is not a pass                                                                          |
+| The same, on a later fork                  | Re-pin both [images](#run-locally) to that network's release, and move the lane's fork check with them. The T15 job no longer applies                                    | The endpoint E2E lane passes on the new pins. The small flows of [Try each route](#after-the-script) are the live evidence                                                        |
+| Identity is enforced                       | Portal admin: `setIdentityConfig(registrar, true)`                                                                                                                       | `portal.isIdentityEnforced()`                                                                                                                                                     |
+| The org exists, with its members           | Registrar: `createOrg(admin)`. Org admin: `addMembers(org, accounts)`                                                                                                    | `OrgCreated` gives the ID for the route; `orgOf(account)` for each holder                                                                                                         |
+| Input and output tokens are enabled        | Portal admin: `enableToken(token)`                                                                                                                                       | `isTokenEnabled(token)` and `areDepositsActive(token)`                                                                                                                            |
+| Outflow limits are agreed (TIP-1150)       | Portal admin: says whether it uses `setWithdrawalLimit(token, maxAmount, period)`. Wallets and card services: with a limit, keep each withdrawal at or below `maxAmount` | For each input token, `withdrawalLimit(token)` returns `(maxAmount, period, available)`, all zero without a limit, and `queuedWithdrawals(token)` returns equal `head` and `tail` |
+| TS runs for the program                    | Bridge admin: `setSpenderHandler("TS", handler)`. Governance, while TS is gated: `updateSpenderHandlerAllowlist("TS", spenderId, true)`                                  | `factory.getSpenderHandlerWithCheckedPermissions("TS", clone)` returns the handler, whose `FACTORY()` is the factory; `paused()` is false                                         |
+| Settlement account is authorized           | Bridge governance: `updateSpenderDestination(spenderId, destination, true)`                                                                                              | `factory.isAuthorizedDestination(spenderId, destination)`                                                                                                                         |
+| Vault is allowed, for share funding        | Bridge governance: `governorCall(spenderId, "TS" "UV" 0x01 vault)`                                                                                                       | `clone.publicGetCall("TS" "GV" vault)` decodes to true. The engine must support exact withdrawals                                                                                 |
 
 The Bridge calls are those of steps [1](../spend/bridge/deploy.md#1-deploy-the-handler-once) and
 [3](../spend/bridge/deploy.md#3-turn-it-on-for-a-program) of its deployment, which write their calldata.
@@ -314,11 +324,11 @@ its own `outputPath`.
 1. **Register.** The multisig sends each Earn registration to the Earn endpoint and each card
    registration to the card endpoint, in order.
 2. **Verify.** Run the script's `verify` with the same input and the recorded output. It sends nothing
-   and needs no key. It reads the operator, each route with its vault, conversion and program, each
-   customer binding, each vault's share token and `disabled` from the chain, and reverts on the first
-   difference. For each card route it also makes the checks that every callback repeats: Bridge's
-   factory is not paused, the settlement account is authorized, and the vault, if the route has one, is
-   allowed.
+   and needs no key. It reads the operator, each route with its vault, pool and program, each vault's
+   share token and `disabled` from the chain, and reverts on the first difference. For each card route it
+   also makes the checks that every callback repeats: Bridge's factory is not paused and still gives the
+   program the same clone, the settlement account is authorized, and the vault, if the route has one, is
+   allowed. It also requires TS to be on for the program.
 
    ```sh
    CALLDATA=0x... # encodeFunctionData({ abi: deployEndpointsScriptAbi, functionName: 'verify', args: [input, output] })
@@ -328,10 +338,11 @@ its own `outputPath`.
 
    `verify` covers only the routes in the input. Confirm that `Configured` events name no others.
 
-   A `RouteMismatch` after a successful registration can mean that a dependency, such as the vault's
-   engine or the TS handler, changed since the script ran. Compare the recorded ID with the one in
-   `Configured`: they differ if it changed before registration, and match if it changed after. Review
-   the new dependency, and `disable` the route if the change was not intended.
+   `RouteMismatch` means that a route is missing, retired or different from the input, or that its vault
+   no longer has the same asset or share. Confirm that the multisig submitted that call unchanged, and
+   compare the recorded ID with the one in `Configured`. `verify` does not compare the vault's engine, the
+   pool's oracle, or Bridge's handler and clone implementation, which can change under a route. Review the
+   live ones before launch.
 
    `NotSettling` means that one of those card checks fails now, so callbacks on that route bounce. Use the
    readbacks in [Before the script](#before-the-script) to find which. The route needs no replacement: run
@@ -375,14 +386,12 @@ registration, `verify`, then its own admissions and a small payment. Do not use 
 new pair.
 
 Run [`plan`](#plan-the-routes) first, with an input that lists only the routes to add and the existing
-endpoints. Run it after any dependency change, because registration reads live values. A route still
-registered under the same ID reverts, so leave unaffected routes out.
+endpoints. A route already registered under the same ID reverts, even once retired, so leave those out.
 
 Give `verify` that same input and the output `plan` returned, which names the existing endpoints and
-the IDs the multisig approved. Do not take the IDs from `Configured`: a dependency that changed between
-`plan` and execution is pinned under a different ID, and `verify` recomputes from live values, so it
-would pass the new one. A `Configured` ID that differs from the plan's means that change happened.
-Review it and `disable` the route unless it was intended, then plan again.
+the IDs the multisig approved. An ID depends only on the input, the vault's asset and the pool's pair, so
+an upgrade between `plan` and execution does not change it. If `Configured` shows another ID, the
+registered terms are not the approved ones: `disable` that route and plan again.
 
 ### Activating returns
 
@@ -392,8 +401,8 @@ hash, every callback on that Portal would bounce until the routes moved to new e
 a canary first.
 
 1. **Canary.** [Deploy another pair](#deploy-another-pair) of endpoints with the same operator, with
-   its own output file. Register routes on the same Portal and org with a small `maxInput`, and repeat the
-   prerequisites, admissions and Bridge's acceptance above. The `T15 runtime pins` do not cover the
+   its own output file. Register routes on the same Portal and org, withdraw only small amounts, and repeat
+   the prerequisites, admissions and Bridge's acceptance above. The `T15 runtime pins` do not cover the
    upgraded Portal. No withdrawal to the canary predates the upgrade. The multisig calls
    `activateReturns(portal)` on the canary endpoints only. Then run a deposit, a redemption and a card
    payment, each with a nonzero deposit fee where the Portal charges one. For each, confirm
@@ -418,48 +427,45 @@ Repeat for each Portal.
 
 ## Upgrading a dependency
 
-A route pins what it was reviewed against: the vault's engine, the pool's oracle and par price, and
-the program's clone, TS handler and delegator. When one is replaced, every route that pins it stops, on
-every Portal and org: queued and new callbacks revert with `InvalidRoute` and the input bounces to its
-Zone fallback. **That includes redemptions**, so holders cannot exit through the endpoint until a new
-route is live. Triggers are `migrateEngine` on the vault, a new pool oracle, and Bridge's
-`setSpenderHandler` for `TS` or an upgrade of its delegator. Replacement routes cannot be registered
-early, because registration reads the current values.
+A route names its vault, pool and program, not their replaceable parts. When an owner replaces one of
+those parts, every route that uses it continues under the same ID, on every Portal and org, and its next
+callback runs the new one. **That includes instructions signed before the change.**
 
-| Change                       | Routes that stop                                       |
-| ---------------------------- | ------------------------------------------------------ |
-| Vault engine                 | Earn and share-funded card routes on that vault        |
-| Pool oracle                  | Converted routes through that pool                     |
-| TS handler, or the delegator | Every card route on that Bridge factory, no Earn route |
+| Change                                                                                                       | Effect on routes                               |
+| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
+| Vault engine (`migrateEngine`), pool oracle, TS handler (`setSpenderHandler`), Bridge's clone implementation | None stop, and no ID changes                   |
+| A pause, TS turned off, a removed destination or a disallowed vault                                          | Callbacks bounce until the setting is restored |
+| Another vault, pool, program, settlement account, recovery account, Portal or org                            | Needs a new route                              |
 
-A DirectPropAMM pool accepts a new oracle only while it is paused, so its conversions stop for that
-time too.
+A replacement that cannot settle a route makes its callbacks bounce, redemptions included, until its owner
+fixes it. No new route is needed then either. Causes are:
 
-Changing a recovery account, settlement account or `maxInput` also needs a new route, but the old one
-keeps working until it is retired. A pause, a removed destination or a disallowed vault needs none: the
-same route works again when the setting is restored.
+- **Engine:** it does not redeem at once (`IEarnEngineRedeem`), or, for share-funded cards, does not withdraw an
+  exact amount (`IEarnEngineExactWithdraw`). Registration checks this only once.
+- **Oracle:** it does not report exactly par, `10 ** decimals()`, or its report is stale. A DirectPropAMM pool
+  accepts a new oracle only while it is paused, so its conversions also bounce for that time.
+- **TS handler:** it was built for another factory, or does not allow the route's vault.
+- **Any of them:** it uses more gas than the callback requested.
 
-Agree advance notice with whoever controls each dependency. Then:
+A replacement that does settle is held to the same checks: the route's own terms, exact balances, a
+one-to-one conversion, the signed minimum return and, for a card, the exact payment within its budget. They
+do not show that the new code is safe, so review each change as for a new route. Agree advance notice with
+whoever controls each dependency. Then:
 
-1. **Stop submissions.** Wallets and card authorizations stop using the affected routes. Leave the
-   public exit open.
-2. **Drain.** Let queued callbacks settle, with the reads in [Activating returns](#activating-returns)
-   and the last submission in place of the Portal's upgrade. One still queued at the upgrade bounces, which
-   returns the input but fails an approved card payment.
-3. **Upgrade.** The dependency's owner makes the change. Read back the new engine, oracle, handler or
-   delegator and review it as for a new route.
-4. **Register.** The multisig registers each stopped route again. The new pinned value gives it a new
-   ID, even under the same `version`. The org, customer ID and admissions carry over. Admit anything
-   new, such as a replacement pool.
-5. **Check and publish.** Run `verify` on the new routes alone, as for [a later
-   route](#adding-a-later-route), and one small flow, then publish the new IDs to wallets and card
-   services. An instruction signed for the old ID cannot use the new one.
-6. **Resume, then retire.** Resume submissions, and `disable` the old IDs, which would otherwise work
-   again if the dependency ever returned to its old value.
+1. **Review.** Before the change, check the replacement against the list above, and its
+   [callback gas](#callback-gas). To keep queued callbacks off it, stop submissions and drain first, with the
+   reads in [Activating returns](#activating-returns) and the last submission in place of the Portal's upgrade.
+2. **Upgrade.** The dependency's owner makes the change. Read back the new engine, oracle, handler or
+   implementation.
+3. **Check.** Run one small flow on each kind of route that uses it. For cards, run `verify` too. It does not
+   compare the replaced part, only that the program still accepts the route.
 
-Sign new references after the upgrade. A card reference used before it stays used, because a program's
-references span its versions. If the operator multisig also controls the dependency, batch steps 3
-and 4 so that no callback falls between them.
+If a replacement is not acceptable, stop submissions and `disable` the routes that use it. That is permanent:
+the same terms then need a new `version`, and wallets and card services the new IDs. To replace a route's own
+term, register the new route as [a later one](#adding-a-later-route), publish its ID, then retire the old route
+once it has drained.
+
+A program's card references span its routes and versions, so one used before a change stays used.
 
 ## Settlement and cutover
 

@@ -199,7 +199,6 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
     function test_registrationOnlyAppendsAndRetirementIsPermanent() public {
         Route memory active = transport.route(buy);
         Route memory next = transport.route(buy);
-        next.maxInput = AMOUNT;
         next.recovery = stray;
         bytes32 replacement = transport.registerMarket(next, market, 0);
         assertNotEq(replacement, buy);
@@ -287,7 +286,7 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         vm.stopPrank();
     }
 
-    function test_zeroNetMinimumExpiredAndOverCapBounce() public {
+    function test_zeroNetMinimumAndExpiredBounce() public {
         Instruction memory ins = _instruction(buy, 0);
         assertEq(_data(ins).length, 544);
         // Every callback returns to the Zone, so an instruction must name a positive net return.
@@ -296,16 +295,13 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
             address(transport), address(usd), AMOUNT, _data(ins), ZoneEndpoint.InvalidInstruction.selector
         );
         ins.minNet = 1;
-        _expectReceiverError(
-            address(transport), address(usd), 100e6 + 1, _data(ins), ZoneEndpoint.InvalidInstruction.selector
-        );
         vm.warp(ins.expiry + 1);
         _expectReceiverError(
             address(transport), address(usd), AMOUNT, _data(ins), ZoneEndpoint.InvalidInstruction.selector
         );
     }
 
-    function test_maxInputAndExpiryAreInclusiveButTheReferenceAndInputCannotBeEmpty() public {
+    function test_expiryIsInclusiveButTheReferenceAndInputCannotBeEmpty() public {
         Instruction memory ins = _instruction(buy, 0);
         _expectReceiverError(address(transport), address(usd), 0, _data(ins), ZoneEndpoint.InvalidInstruction.selector);
         ins.ref = 0;
@@ -331,12 +327,9 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         transport.onWithdrawalReceived(2, address(second), TAG, address(usd), AMOUNT, data);
     }
 
-    function test_replacementEngineAssetAndShareStopPendingInstructions() public {
+    function test_replacementAssetAndShareStopPendingInstructions() public {
         bytes memory data = _data(_instruction(entry, 0));
         address v = address(earnVault);
-        vm.mockCall(v, abi.encodeCall(earnVault.engine, ()), abi.encode(address(this)));
-        _expectReceiverError(address(earn), address(usd), AMOUNT, data, ZoneEndpoint.InvalidRoute.selector);
-        vm.mockCall(v, abi.encodeCall(earnVault.engine, ()), abi.encode(address(engine)));
         vm.mockCall(v, abi.encodeCall(earnVault.asset, ()), abi.encode(address(unit)));
         _expectReceiverError(address(earn), address(usd), AMOUNT, data, ZoneEndpoint.InvalidRoute.selector);
         vm.mockCall(v, abi.encodeCall(earnVault.asset, ()), abi.encode(address(usd)));

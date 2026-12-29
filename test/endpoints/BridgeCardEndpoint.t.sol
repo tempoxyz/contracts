@@ -6,6 +6,7 @@ import { IFactory } from "bridge-spender/src/lib/IFactory.sol";
 import { Vm } from "forge-std/Vm.sol";
 import { ITIP20, ITIP20Token } from "tempo-std/interfaces/ITIP20.sol";
 import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
+import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
 import { IZoneEndpoint, Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
 import { Spend } from "../../src/spend/providers/bridge/interfaces/IBridgeSpender.sol";
 import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
@@ -93,38 +94,40 @@ contract BridgeCardEndpointTest is EndpointFixture {
     function test_noUnknownProgramsOrUnauthorizedDestinations() public {
         Route memory r = _route(first, address(usd), address(usd));
         IEarnVault none = IEarnVault(address(0));
+        IPropAMMVenue noPool = IPropAMMVenue(address(0));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, SPENDER_ID, recovery, address(usd), none, 0);
+        cards.registerProgram(r, SPENDER_ID, recovery, none, noPool, 0);
         bytes32 aliasId = keccak256("alias");
         address[] memory targets = new address[](1);
         targets[0] = settlement;
         vm.prank(bridgeManager);
         bridgeFactory.createSpenderWithExistingContract(aliasId, targets, spender);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, aliasId, settlement, address(usd), none, 0);
+        cards.registerProgram(r, aliasId, settlement, none, noPool, 0);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, SPENDER_ID, settlement, address(usd), IEarnVault(address(earnVault)), 0);
+        cards.registerProgram(r, SPENDER_ID, settlement, IEarnVault(address(earnVault)), noPool, 0);
         // Program zero would share its references with every unregistered route ID.
         vm.prank(bridgeManager);
         bridgeFactory.createSpender(bytes32(0), targets);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, bytes32(0), settlement, address(usd), none, 0);
+        cards.registerProgram(r, bytes32(0), settlement, none, noPool, 0);
     }
 
     function test_noHandlerBuiltForAnotherFactory() public {
         Route memory r = _route(first, address(usd), address(usd));
         IEarnVault none = IEarnVault(address(0));
+        IPropAMMVenue noPool = IPropAMMVenue(address(0));
         SpenderTempoSpend other = new SpenderTempoSpend(IFactory(makeAddr("other factory")));
         vm.prank(bridgeAdmin);
         bridgeFactory.setSpenderHandler(PREFIX_TEMPO_SPEND, ISpenderHandler(address(other)));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, SPENDER_ID, settlement, address(usd), none, 0);
+        cards.registerProgram(r, SPENDER_ID, settlement, none, noPool, 0);
         // A handler without the getter is refused too.
         address noGetter = address(new PayFromStock());
         vm.prank(bridgeAdmin);
         bridgeFactory.setSpenderHandler(PREFIX_TEMPO_SPEND, ISpenderHandler(noGetter));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, SPENDER_ID, settlement, address(usd), none, 0);
+        cards.registerProgram(r, SPENDER_ID, settlement, none, noPool, 0);
     }
 
     function test_routeMustMatchTheInputAndTheReferenceIsUsedOnce() public {
@@ -163,7 +166,8 @@ contract BridgeCardEndpointTest is EndpointFixture {
     function test_anotherOrgConsumesACardReference() public {
         Route memory r = _route(second, address(usd), address(usd));
         r.org = ORG + 1;
-        bytes32 peer = cards.registerProgram(r, SPENDER_ID, settlement, address(usd), IEarnVault(address(0)), 0);
+        bytes32 peer =
+            cards.registerProgram(r, SPENDER_ID, settlement, IEarnVault(address(0)), IPropAMMVenue(address(0)), 0);
         vm.recordLogs();
         second.relay(address(cards), address(usd), AMOUNT, ORG + 1, TAG, _data(_instruction(peer, 1)));
 
@@ -203,25 +207,9 @@ contract BridgeCardEndpointTest is EndpointFixture {
         assertEq(usd.balanceOf(settlement), 0);
     }
 
-    function test_recheckHandlerAndDelegator() public {
-        Instruction memory ins = _instruction(stable, PAYMENT);
-        vm.mockCall(address(bridgeFactory), abi.encodeCall(bridgeFactory.implementation, ()), abi.encode(address(this)));
-        _cardError(ins, AMOUNT, ZoneEndpoint.InvalidRoute.selector);
-        vm.mockCall(
-            address(bridgeFactory),
-            abi.encodeCall(bridgeFactory.implementation, ()),
-            abi.encode(cards.program(stable).delegator)
-        );
-        vm.mockCall(
-            address(bridgeFactory),
-            abi.encodeCall(bridgeFactory.getSpenderHandlerWithCheckedPermissions, ("TS", spender)),
-            abi.encode(address(this))
-        );
-        _cardError(ins, AMOUNT, ZoneEndpoint.InvalidRoute.selector);
-        assertEq(usd.balanceOf(settlement), 0);
-    }
-
     function test_theProgramIdMustStillNameItsClone() public {
+        assertEq(cards.cloneOf(SPENDER_ID), spender);
+        assertEq(bridgeFactory.getSpenderAddress(SPENDER_ID), spender);
         vm.mockCall(
             address(bridgeFactory),
             abi.encodeCall(bridgeFactory.getSpenderAddress, (SPENDER_ID)),
@@ -289,8 +277,8 @@ contract BridgeCardEndpointTest is EndpointFixture {
         uint128 fee,
         bool fromVault
     ) public {
-        // Up to one past the route's 100e6 cap.
-        amount = uint128(bound(amount, 1, 100e6 + 1));
+        // A route sets no limit of its own. The Portal holds more than this of either token.
+        amount = uint128(bound(amount, 1, 500e6));
         payment = uint128(bound(payment, 0, amount));
         minNet = uint128(bound(minNet, 0, amount));
         feeCap = uint128(bound(feeCap, 0, 50_000));
@@ -300,7 +288,7 @@ contract BridgeCardEndpointTest is EndpointFixture {
         ins.minNet = minNet;
         ins.feeCap = feeCap;
         uint256 used = payment == 0 || !fromVault ? payment : earnVault.previewWithdraw(payment);
-        bool fits = amount <= 100e6 && payment != 0 && minNet != 0 && fee <= feeCap && amount >= used + minNet + feeCap
+        bool fits = payment != 0 && minNet != 0 && fee <= feeCap && amount >= used + minNet + feeCap
             && amount >= used + fee + 500;
         address token = fromVault ? address(earnShare) : address(usd);
         uint256 held = ITIP20(token).balanceOf(address(first));

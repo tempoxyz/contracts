@@ -262,8 +262,9 @@ wallet, before its route can be registered; steps 2, 4, 5 and 6 do not apply. Th
 payer the clone sees, so Bridge must confirm off chain that it accepts that address: nothing in the
 factory records payers. [Endpoint deployment](../../endpoints/design.md#deployment) has the full checklist.
 
-Replacing the "TS" handler or the factory's delegator stops every card endpoint route until its
-operator registers new ones, for all programs on the factory. Tell the operator first and follow the
+Replacing the "TS" handler or the factory's delegator does not stop card endpoint routes or change their
+IDs. The next callback of every program on the factory pays through the new one, and bounces if it cannot
+settle the route. Tell the endpoint's operator first and follow the
 [upgrade steps](../../endpoints/design.md#upgrading-a-dependency).
 
 ## Deploying from a profile

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
-import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { ERC165Checker } from "@openzeppelin/contracts/utils/introspection/ERC165Checker.sol";
 import { LibClone } from "solady/utils/LibClone.sol";
 import { StdPrecompiles } from "tempo-std/StdPrecompiles.sol";
@@ -21,16 +20,16 @@ import {
 
 /// @notice Pays an exact amount through an existing program's TS handler and returns change to the source Zone.
 /// @dev The endpoint, not an account or a CardSpender, is the clone's payer. The holder's withdrawal sets the payment.
+///      A route pins the program, settlement account, vault and pool. Bridge's handler and clone implementation
+///      are its own to replace: each callback reads the factory's current state, and exact balance checks decide
+///      what was paid.
 contract BridgeCardEndpoint is VaultEndpoint {
     struct Program {
         bytes32 spenderId;
         address destination;
         address token;
-        address clone;
-        address handler;
-        address delegator;
         Vault vault;
-        Conversion conversion;
+        IPropAMMVenue pool;
     }
 
     IBridgeSpenderFactory public immutable factory;
@@ -45,99 +44,66 @@ contract BridgeCardEndpoint is VaultEndpoint {
         return _programs[id];
     }
 
-    /// @notice Zero vault for stablecoin, otherwise the program must settle in the vault asset.
+    /// @notice The program's clone, which the factory derives from its ID.
+    function cloneOf(bytes32 programId) public view returns (address) {
+        return LibClone.predictDeterministicAddressERC1967BeaconProxy(address(factory), programId, address(factory));
+    }
+
+    /// @notice Three funding modes, set by vault and pool. The settlement token follows from them.
+    ///         No vault: the input pays itself. A vault: shares withdraw exactly the payment in the vault asset.
+    ///         A vault and a pool: that asset converts at par into the pool's other token, which pays.
+    /// @dev A converted program must admit the vault even though the clone sees only the stablecoin leg.
     function registerProgram(
         Route calldata r,
         bytes32 programId,
         address destination,
-        address token,
-        IEarnVault vault,
-        bytes32 version
-    ) external onlyOperator returns (bytes32 id) {
-        Program memory p;
-        if (address(vault) == address(0)) {
-            if (r.input != token) revert InvalidRoute();
-        } else {
-            p.vault = _vault(vault, r.input);
-            if (p.vault.asset != token) revert InvalidRoute();
-        }
-        return _installProgram(r, p, programId, destination, token, version);
-    }
-
-    /// @notice Explicitly different accounting: redeem, convert at par, then a *stablecoin* TS payment.
-    /// @dev The program must admit the vault even though the clone sees only the stablecoin leg.
-    function registerConvertedProgram(
-        Route calldata r,
-        bytes32 programId,
-        address destination,
-        address token,
         IEarnVault vault,
         IPropAMMVenue pool,
-        bytes32 customerId,
         bytes32 version
     ) external onlyOperator returns (bytes32 id) {
-        Program memory p;
-        p.vault = _vault(vault, r.input);
-        if (p.vault.asset == token || r.input == token) revert InvalidRoute();
-        p.conversion = _conversion(p.vault.asset, token, pool, customerId);
-        _bindCustomer(p.conversion, r.portal, r.org);
-        return _installProgram(r, p, programId, destination, token, version);
-    }
-
-    function _installProgram(
-        Route calldata r,
-        Program memory p,
-        bytes32 programId,
-        address destination,
-        address token,
-        bytes32 version
-    ) private returns (bytes32 id) {
-        if (
-            programId == bytes32(0) || r.input != r.output || !StdPrecompiles.TIP20_FACTORY.isTIP20(token)
-                || !_literalRecipient(destination)
-        ) revert InvalidRoute();
-
-        p.spenderId = programId;
-        p.token = token;
-        p.destination = destination;
-        p.clone = LibClone.predictDeterministicAddressERC1967BeaconProxy(address(factory), programId, address(factory));
-        p.handler = factory.getSpenderHandlerWithCheckedPermissions("TS", p.clone);
-        p.delegator = IBeacon(address(factory)).implementation();
-        if (
-            p.clone == destination || p.clone.code.length == 0 || p.handler.code.length == 0
-                || p.delegator.code.length == 0
-        ) {
+        if (programId == bytes32(0) || r.input != r.output || !_literalRecipient(destination)) {
             revert InvalidRoute();
         }
+        Program memory p;
+        p.spenderId = programId;
+        p.destination = destination;
+        p.pool = pool;
+        if (address(vault) == address(0)) {
+            if (address(pool) != address(0)) revert InvalidRoute();
+            p.token = r.input;
+        } else {
+            p.vault = _vault(vault, r.input);
+            p.token = address(pool) == address(0) ? p.vault.asset : _counterpart(pool, p.vault.asset);
+            if (p.token == r.input || !StdPrecompiles.TIP20_FACTORY.isTIP20(p.token)) revert InvalidRoute();
+            // Every share-funded payment withdraws an exact amount. A later engine that cannot makes the vault
+            // revert, and the input bounces; this only refuses a route that could never settle.
+            if (!ERC165Checker.supportsInterface(vault.engine(), type(IEarnEngineExactWithdraw).interfaceId)) {
+                revert InvalidRoute();
+            }
+        }
+        address clone = cloneOf(programId);
+        address handler = factory.getSpenderHandlerWithCheckedPermissions("TS", clone);
         // TS predicts the payer's clone from its own factory, so a handler built for another factory pays no
-        // program here. The route pins the handler, so checking once is enough.
-        if (_handlerFactory(p.handler) != address(factory)) revert InvalidRoute();
-        // Every share-funded payment withdraws an exact amount, which not every engine supports. The route pins
-        // the engine, so checking once is enough.
+        // program here. Refuse a route that could not settle today; later changes are Bridge's to make.
         if (
-            address(p.vault.target) != address(0)
-                && !ERC165Checker.supportsInterface(p.vault.engine, type(IEarnEngineExactWithdraw).interfaceId)
+            clone == destination || clone.code.length == 0 || handler.code.length == 0
+                || _handlerFactory(handler) != address(factory)
         ) revert InvalidRoute();
-        _checkProgram(p, r.input);
+        _checkProgram(p, clone, r.input);
         id = _install(r, keccak256(abi.encode(p)), version);
         _programs[id] = p;
     }
 
-    function _checkProgram(Program memory p, address input) private view {
+    function _checkProgram(Program memory p, address clone, address input) private view {
         if (
-            factory.paused() || factory.getSpenderAddress(p.spenderId) != p.clone
-                || factory.getSpenderHandlerWithCheckedPermissions("TS", p.clone) != p.handler
-                || IBeacon(address(factory)).implementation() != p.delegator
+            factory.paused() || factory.getSpenderAddress(p.spenderId) != clone
                 || !factory.isAuthorizedDestination(p.spenderId, p.destination)
         ) revert InvalidRoute();
         if (address(p.vault.target) != address(0)) {
             _checkVault(p.vault, input);
-            (bool ok, bytes memory data) = p.clone
-                .staticcall(
-                    abi.encodeCall(
-                        IBridgeSpenderClone.publicGetCall, (abi.encodePacked("TSGV", address(p.vault.target)))
-                    )
-                );
+            (bool ok, bytes memory data) = clone.staticcall(
+                abi.encodeCall(IBridgeSpenderClone.publicGetCall, (abi.encodePacked("TSGV", address(p.vault.target))))
+            );
             if (!ok || !abi.decode(abi.decode(data, (bytes)), (bool))) revert InvalidRoute();
         }
     }
@@ -159,7 +125,8 @@ contract BridgeCardEndpoint is VaultEndpoint {
 
     function _execute(Route memory r, uint128 amount, Instruction memory i) internal override returns (uint256) {
         Program memory p = _programs[i.route];
-        _checkProgram(p, r.input);
+        address clone = cloneOf(p.spenderId);
+        _checkProgram(p, clone, r.input);
         // Reserve the full fee cap, not just today's fee. A cheaper return must not increase buying power.
         uint256 reserve = uint256(i.minNet) + i.feeCap;
         if (i.payment == 0 || amount <= reserve) revert IncorrectAmount();
@@ -169,26 +136,28 @@ contract BridgeCardEndpoint is VaultEndpoint {
         if (cost > cap) revert IncorrectAmount();
 
         uint256 beforeInput = _balance(r.input);
-        uint256 beforeClone = ITIP20(r.input).balanceOf(p.clone);
+        uint256 beforeClone = ITIP20(r.input).balanceOf(clone);
         uint256 beforePayee = ITIP20(p.token).balanceOf(p.destination);
         // A stablecoin card's payment token is its input, checked below.
         uint256 beforeToken = shares ? _balance(p.token) : 0;
-        if (address(p.conversion.pool) != address(0)) {
-            _convertAndPay(p, r.input, i, cost);
+        if (address(p.pool) != address(0)) {
+            _convertAndPay(p, clone, r.input, i, cost);
         } else {
-            _pay(p, r.input, i, cost, shares);
+            _pay(p, clone, r.input, i, cost, shares);
         }
         // A share debit may cost less than quoted, never more. A stable debit must equal the payment.
         uint256 used = beforeInput - _balance(r.input);
         if (
             used == 0 || used > cost || (!shares && used != i.payment) || (shares && _balance(p.token) != beforeToken)
-                || ITIP20(r.input).balanceOf(p.clone) != beforeClone
+                || ITIP20(r.input).balanceOf(clone) != beforeClone
                 || ITIP20(p.token).balanceOf(p.destination) != beforePayee + i.payment
         ) revert IncorrectAmount();
         return amount - used;
     }
 
-    function _convertAndPay(Program memory p, address share, Instruction memory i, uint256 cost) private {
+    function _convertAndPay(Program memory p, address clone, address share, Instruction memory i, uint256 cost)
+        private
+    {
         uint256 beforeAsset = _balance(p.vault.asset);
         uint256 beforeShares = _balance(share);
         IEarnVault vault = p.vault.target;
@@ -200,13 +169,15 @@ contract BridgeCardEndpoint is VaultEndpoint {
             used == 0 || used > cost || _balance(share) != beforeShares - used
                 || _balance(p.vault.asset) != beforeAsset + i.payment
         ) revert IncorrectAmount();
-        _convert(p.conversion, p.vault.asset, p.token, i.payment, i.ref);
-        // The vault's engine and the pool ran their code since the first check, so check the pins again.
-        _checkProgram(p, share);
-        _pay(p, p.token, i, i.payment, false);
+        _convert(p.pool, p.vault.asset, p.token, i.payment, i.route, i.ref);
+        // The vault's engine and the pool ran their code since the first check, so check again.
+        _checkProgram(p, clone, share);
+        _pay(p, clone, p.token, i, i.payment, false);
     }
 
-    function _pay(Program memory p, address input, Instruction memory i, uint256 cost, bool shares) private {
+    function _pay(Program memory p, address clone, address input, Instruction memory i, uint256 cost, bool shares)
+        private
+    {
         Spend memory s = Spend({
             spenderId: p.spenderId,
             token: p.token,
@@ -217,8 +188,8 @@ contract BridgeCardEndpoint is VaultEndpoint {
             maxShares: shares ? cost : 0,
             ref: i.ref
         });
-        _approve(input, p.clone, cost);
-        IBridgeSpenderClone(p.clone).publicCall(abi.encodePacked("TSPS", abi.encode(s)));
-        _spent(input, p.clone);
+        _approve(input, clone, cost);
+        IBridgeSpenderClone(clone).publicCall(abi.encodePacked("TSPS", abi.encode(s)));
+        _spent(input, clone);
     }
 }
