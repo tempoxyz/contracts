@@ -274,7 +274,10 @@ describe('suites', () => {
   test('run each domain and the domains that import it', () => {
     expect(Object.keys(suites).sort()).toEqual(['earn', 'endpoints', 'spend', 'zone'])
     expect(suites.zone!.map(({ path }) => path)).toEqual(['test/zone/**', 'test/spend/**'])
-    expect(suites.endpoints!.map(({ path }) => path)).toEqual(['test/endpoints/**', 'test/spend/**'])
+    expect(suites.endpoints!.map(({ path }) => path)).toEqual([
+      'test/endpoints/**',
+      'test/spend/**',
+    ])
   })
 })
 

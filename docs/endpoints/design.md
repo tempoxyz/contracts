@@ -11,9 +11,9 @@ the actors, invariants and accepted risks.
 
 ## What runs on L1
 
-| Receiver                                                                      | Configure once per route                                              | One successful callback                                                                                        |
-| ----------------------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| [EarnEndpoint](../../src/endpoints/EarnEndpoint.sol)                     | Vault, direction, optional DirectPropAMM pool and customer ID         | Deposit cash and return shares, or redeem shares and return cash. Conversion, if configured, must fill at par. |
+| Receiver                                                         | Configure once per route                                              | One successful callback                                                                                        |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| [EarnEndpoint](../../src/endpoints/EarnEndpoint.sol)             | Vault, direction, optional DirectPropAMM pool and customer ID         | Deposit cash and return shares, or redeem shares and return cash. Conversion, if configured, must fill at par. |
 | [BridgeCardEndpoint](../../src/endpoints/BridgeCardEndpoint.sol) | Program, literal settlement account, payment token and optional vault | Pay via the existing program clone's TS handler. Return change in the input token.                             |
 
 Why separate addresses? An org enables an L1 address per token and direction, not per operation.

@@ -264,7 +264,12 @@ test('routers, spenders, endpoints and card programs are immutable apart from th
   )
   expect(found).toEqual([])
   // The ABIs above miss contracts with no generated ABI, so also read every router and spend source.
-  const declared = tracked('src/zone/**.sol', 'src/endpoints/**.sol', 'src/spend/**.sol', 'src/earn/router/**.sol')
+  const declared = tracked(
+    'src/zone/**.sol',
+    'src/endpoints/**.sol',
+    'src/spend/**.sol',
+    'src/earn/router/**.sol',
+  )
     .filter((file) => !/\/I[A-Z]\w*\.sol$/.test(file))
     .flatMap((file) => {
       const source = withoutComments(read(file))
