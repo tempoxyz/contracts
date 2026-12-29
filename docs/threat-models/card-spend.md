@@ -9,7 +9,7 @@ same "TS" handler without a `CardSpender` or router.
 
 **Covers**
 
-- `src/spend/**` except `src/spend/providers/bridge/BridgeCardEndpoint.sol`, `src/interfaces/spend/**`
+- `src/spend/**` except `src/endpoints/BridgeCardEndpoint.sol`, `src/interfaces/spend/**`
 - `script/spend/**`
 - `src/zone/ZoneRouter.sol` (Spend op), `src/zone/ZoneRouterFactory.sol`,
   `src/zone/spenders/SpenderAuth.sol`, `src/interfaces/zone/**`

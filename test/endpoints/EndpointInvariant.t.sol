@@ -6,13 +6,13 @@ import { Vm } from "forge-std/Vm.sol";
 import { StdPrecompiles } from "tempo-std/StdPrecompiles.sol";
 import { ITIP20Token } from "tempo-std/interfaces/ITIP20.sol";
 
-import { ZONE_MESSENGER_ADDRESS } from "../../../../src/interfaces/external/tempo/IZone.sol";
-import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
-import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { IZoneEndpoint, Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
-import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
-import { EarnEndpoint } from "../../../../src/zone/endpoints/EarnEndpoint.sol";
-import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
+import { ZONE_MESSENGER_ADDRESS } from "../../src/interfaces/external/tempo/IZone.sol";
+import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
+import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
+import { IZoneEndpoint, Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
+import { EarnEndpoint } from "../../src/endpoints/EarnEndpoint.sol";
+import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
 import { DirectPoolFixture } from "./DirectPoolFixture.sol";
 import { Delivery } from "./EndpointFixture.sol";
 

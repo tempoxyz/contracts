@@ -319,7 +319,7 @@ for a stablecoin spend and 0.55M for an Earn spend, 4 per batch each. While the 
 the same vault it clears the clone's vault approval, about 250k more, so request 0.8M for Earn then
 (3 per batch). A settlement wallet with no balance needs about 250k more.
 
-A payment through the shared [card endpoint](../../zone/endpoints.md#callback-gas) uses about 0.94 to
+A payment through the shared [card endpoint](../../endpoints/design.md#callback-gas) uses about 0.94 to
 2.15M, because an endpoint cannot be prepared this way. Request the limits listed there.
 
 A public spend from stablecoin, approving the program, spending and clearing the approval in one

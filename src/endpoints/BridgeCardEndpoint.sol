@@ -7,14 +7,17 @@ import { LibClone } from "solady/utils/LibClone.sol";
 import { StdPrecompiles } from "tempo-std/StdPrecompiles.sol";
 import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 
-import { IEarnEngineExactWithdraw } from "../../../interfaces/earn/engines/IEarnEngineExactWithdraw.sol";
-import { IEarnVault } from "../../../interfaces/earn/IEarnVault.sol";
-import { IPropAMMVenue } from "../../../interfaces/external/propamm/IPropAMMVenue.sol";
-import { Instruction, Route } from "../../../interfaces/zone/IZoneEndpoint.sol";
-import { ZoneEndpoint } from "../../../zone/endpoints/ZoneEndpoint.sol";
-import { VaultEndpoint } from "../../../zone/endpoints/VaultEndpoint.sol";
-import { Spend } from "./interfaces/IBridgeSpender.sol";
-import { IBridgeSpenderClone, IBridgeSpenderFactory } from "./interfaces/IBridgeSpenderFactory.sol";
+import { IEarnEngineExactWithdraw } from "../interfaces/earn/engines/IEarnEngineExactWithdraw.sol";
+import { IEarnVault } from "../interfaces/earn/IEarnVault.sol";
+import { IPropAMMVenue } from "../interfaces/external/propamm/IPropAMMVenue.sol";
+import { Instruction, Route } from "../interfaces/endpoints/IZoneEndpoint.sol";
+import { ZoneEndpoint } from "./ZoneEndpoint.sol";
+import { VaultEndpoint } from "./VaultEndpoint.sol";
+import { Spend } from "../spend/providers/bridge/interfaces/IBridgeSpender.sol";
+import {
+    IBridgeSpenderClone,
+    IBridgeSpenderFactory
+} from "../spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
 
 /// @notice Pays an exact amount through an existing program's TS handler and returns change to the source Zone.
 /// @dev The endpoint, not an account or a CardSpender, is the clone's payer. The holder's withdrawal sets the payment.

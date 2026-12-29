@@ -4,14 +4,14 @@ pragma solidity ^0.8.36;
 import { SpenderStatus } from "bridge-spender/src/ISpenderHandler.sol";
 import { SpenderFactoryErrorsAndEvents } from "bridge-spender/src/SpenderFactoryErrorsAndEvents.sol";
 
-import { DeployEndpointsScript } from "../../../../script/zone/deploy/DeployEndpoints.s.sol";
-import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
-import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
-import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
-import { IBridgeSpenderFactory } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
-import { EarnEndpoint } from "../../../../src/zone/endpoints/EarnEndpoint.sol";
-import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
+import { DeployEndpointsScript } from "../../script/endpoints/DeployEndpoints.s.sol";
+import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
+import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
+import { Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
+import { IBridgeSpenderFactory } from "../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
+import { EarnEndpoint } from "../../src/endpoints/EarnEndpoint.sol";
+import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
 import { ParityPool } from "./EndpointConversion.t.sol";
 import { EndpointFixture } from "./EndpointFixture.sol";
 

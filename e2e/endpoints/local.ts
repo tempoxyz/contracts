@@ -75,10 +75,10 @@ type Outputs = {
   zoneCardEndpointRegistrations?: Hex[]
 }
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const target = 'script/zone/deploy/DeployEndpoints.s.sol:DeployEndpointsScript'
+const target = 'script/endpoints/DeployEndpoints.s.sol:DeployEndpointsScript'
 
 /**
- * Runs the production script as docs/zone/endpoints.md does. The deployer is not the operator, so the
+ * Runs the production script as docs/endpoints/design.md does. The deployer is not the operator, so the
  * operator submits the calls the script wrote, and the script's `verify` then reads the chain. Each run
  * compiles this checkout into its own directory and never uses shared Forge artifacts.
  */

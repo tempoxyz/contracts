@@ -3,11 +3,11 @@ pragma solidity ^0.8.36;
 
 import { console2 } from "forge-std/Script.sol";
 
-import { BridgeCardEndpoint } from "../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
-import { IBridgeSpenderFactory } from "../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
-import { EarnEndpoint } from "../../../src/zone/endpoints/EarnEndpoint.sol";
-import { ZoneEndpoint } from "../../../src/zone/endpoints/ZoneEndpoint.sol";
-import { DeterministicRelease } from "../../DeterministicRelease.sol";
+import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
+import { IBridgeSpenderFactory } from "../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
+import { EarnEndpoint } from "../../src/endpoints/EarnEndpoint.sol";
+import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
+import { DeterministicRelease } from "../DeterministicRelease.sol";
 
 /// @notice Release entry points for the shared Zone endpoints, which `pnpm release` deploys with the other
 ///         shared contracts (docs/deployment/deployment.md#releases). `operator` operates an endpoint from

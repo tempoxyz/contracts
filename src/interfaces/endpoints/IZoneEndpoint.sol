@@ -32,7 +32,7 @@ struct Instruction {
 ///      authenticated: whoever signs the withdrawal, the account or a key it delegated to, can direct a
 ///      return or card change to any account whose org accepts deposits from this endpoint. A card
 ///      payment may be as small as one unit, so its change can be almost the whole input. See
-///      docs/zone/endpoints.md.
+///      docs/endpoints/design.md.
 interface IZoneEndpoint is IWithdrawalReceiver {
     event Configured(bytes32 indexed id, address indexed portal, uint64 indexed org);
     event Disabled(bytes32 indexed id);

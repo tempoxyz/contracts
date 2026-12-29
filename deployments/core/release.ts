@@ -64,7 +64,7 @@ const routerReleaseScript = 'script/zone/deploy/DeployRouterRelease.s.sol:Deploy
 const cardReleaseScript =
   'script/spend/bridge/lifecycle/DeployBridgeCards.s.sol:DeployBridgeCardsScript'
 const endpointReleaseScript =
-  'script/zone/deploy/DeployEndpointRelease.s.sol:DeployEndpointReleaseScript'
+  'script/endpoints/DeployEndpointRelease.s.sol:DeployEndpointReleaseScript'
 
 /**
  * Every shared contract `pnpm release` deploys, in deploy order: the core release (EarnVault and
@@ -333,7 +333,7 @@ export function planRelease(kind: string, chainId: number): ReleasePlan {
       contracts: [
         {
           name: 'EarnEndpoint',
-          contract: 'src/zone/endpoints/EarnEndpoint.sol:EarnEndpoint',
+          contract: 'src/endpoints/EarnEndpoint.sol:EarnEndpoint',
           constructorArgs: () => encodeAbiParameters(addressArgument, [operator]),
         },
       ],
@@ -356,7 +356,7 @@ export function planRelease(kind: string, chainId: number): ReleasePlan {
       contracts: [
         {
           name: 'BridgeCardEndpoint',
-          contract: 'src/spend/providers/bridge/BridgeCardEndpoint.sol:BridgeCardEndpoint',
+          contract: 'src/endpoints/BridgeCardEndpoint.sol:BridgeCardEndpoint',
           constructorArgs: () =>
             encodeAbiParameters(parseAbiParameters('address, address'), [operator, spenderFactory]),
         },

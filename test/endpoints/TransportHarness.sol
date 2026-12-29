@@ -3,8 +3,8 @@ pragma solidity ^0.8.36;
 
 import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 
-import { Instruction, Route } from "../../../src/interfaces/zone/IZoneEndpoint.sol";
-import { ZoneEndpoint } from "../../../src/zone/endpoints/ZoneEndpoint.sol";
+import { Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
 
 /// @notice Fill the exact input just sent by the endpoint, returning output to that same endpoint.
 /// @dev The venue must authenticate the caller. Never infer prepayment from a standing inventory balance.

@@ -5,9 +5,9 @@ import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 
 import { ZONE_MESSENGER_ADDRESS } from "../../../src/interfaces/external/tempo/IZone.sol";
 import { IPropAMMVenue } from "../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { Instruction } from "../../../src/interfaces/zone/IZoneEndpoint.sol";
-import { ZoneEndpoint } from "../../../src/zone/endpoints/ZoneEndpoint.sol";
-import { DirectPoolFixture } from "../bridge/endpoints/DirectPoolFixture.sol";
+import { Instruction } from "../../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { ZoneEndpoint } from "../../../src/endpoints/ZoneEndpoint.sol";
+import { DirectPoolFixture } from "../../endpoints/DirectPoolFixture.sol";
 
 /// @notice Shared Zone endpoint callbacks on real TIP-20: the receiver call alone, which a withdrawal's `gasLimit`
 ///         must cover. The vault, Bridge program and DirectPropAMM pool are real. The Portal side is the endpoint

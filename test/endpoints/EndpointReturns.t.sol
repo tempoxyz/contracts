@@ -2,10 +2,10 @@
 pragma solidity ^0.8.36;
 
 import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
-import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { IZoneEndpoint, Instruction } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
-import { IOrgPortal, ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
-import { IExactInputMarket } from "../../../zone/endpoints/TransportHarness.sol";
+import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
+import { IZoneEndpoint, Instruction } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { IOrgPortal, ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
+import { IExactInputMarket } from "./TransportHarness.sol";
 import { DirectPoolFixture } from "./DirectPoolFixture.sol";
 import { Delivery } from "./EndpointFixture.sol";
 

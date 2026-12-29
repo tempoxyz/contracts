@@ -10,19 +10,19 @@ import {
     ZONE_FACTORY_ADDRESS,
     ZONE_MESSENGER_ADDRESS,
     ZoneInfo
-} from "../../../../src/interfaces/external/tempo/IZone.sol";
-import { FeeConfig, FixedFeeRecipient } from "../../../../src/interfaces/earn/EarnFeeTypes.sol";
-import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
-import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
-import { Spend } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpender.sol";
-import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
-import { IBridgeSpenderFactory } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
-import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
-import { EarnEndpoint } from "../../../../src/zone/endpoints/EarnEndpoint.sol";
-import { TransportHarness } from "../../../zone/endpoints/TransportHarness.sol";
-import { InventoryMarket } from "../../../zone/endpoints/InventoryMarket.sol";
-import { TempoEnv } from "../harness/TempoEnv.sol";
+} from "../../src/interfaces/external/tempo/IZone.sol";
+import { FeeConfig, FixedFeeRecipient } from "../../src/interfaces/earn/EarnFeeTypes.sol";
+import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
+import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
+import { Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { Spend } from "../../src/spend/providers/bridge/interfaces/IBridgeSpender.sol";
+import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
+import { IBridgeSpenderFactory } from "../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
+import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
+import { EarnEndpoint } from "../../src/endpoints/EarnEndpoint.sol";
+import { TransportHarness } from "./TransportHarness.sol";
+import { InventoryMarket } from "./InventoryMarket.sol";
+import { TempoEnv } from "../spend/bridge/harness/TempoEnv.sol";
 
 /// @dev Models the Portal's L1 delivery frame and fees, whom a deposit or return credits in the Zone, and the
 ///      Outbox's fallback rule. No queue, proof, encryption or access control. Returns follow TIP-1167. The

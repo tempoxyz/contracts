@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
-import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
-import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
-import { Funding, PullOutcome } from "../harness/SpendRail.sol";
-import { EndpointRail } from "../rails/EndpointRail.sol";
+import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
+import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
+import { Funding, PullOutcome } from "../spend/bridge/harness/SpendRail.sol";
+import { EndpointRail } from "../spend/bridge/rails/EndpointRail.sol";
 
 /// @dev The card endpoint behind the vendored Portal, Messenger and queue, with withdrawals signed by a card key.
 ///      This Portal predates returnToZone.

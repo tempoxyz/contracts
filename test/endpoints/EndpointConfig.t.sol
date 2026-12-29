@@ -2,16 +2,16 @@
 pragma solidity ^0.8.36;
 
 import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
-import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
-import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { ZONE_MESSENGER_ADDRESS } from "../../../../src/interfaces/external/tempo/IZone.sol";
-import { IZoneEndpoint, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
-import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
-import { IBridgeSpenderFactory } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
-import { EarnEndpoint } from "../../../../src/zone/endpoints/EarnEndpoint.sol";
-import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
-import { InventoryMarket } from "../../../zone/endpoints/InventoryMarket.sol";
-import { IExactInputMarket, TransportHarness } from "../../../zone/endpoints/TransportHarness.sol";
+import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
+import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
+import { ZONE_MESSENGER_ADDRESS } from "../../src/interfaces/external/tempo/IZone.sol";
+import { IZoneEndpoint, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
+import { IBridgeSpenderFactory } from "../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
+import { EarnEndpoint } from "../../src/endpoints/EarnEndpoint.sol";
+import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
+import { InventoryMarket } from "./InventoryMarket.sol";
+import { IExactInputMarket, TransportHarness } from "./TransportHarness.sol";
 import { EndpointFixture } from "./EndpointFixture.sol";
 
 contract EndpointConfigTest is EndpointFixture {

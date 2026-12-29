@@ -5,17 +5,17 @@ import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { Script, console2 } from "forge-std/Script.sol";
 import { VmSafe } from "forge-std/Vm.sol";
 
-import { IEarnVault } from "../../../src/interfaces/earn/IEarnVault.sol";
-import { IPropAMMPriceOracle, IPropAMMVenue } from "../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { Route } from "../../../src/interfaces/zone/IZoneEndpoint.sol";
-import { BridgeCardEndpoint } from "../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
+import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
+import { IPropAMMPriceOracle, IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
+import { Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
 import {
     IBridgeSpenderClone,
     IBridgeSpenderFactory
-} from "../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
-import { EarnEndpoint } from "../../../src/zone/endpoints/EarnEndpoint.sol";
-import { VaultEndpoint } from "../../../src/zone/endpoints/VaultEndpoint.sol";
-import { ZoneEndpoint } from "../../../src/zone/endpoints/ZoneEndpoint.sol";
+} from "../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
+import { EarnEndpoint } from "../../src/endpoints/EarnEndpoint.sol";
+import { VaultEndpoint } from "../../src/endpoints/VaultEndpoint.sol";
+import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
 
 /// @notice Deploys the shared Earn endpoint and, with a Bridge spender factory, the card endpoint, both operated
 ///         by `operator` from construction. A deployer that is the operator also registers the routes. Otherwise
@@ -25,7 +25,7 @@ import { ZoneEndpoint } from "../../../src/zone/endpoints/ZoneEndpoint.sol";
 ///         before anything confirms, so run `verify` against the chain once every route is registered.
 ///         `plan` tries routes on existing endpoints the same way. Hosted networks release their endpoints
 ///         (DeployEndpointReleaseScript) and register routes only through `plan` and `verify`.
-///         docs/zone/endpoints.md#deployment is the runbook.
+///         docs/endpoints/design.md#deployment is the runbook.
 contract DeployEndpointsScript is Script {
     /// @notice EarnEndpoint.registerVault's arguments. A zero pool means no conversion.
     struct EarnRoute {

@@ -3,10 +3,10 @@ pragma solidity ^0.8.36;
 
 import { ERC165Checker } from "@openzeppelin/contracts/utils/introspection/ERC165Checker.sol";
 
-import { IEarnEngineRedeem } from "../../interfaces/earn/engines/IEarnEngineRedeem.sol";
-import { IEarnVault } from "../../interfaces/earn/IEarnVault.sol";
-import { IPropAMMVenue } from "../../interfaces/external/propamm/IPropAMMVenue.sol";
-import { Instruction, Route } from "../../interfaces/zone/IZoneEndpoint.sol";
+import { IEarnEngineRedeem } from "../interfaces/earn/engines/IEarnEngineRedeem.sol";
+import { IEarnVault } from "../interfaces/earn/IEarnVault.sol";
+import { IPropAMMVenue } from "../interfaces/external/propamm/IPropAMMVenue.sol";
+import { Instruction, Route } from "../interfaces/endpoints/IZoneEndpoint.sol";
 import { ZoneEndpoint } from "./ZoneEndpoint.sol";
 import { VaultEndpoint } from "./VaultEndpoint.sol";
 

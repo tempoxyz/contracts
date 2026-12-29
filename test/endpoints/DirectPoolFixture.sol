@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
-import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
-import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { MockRecipientRegistry } from "../../../earn/helpers/PropAMMEngineMocks.sol";
+import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
+import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
+import { MockRecipientRegistry } from "../earn/helpers/PropAMMEngineMocks.sol";
 import { EndpointFixture } from "./EndpointFixture.sol";
 
 /// @dev The owner's half of DirectPropAMM.

@@ -4,10 +4,10 @@ pragma solidity ^0.8.36;
 import { StdPrecompiles } from "tempo-std/StdPrecompiles.sol";
 import { ITIP20, ITIP20Token } from "tempo-std/interfaces/ITIP20.sol";
 import { ITIP403Registry } from "tempo-std/interfaces/ITIP403Registry.sol";
-import { ZONE_MESSENGER_ADDRESS } from "../../../../src/interfaces/external/tempo/IZone.sol";
-import { IZoneEndpoint, Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
-import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
-import { IExactInputMarket, TransportHarness } from "../../../zone/endpoints/TransportHarness.sol";
+import { ZONE_MESSENGER_ADDRESS } from "../../src/interfaces/external/tempo/IZone.sol";
+import { IZoneEndpoint, Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
+import { IExactInputMarket, TransportHarness } from "./TransportHarness.sol";
 import { EndpointFixture } from "./EndpointFixture.sol";
 
 /// @dev The return value and the output actually transferred can disagree in either direction.

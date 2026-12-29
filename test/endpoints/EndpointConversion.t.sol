@@ -2,13 +2,13 @@
 pragma solidity ^0.8.36;
 
 import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
-import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
-import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
-import { IBridgeSpenderClone } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
-import { EarnEndpoint } from "../../../../src/zone/endpoints/EarnEndpoint.sol";
-import { VaultEndpoint } from "../../../../src/zone/endpoints/VaultEndpoint.sol";
-import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
+import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
+import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
+import { Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { IBridgeSpenderClone } from "../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
+import { EarnEndpoint } from "../../src/endpoints/EarnEndpoint.sol";
+import { VaultEndpoint } from "../../src/endpoints/VaultEndpoint.sol";
+import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
 import { DirectPoolFixture, IDirectPoolAdmin } from "./DirectPoolFixture.sol";
 import { PayWithRebate } from "./EndpointFixture.sol";
 

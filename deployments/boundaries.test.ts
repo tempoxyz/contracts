@@ -92,12 +92,12 @@ function crossing(file: string, target: string): string | undefined {
     return 'the vault and router depend on engine interfaces, not venue implementations'
   if (
     /^src\/(earn|interfaces\/earn)\//.test(file) &&
-    /^src\/(zone|spend|interfaces\/(zone|spend))\//.test(target)
+    /^src\/(zone|spend|endpoints|interfaces\/(zone|spend|endpoints))\//.test(target)
   )
-    return 'Earn imports neither the Zone router nor card spend'
+    return 'Earn imports neither the Zone router, the endpoints nor card spend'
   if (
     /^src\/(zone|interfaces\/zone)\//.test(file) &&
-    /^src\/(earn|spend|interfaces\/spend)\//.test(target)
+    /^src\/(earn|spend|endpoints|interfaces\/(spend|endpoints))\//.test(target)
   )
     return 'the Zone router imports only Earn interfaces'
   if (
@@ -228,20 +228,20 @@ test('no contract names the Zone callback senderTag outside the external interfa
  * route's terms, choose a payee outside a route or move a balance.
  */
 const reviewedAdministration: Record<string, string> = {
-  'src/zone/endpoints/ZoneEndpoint.sol operator': 'names the operator',
-  'src/zone/endpoints/ZoneEndpoint.sol pendingOperator': 'names the nominated operator',
-  'src/zone/endpoints/ZoneEndpoint.sol transferOperator':
+  'src/endpoints/ZoneEndpoint.sol operator': 'names the operator',
+  'src/endpoints/ZoneEndpoint.sol pendingOperator': 'names the nominated operator',
+  'src/endpoints/ZoneEndpoint.sol transferOperator':
     'nominates the next operator, which gains nothing until it accepts',
-  'src/zone/endpoints/ZoneEndpoint.sol acceptOperator': 'only the nominated operator can call it',
-  'src/zone/endpoints/ZoneEndpoint.sol disable':
+  'src/endpoints/ZoneEndpoint.sol acceptOperator': 'only the nominated operator can call it',
+  'src/endpoints/ZoneEndpoint.sol disable':
     'retires one route for good; its callbacks bounce, and no term changes',
-  'src/zone/endpoints/ZoneEndpoint.sol activateReturns':
+  'src/endpoints/ZoneEndpoint.sol activateReturns':
     "one-way, per Portal: returns go to the withdrawal's fallback recipient, and only a Portal with returnToZone passes",
-  'src/zone/endpoints/EarnEndpoint.sol registerVault':
+  'src/endpoints/EarnEndpoint.sol registerVault':
     'adds a route under a new ID; an existing ID never changes',
-  'src/spend/providers/bridge/BridgeCardEndpoint.sol registerProgram':
+  'src/endpoints/BridgeCardEndpoint.sol registerProgram':
     'adds a route under a new ID, to a destination the program already authorizes',
-  'src/spend/providers/bridge/BridgeCardEndpoint.sol registerConvertedProgram':
+  'src/endpoints/BridgeCardEndpoint.sol registerConvertedProgram':
     'as registerProgram, for a route that converts at par',
 }
 
@@ -264,7 +264,7 @@ test('routers, spenders, endpoints and card programs are immutable apart from th
   )
   expect(found).toEqual([])
   // The ABIs above miss contracts with no generated ABI, so also read every router and spend source.
-  const declared = tracked('src/zone/**.sol', 'src/spend/**.sol', 'src/earn/router/**.sol')
+  const declared = tracked('src/zone/**.sol', 'src/endpoints/**.sol', 'src/spend/**.sol', 'src/earn/router/**.sol')
     .filter((file) => !/\/I[A-Z]\w*\.sol$/.test(file))
     .flatMap((file) => {
       const source = withoutComments(read(file))

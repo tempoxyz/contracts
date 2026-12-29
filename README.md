@@ -18,7 +18,7 @@
 [![Pull Request](https://github.com/tempoxyz/contracts/actions/workflows/pull-request.yml/badge.svg)](https://github.com/tempoxyz/contracts/actions/workflows/pull-request.yml)
 [![Local E2E](https://github.com/tempoxyz/contracts/actions/workflows/local-zone.yml/badge.svg)](https://github.com/tempoxyz/contracts/actions/workflows/local-zone.yml)
 
-[Earn](docs/earn/architecture/system.md) · [Zone withdrawals](docs/zone/zone-router.md) · [Card spend](docs/spend/design.md)
+[Earn](docs/earn/architecture/system.md) · [Zone withdrawals](docs/zone/zone-router.md) · [Zone endpoints](docs/endpoints/design.md) · [Card spend](docs/spend/design.md)
 
 The contracts share a Foundry project, [deployment tooling](docs/deployment/deployment.md),
 and [local L1 and Zone](docs/development/localnet.md). Protocol precompiles and system contracts live in the Tempo node.

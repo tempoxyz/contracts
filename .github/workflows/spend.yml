@@ -95,6 +95,7 @@ jobs:
               'e2e/modules/zone/',
               'e2e/spend/',
               'localnet/',
+              'script/endpoints/',
               'script/spend/',
               'script/zone/',
               'snapshots/',
@@ -102,7 +103,7 @@ jobs:
               'test/earn/fixtures/propamm/',
               'test/earn/helpers/',
               'test/spend/',
-              'test/zone/endpoints/',
+              'test/endpoints/',
               'vendor/',
             ]
             // A rename lists its old path in `previous_filename`; moving a file out of scope still counts.
@@ -272,7 +273,7 @@ jobs:
           FOUNDRY_PROFILE: spend
         run: >-
           forge test --hardfork tempo:T15
-          --match-path 'test/spend/bridge/endpoints/**'
+          --match-path 'test/endpoints/**'
           --fuzz-runs 2048
 
       # --earn also deploys Tempo Earn's e2e-moderato stack locally, so the Earn spend steps run.

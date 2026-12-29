@@ -107,7 +107,7 @@ jobs:
           test -s crates/zones/contracts/out/DemoParPool.sol/DemoParPool.json
           test -s crates/zones/contracts/out/SingleZoneEarnRouter.sol/SingleZoneEarnRouter.json
 
-      # Tempo's script leaves src/zone and src/spend out of its artifacts, so build the endpoints here.
+      # Tempo's script leaves src/endpoints out of its artifacts, so build the endpoints here.
       - name: Build Zone endpoints and check their Portal calls
         working-directory: contracts
         env:
@@ -115,7 +115,7 @@ jobs:
           PORTAL: ${{ github.workspace }}/tempo/crates/zones/contracts/out/ZonePortal.sol/ZonePortal.json
         run: |
           forge build --no-cache --no-lint --out "$ENDPOINTS" \
-            src/zone/endpoints src/spend/providers/bridge/BridgeCardEndpoint.sol
+            src/endpoints
           test -s "$ENDPOINTS/EarnEndpoint.sol/EarnEndpoint.json"
           test -s "$ENDPOINTS/BridgeCardEndpoint.sol/BridgeCardEndpoint.json"
           # Compares inputs and outputs, since a selector leaves out the return types. returnToZone is the

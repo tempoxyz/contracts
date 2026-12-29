@@ -3,8 +3,8 @@ pragma solidity ^0.8.36;
 
 import { StdPrecompiles } from "tempo-std/StdPrecompiles.sol";
 
-import { IEarnVault } from "../../interfaces/earn/IEarnVault.sol";
-import { IPropAMMPriceOracle, IPropAMMVenue } from "../../interfaces/external/propamm/IPropAMMVenue.sol";
+import { IEarnVault } from "../interfaces/earn/IEarnVault.sol";
+import { IPropAMMPriceOracle, IPropAMMVenue } from "../interfaces/external/propamm/IPropAMMVenue.sol";
 import { ZoneEndpoint } from "./ZoneEndpoint.sol";
 
 /// @dev The vault and optional, strictly one-to-one conversion shared by Earn and share-funded cards.

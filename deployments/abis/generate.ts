@@ -90,12 +90,13 @@ const cardContracts = [
 /**
  * Foundry scripts called with typed calldata; only their state-changing entry points, and the
  * read-only `verify` of a script that has one, are exported.
- * Every `<Name>.s.sol` deployment and fixture script, Earn's, the router's, then card spend's, exports
+ * Every `<Name>.s.sol` deployment and fixture script, Earn's, the endpoints', the router's, then card spend's, exports
  * `<name>ScriptAbi`.
  */
 const scripts = [
   'script/earn/deploy/',
   'script/earn/local/',
+  'script/endpoints/',
   'script/zone/deploy/',
   'script/spend/bridge/lifecycle/',
 ].flatMap((directory) =>

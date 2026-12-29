@@ -11,7 +11,7 @@ production today. `ZoneRouter`'s Earn ops accept its callback data byte for byte
 views, so Earn clients can move to it.
 
 For the separate T15 design, where one operator registers immutable routes for many Zones and orgs on one
-L1 receiver per integration, see [Shared Zone endpoints](endpoints.md).
+L1 receiver per integration, see [Shared Zone endpoints](../endpoints/design.md).
 
 ## Modes
 

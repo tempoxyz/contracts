@@ -5,13 +5,13 @@ import { ISpenderHandler } from "bridge-spender/src/ISpenderHandler.sol";
 import { IFactory } from "bridge-spender/src/lib/IFactory.sol";
 import { Vm } from "forge-std/Vm.sol";
 import { ITIP20, ITIP20Token } from "tempo-std/interfaces/ITIP20.sol";
-import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
-import { IZoneEndpoint, Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
-import { Spend } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpender.sol";
-import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
-import { SpenderTempoSpend } from "../../../../src/spend/providers/bridge/SpenderTempoSpend.sol";
-import { IBridgeSpenderFactory } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
-import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
+import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
+import { IZoneEndpoint, Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { Spend } from "../../src/spend/providers/bridge/interfaces/IBridgeSpender.sol";
+import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
+import { SpenderTempoSpend } from "../../src/spend/providers/bridge/SpenderTempoSpend.sol";
+import { IBridgeSpenderFactory } from "../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
+import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
 import { EndpointFixture, PayWithRebate } from "./EndpointFixture.sol";
 
 contract WrongDestination {

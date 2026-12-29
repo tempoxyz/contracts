@@ -3,9 +3,9 @@ pragma solidity ^0.8.36;
 
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { IZoneFactory, ZONE_FACTORY_ADDRESS } from "../../../../src/interfaces/external/tempo/IZone.sol";
-import { Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
-import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
-import { IOrgPortal, ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
+import { Instruction, Route } from "../../../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { BridgeCardEndpoint } from "../../../../src/endpoints/BridgeCardEndpoint.sol";
+import { IOrgPortal, ZoneEndpoint } from "../../../../src/endpoints/ZoneEndpoint.sol";
 import { ZoneRouter } from "../../../../src/zone/ZoneRouter.sol";
 
 import { Decline, Funding, RailCaps } from "../harness/SpendRail.sol";

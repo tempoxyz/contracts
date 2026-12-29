@@ -403,7 +403,7 @@ release is broadcast and source verified there. Each network's Bridge `SpenderFa
 once, in `bridgeSpenderFactories` ([`releases.ts`](../../deployments/core/releases.ts)); a network
 without one takes no card releases, and no profile there can declare a card program.
 
-Every release is ownerless except the two [shared Zone endpoints](../zone/endpoints.md#deployment),
+Every release is ownerless except the two [shared Zone endpoints](../endpoints/design.md#deployment),
 `zoneEarnEndpoint` and `zoneCardEndpoint`. Each network's operator for them, a multisig, is declared once,
 in `zoneEndpointOperators`; a network without one takes neither, and the card endpoint is a card
 release too. The operator holds its role from construction, and registering routes stays with it.

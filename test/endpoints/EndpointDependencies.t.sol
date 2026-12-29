@@ -6,25 +6,25 @@ import { SpenderFactory } from "bridge-spender/src/SpenderFactory.sol";
 import { IFactory } from "bridge-spender/src/lib/IFactory.sol";
 import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 
-import { Simple4626Vault } from "../../../../src/demo/Simple4626Vault.sol";
-import { EarnFactory } from "../../../../src/earn/core/EarnFactory.sol";
-import { EarnFees } from "../../../../src/earn/core/EarnFees.sol";
-import { EarnVault } from "../../../../src/earn/core/EarnVault.sol";
-import { ERC4626Engine, IERC4626Vault } from "../../../../src/earn/engines/erc4626/ERC4626Engine.sol";
-import { UpshiftEngine } from "../../../../src/earn/engines/upshift/UpshiftEngine.sol";
-import { FeeConfig } from "../../../../src/interfaces/earn/EarnFeeTypes.sol";
+import { Simple4626Vault } from "../../src/demo/Simple4626Vault.sol";
+import { EarnFactory } from "../../src/earn/core/EarnFactory.sol";
+import { EarnFees } from "../../src/earn/core/EarnFees.sol";
+import { EarnVault } from "../../src/earn/core/EarnVault.sol";
+import { ERC4626Engine, IERC4626Vault } from "../../src/earn/engines/erc4626/ERC4626Engine.sol";
+import { UpshiftEngine } from "../../src/earn/engines/upshift/UpshiftEngine.sol";
+import { FeeConfig } from "../../src/interfaces/earn/EarnFeeTypes.sol";
 import {
     DistributorConfig,
     EarnVaultControls,
     EngineMigrationMode
-} from "../../../../src/interfaces/earn/EarnVaultTypes.sol";
-import { IEarnEngineRedeem } from "../../../../src/interfaces/earn/engines/IEarnEngineRedeem.sol";
-import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
-import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { Instruction, Route } from "../../../../src/interfaces/zone/IZoneEndpoint.sol";
-import { SpenderTempoSpend } from "../../../../src/spend/providers/bridge/SpenderTempoSpend.sol";
-import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
-import { MockUpshiftShareToken, MockUpshiftVault } from "../../../earn/helpers/UpshiftEngineMocks.sol";
+} from "../../src/interfaces/earn/EarnVaultTypes.sol";
+import { IEarnEngineRedeem } from "../../src/interfaces/earn/engines/IEarnEngineRedeem.sol";
+import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
+import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
+import { Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { SpenderTempoSpend } from "../../src/spend/providers/bridge/SpenderTempoSpend.sol";
+import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
+import { MockUpshiftShareToken, MockUpshiftVault } from "../earn/helpers/UpshiftEngineMocks.sol";
 import { DirectPoolFixture, IDirectPoolAdmin, ParOracle } from "./DirectPoolFixture.sol";
 
 /// @dev Fills at par, then calls back the test, which plays a dependency owner acting during the fill.

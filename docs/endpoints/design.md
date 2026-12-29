@@ -4,7 +4,7 @@ An endpoint is one L1 withdrawal receiver for one integration. A route is one ve
 terms it will accept from one Portal and org. Another Zone or org adds configuration, not another
 deployment. A new vault, issuer token, market or program still needs to exist.
 
-This is a proposal, not a deployed replacement for [ZoneRouter](zone-router.md). It uses the
+This is a proposal, not a deployed replacement for [ZoneRouter](../zone/zone-router.md). It uses the
 existing T15 callback and encrypted deposit. Direct deposits, cash-outs, fees and merchant refunds
 do not pass through these contracts. The [threat model](../threat-models/zone-endpoints.md) records
 the actors, invariants and accepted risks.
@@ -13,8 +13,8 @@ the actors, invariants and accepted risks.
 
 | Receiver                                                                      | Configure once per route                                              | One successful callback                                                                                        |
 | ----------------------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| [EarnEndpoint](../../src/zone/endpoints/EarnEndpoint.sol)                     | Vault, direction, optional DirectPropAMM pool and customer ID         | Deposit cash and return shares, or redeem shares and return cash. Conversion, if configured, must fill at par. |
-| [BridgeCardEndpoint](../../src/spend/providers/bridge/BridgeCardEndpoint.sol) | Program, literal settlement account, payment token and optional vault | Pay via the existing program clone's TS handler. Return change in the input token.                             |
+| [EarnEndpoint](../../src/endpoints/EarnEndpoint.sol)                     | Vault, direction, optional DirectPropAMM pool and customer ID         | Deposit cash and return shares, or redeem shares and return cash. Conversion, if configured, must fill at par. |
+| [BridgeCardEndpoint](../../src/endpoints/BridgeCardEndpoint.sol) | Program, literal settlement account, payment token and optional vault | Pay via the existing program clone's TS handler. Return change in the input token.                             |
 
 Why separate addresses? An org enables an L1 address per token and direction, not per operation.
 An org can allow withdrawing shares to Earn for redemption without permitting the same withdrawal
@@ -29,7 +29,7 @@ Swaps are not part of this proposal. A venue that settles later needs its own de
 1. The Portal admin enables the TIP-20s and, where enforced, admits the endpoint as a callback
    gateway. The org admin uses `setL1Target` for the input (withdraw to) and output (deposit from).
    An open direction does not require a target. The policy covers future members too.
-2. The product operator registers an immutable [route](../../src/interfaces/zone/IZoneEndpoint.sol).
+2. The product operator registers an immutable [route](../../src/interfaces/endpoints/IZoneEndpoint.sol).
    Its ID commits to the chain, endpoint, terms, product binding and version. There is no route
    setter or global pause. The operator can permanently retire individual IDs, including requests
    still in flight. Replacing any term needs a new ID and a new signed instruction. A redemption
@@ -161,7 +161,7 @@ launch, and again after an upgrade.
 
 ## Delivery and trust
 
-[ZoneEndpoint](../../src/zone/endpoints/ZoneEndpoint.sol) authenticates the Messenger, Factory
+[ZoneEndpoint](../../src/endpoints/ZoneEndpoint.sol) authenticates the Messenger, Factory
 registration, current identity enforcement, nonzero disclosed org and input token. It consumes the
 reference, approves at most the amount quoted, clears any remainder and checks balance changes. Only
 the Messenger is admitted at rest; the receive policy opens only while the product runs, and exact
@@ -216,7 +216,7 @@ so the deployer never holds the role, and the workflow registers no route. That 
 the [prerequisites](#before-the-script): [`plan`](#plan-the-routes) outputs the calldata, the multisig
 submits it, and [`verify`](#after-the-script) checks the chain. `plan`, `verify` and `run`, which
 [deploys another pair](#deploy-another-pair), are the entry points of
-[DeployEndpointsScript](../../script/zone/deploy/DeployEndpoints.s.sol).
+[DeployEndpointsScript](../../script/endpoints/DeployEndpoints.s.sol).
 
 The operator is part of a release address. Changing the declaration, or an endpoint's build, releases a new
 endpoint without routes, and the old one keeps its own. So after a [handover](#enabling-a-route), change the
@@ -257,7 +257,7 @@ Set `FOUNDRY_HARDFORK` to the chain's active fork.
 ```sh
 export FOUNDRY_PROFILE=deploy FOUNDRY_HARDFORK=tempo:T15
 CALLDATA=0x... # encodeFunctionData({ abi: deployEndpointsScriptAbi, functionName: 'plan', args: [input, earn, cards] })
-forge script script/zone/deploy/DeployEndpoints.s.sol:DeployEndpointsScript \
+forge script script/endpoints/DeployEndpoints.s.sol:DeployEndpointsScript \
   --sig "$CALLDATA" --network tempo --rpc-url "$TEMPO_RPC_URL"
 ```
 
@@ -274,7 +274,7 @@ deployer that is also the operator, as on a local chain, registers the routes di
 
 ```sh
 CALLDATA=0x... # encodeFunctionData({ abi: deployEndpointsScriptAbi, functionName: 'run', args: [input] })
-DEPLOYER_PRIVATE_KEY=... forge script script/zone/deploy/DeployEndpoints.s.sol:DeployEndpointsScript \
+DEPLOYER_PRIVATE_KEY=... forge script script/endpoints/DeployEndpoints.s.sol:DeployEndpointsScript \
   --sig "$CALLDATA" --network tempo --rpc-url "$TEMPO_RPC_URL" --broadcast --slow
 ```
 
@@ -322,7 +322,7 @@ its own `outputPath`.
 
    ```sh
    CALLDATA=0x... # encodeFunctionData({ abi: deployEndpointsScriptAbi, functionName: 'verify', args: [input, output] })
-   forge script script/zone/deploy/DeployEndpoints.s.sol:DeployEndpointsScript \
+   forge script script/endpoints/DeployEndpoints.s.sol:DeployEndpointsScript \
      --sig "$CALLDATA" --network tempo --rpc-url "$TEMPO_RPC_URL"
    ```
 

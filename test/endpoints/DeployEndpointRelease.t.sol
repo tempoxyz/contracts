@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
-import { DeployEndpointReleaseScript } from "../../../../script/zone/deploy/DeployEndpointRelease.s.sol";
-import { DeployEndpointsScript } from "../../../../script/zone/deploy/DeployEndpoints.s.sol";
-import { BridgeCardEndpoint } from "../../../../src/spend/providers/bridge/BridgeCardEndpoint.sol";
-import { IBridgeSpenderFactory } from "../../../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
-import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
-import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { EarnEndpoint } from "../../../../src/zone/endpoints/EarnEndpoint.sol";
-import { ZoneEndpoint } from "../../../../src/zone/endpoints/ZoneEndpoint.sol";
+import { DeployEndpointReleaseScript } from "../../script/endpoints/DeployEndpointRelease.s.sol";
+import { DeployEndpointsScript } from "../../script/endpoints/DeployEndpoints.s.sol";
+import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
+import { IBridgeSpenderFactory } from "../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
+import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
+import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
+import { EarnEndpoint } from "../../src/endpoints/EarnEndpoint.sol";
+import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
 import { EndpointFixture } from "./EndpointFixture.sol";
 
 /// @dev Runs the endpoints' release entry points as `pnpm release` does, on the real TIP-403 registry.

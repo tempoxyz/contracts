@@ -216,7 +216,7 @@ describe('planRelease', () => {
     operators.moderato = operator
     const earn = planRelease('zoneEarnEndpoint', 42431)
     expect(earn).toMatchObject({
-      script: 'script/zone/deploy/DeployEndpointRelease.s.sol:DeployEndpointReleaseScript',
+      script: 'script/endpoints/DeployEndpointRelease.s.sol:DeployEndpointReleaseScript',
       parameters: { operator },
       registryKey: 'zoneEarnEndpoint',
     })
@@ -229,7 +229,7 @@ describe('planRelease', () => {
         name: 'EarnEndpoint',
         constructorArgs: earnArgs,
         address: create2(
-          concatHex([bytecode('src/zone/endpoints/EarnEndpoint.sol:EarnEndpoint'), earnArgs]),
+          concatHex([bytecode('src/endpoints/EarnEndpoint.sol:EarnEndpoint'), earnArgs]),
         ),
       },
     ])
@@ -243,7 +243,7 @@ describe('planRelease', () => {
     expect(
       decodeFunctionData({ abi: deployEndpointReleaseScriptAbi, data: card.calldata }),
     ).toEqual({ functionName: 'zoneCardEndpoint', args: [42431n, operator, factory] })
-    const cardContract = 'src/spend/providers/bridge/BridgeCardEndpoint.sol:BridgeCardEndpoint'
+    const cardContract = 'src/endpoints/BridgeCardEndpoint.sol:BridgeCardEndpoint'
     const cardArgs = encodeAbiParameters(parseAbiParameters('address, address'), [
       operator,
       factory,

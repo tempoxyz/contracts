@@ -11,9 +11,9 @@ import {
     IZonePortal,
     ZONE_FACTORY_ADDRESS,
     ZONE_MESSENGER_ADDRESS
-} from "../../interfaces/external/tempo/IZone.sol";
-import { IZoneEndpoint, Instruction, Route } from "../../interfaces/zone/IZoneEndpoint.sol";
-import { IZonePortalFees } from "../../interfaces/zone/IZonePortalFees.sol";
+} from "../interfaces/external/tempo/IZone.sol";
+import { IZoneEndpoint, Instruction, Route } from "../interfaces/endpoints/IZoneEndpoint.sol";
+import { IZonePortalFees } from "../interfaces/zone/IZonePortalFees.sol";
 
 /// @dev T15 additions. An undisclosed org and an unassigned sender both read as zero.
 interface IOrgPortal is IZonePortal, IZonePortalFees {

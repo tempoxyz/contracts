@@ -210,7 +210,7 @@ async function session(t: Prepared) {
 }
 type Session = Awaited<ReturnType<typeof session>>
 
-/** docs/zone/endpoints.md: 12 in, exactly 10 paid, 0.1 fee cap, at least 1.9 back. */
+/** docs/endpoints/design.md: 12 in, exactly 10 paid, 0.1 fee cap, at least 1.9 back. */
 async function workedExample(t: Prepared, s: Session, ref: (label: string) => Hex) {
   const { setDepositRate } = t.endpoints!
   const guide = { payment: 10_000_000n, change: 2_000_000n, feeCap: 100_000n }
