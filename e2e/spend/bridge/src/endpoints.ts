@@ -220,7 +220,7 @@ export async function setupCards(
         payment.spenderId === program.spenderId &&
         isAddressEqual(payment.token, currency) &&
         isAddressEqual(payment.destination, program.settlement) &&
-        isAddressEqual(payment.vault.target, target) &&
+        isAddressEqual(payment.vault, target) &&
         isAddressEqual(payment.pool, pool),
       'Unexpected card funding route',
     )

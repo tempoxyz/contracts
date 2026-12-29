@@ -179,13 +179,11 @@ contract EndpointDependenciesTest is DirectPoolFixture {
         assertNotEq(_position(first, false, "v2"), 0);
     }
 
-    /// @dev A pool's fill runs other code, so what the route relies on is checked again after it.
-    function test_vaultShareChangedDuringAConversionStopsTheDeposit() public {
+    /// @dev The endpoint does not reread the vault's getters: what moves decides, so a report alone changes nothing.
+    function test_vaultReportsDuringAConversionDoNotDecide() public {
         bytes32 id = _convertedPosition(_callbackPool(), true, 0);
         _onFill = _reportShare;
         _argument = stray;
-        _stopped(address(earn), address(unit), _instruction(id, 0));
-        _argument = address(earnShare);
         _settles(address(earn), address(unit), _instruction(id, 0));
     }
 

@@ -32,7 +32,7 @@ the contract changed after the report: "before publication" marks changes betwee
 commit and `62babdf`, which this repository does not hold, and the numbers list every pull request
 since `62babdf` (`bc8b114` for the card contracts) whose diff changes the contract's code
 rather than only its comments, NatSpec, imports, or file path. Libraries count with the contracts they compile into (`EarnFeeMath` into `EarnVault` and
-`EarnFees`, `SpenderAuth` into each spender), and so do the abstract `ZoneEndpoint` and `VaultEndpoint`
+`EarnFees`, `SpenderAuth` into each spender), and so does the abstract `ZoneEndpoint`
 with `EarnEndpoint` and `BridgeCardEndpoint`. To list them, run
 `git log --follow --oneline 62babdf.. -- <source>` for the contract and each library it compiles in.
 

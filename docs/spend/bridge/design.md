@@ -332,7 +332,7 @@ since the program pulls the stablecoin before the clone pays it out.
 An audit of a Bridge program covers `SpenderTempoSpend` (the "TS" handler, with the vendored
 `SpenderBase`, `ISpenderHandler` and `IFactory` it compiles in), `BridgeProvider`, `CardSpender`,
 `CardFactory`, `ZoneRouter` and `ZoneRouterFactory`. A program paid through the shared endpoint needs
-`BridgeCardEndpoint` too, with the `ZoneEndpoint` and `VaultEndpoint` it compiles in. The [audits page](../../audits.md#coverage)
+`BridgeCardEndpoint` too, with the `ZoneEndpoint` it compiles in. The [audits page](../../audits.md#coverage)
 owns each contract's audit status. Out of scope are the rest of Bridge's
 vendored contracts and the Zones contracts, at the commits in
 [`VENDORED.md`](../../../vendor/VENDORED.md), Tempo Earn ([`src/earn/`](../../../src/earn/)), and tests,

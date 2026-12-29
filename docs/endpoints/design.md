@@ -185,8 +185,8 @@ the Messenger is admitted at rest; the receive policy opens only while the produ
 balance checks decide what counts. An existing balance cannot stand in for the output. The operator
 controls new routes and availability, not a sweep or an update to an existing ID. Trust the approved
 dependencies and their administrators, who can replace an engine, oracle, handler or implementation under
-a live route. Each callback checks the vault's asset and share, the pool's pair, the program's clone and its
-authorizations, not the code behind them. Vault, pool, clone and Portal calls can pull only what was
+a live route. Each callback checks exact balances in the route's tokens, the program's clone and its
+authorizations, not the code behind them or the vault's and pool's own reports. Vault, pool, clone and Portal calls can pull only what was
 approved. Approve those implementations and their upgrade governance for the entire shared address,
 not just for the org requesting a route.
 

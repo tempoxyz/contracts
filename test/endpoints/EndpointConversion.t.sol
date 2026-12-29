@@ -251,19 +251,26 @@ contract EndpointConversionTest is DirectPoolFixture {
         _mintUsd(address(earnVault), AMOUNT);
     }
 
-    function test_vaultMustDeliverExactAssetsAndReportActualCostBeforeConversion() public {
-        IPropAMMVenue pool = _pool();
-        Instruction memory ins = _instruction(_convertedProgram(pool, 0), PAYMENT);
-        vm.expectCall(address(pool), abi.encodeWithSelector(pool.swapExactInput.selector), 0);
+    /// @dev The vault's reported cost does not count: the shares that left and the assets that arrived do.
+    function test_vaultMustDeliverExactAssetsForSharesBeforeConversion() public {
+        Instruction memory ins = _instruction(_convertedProgram(_pool(), 0), PAYMENT);
+        // Pays without taking shares.
         _replaceVault(PAYMENT, 0);
         _rejected();
         _deliver(first, address(cards), address(earnShare), AMOUNT, ins);
-        _replaceVault(PAYMENT, PAYMENT - 1);
-        _rejected();
-        _deliver(first, address(cards), address(earnShare), AMOUNT, ins);
+        // Delivers less than the payment.
         _replaceVault(PAYMENT - 1, PAYMENT);
         _rejected();
         _deliver(first, address(cards), address(earnShare), AMOUNT, ins);
+        // Delivers more than the payment.
+        _replaceVault(PAYMENT + 1, PAYMENT);
+        _rejected();
+        _deliver(first, address(cards), address(earnShare), AMOUNT, ins);
+        assertEq(unit.balanceOf(settlement), 0);
+        // Misreports its cost, but moves exactly the payment for no more than the quoted shares.
+        _replaceVault(PAYMENT, PAYMENT - 1);
+        _deliver(first, address(cards), address(earnShare), AMOUNT, ins);
+        assertEq(unit.balanceOf(settlement), PAYMENT);
     }
 
     function test_redeemNetMinimumAndReportedOutputMustBothHold() public {
@@ -274,8 +281,7 @@ contract EndpointConversionTest is DirectPoolFixture {
         ins.minNet = PAYMENT - FEE + 1;
         _rejected();
         _deliver(first, address(earn), address(earnShare), AMOUNT, ins);
-        // A report that differs from the assets received is refused before selling.
-        vm.expectCall(address(pool), abi.encodeWithSelector(pool.swapExactInput.selector), 0);
+        // Assets beyond the report would stay behind, so the redemption is refused.
         _replaceVault(PAYMENT + 1, PAYMENT);
         ins.minNet = 1;
         _rejected();
@@ -304,7 +310,6 @@ contract EndpointConversionTest is DirectPoolFixture {
         IPropAMMVenue pool = _pool();
         Instruction memory ins = _instruction(_convertedProgram(pool, 0), PAYMENT);
         uint256 balance = earnShare.balanceOf(address(first));
-        vm.expectCall(spender, abi.encodeWithSelector(IBridgeSpenderClone.publicCall.selector), 0);
         for (uint8 fault = 1; fault <= uint8(type(ParityPool.Fault).max); ++fault) {
             ParityPool(address(pool)).change(ParityPool.Fault(fault));
             _rejected();
@@ -366,8 +371,8 @@ contract EndpointConversionTest is DirectPoolFixture {
         assertEq(p.spenderId, SPENDER_ID);
         assertEq(p.destination, settlement);
         assertEq(p.token, token);
-        assertEq(address(p.vault.target), vault);
-        assertEq(p.vault.asset, vault == address(0) ? address(0) : address(usd));
+        assertEq(address(p.vault), vault);
+        assertEq(p.asset, vault == address(0) ? address(0) : address(usd));
         assertEq(address(p.pool), address(pool));
         ITIP20 other = ITIP20(token == address(usd) ? address(unit) : address(usd));
         uint256 paid = ITIP20(token).balanceOf(settlement);

@@ -338,14 +338,13 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         transport.onWithdrawalReceived(2, address(second), TAG, address(usd), AMOUNT, data);
     }
 
-    function test_replacementAssetAndShareStopPendingInstructions() public {
-        bytes memory data = _data(_instruction(entry, 0));
+    /// @dev A callback reads the asset and share stored at registration. Balances, not the vault's getters, decide.
+    function test_vaultGettersAreNotReread() public {
         address v = address(earnVault);
         vm.mockCall(v, abi.encodeCall(earnVault.asset, ()), abi.encode(address(unit)));
-        _expectReceiverError(address(earn), address(usd), AMOUNT, data, ZoneEndpoint.InvalidRoute.selector);
-        vm.mockCall(v, abi.encodeCall(earnVault.asset, ()), abi.encode(address(usd)));
         vm.mockCall(v, abi.encodeCall(earnVault.earnShare, ()), abi.encode(address(unit)));
-        _expectReceiverError(address(earn), address(usd), AMOUNT, data, ZoneEndpoint.InvalidRoute.selector);
+        _deliver(first, address(earn), address(usd), AMOUNT, _instruction(entry, 0));
+        assertTrue(earn.isSettled(entry, REF));
     }
 
     function test_rawTransferCannotFundASettlement() public {

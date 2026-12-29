@@ -8,10 +8,9 @@ import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 
 import { IEarnEngineExactWithdraw } from "../interfaces/earn/engines/IEarnEngineExactWithdraw.sol";
 import { IEarnVault } from "../interfaces/earn/IEarnVault.sol";
-import { IPropAMMVenue } from "../interfaces/external/propamm/IPropAMMVenue.sol";
+import { IPropAMMPriceOracle, IPropAMMVenue } from "../interfaces/external/propamm/IPropAMMVenue.sol";
 import { CardTerms, IZoneEndpoint, Instruction, Route } from "../interfaces/endpoints/IZoneEndpoint.sol";
 import { ZoneEndpoint } from "./ZoneEndpoint.sol";
-import { VaultEndpoint } from "./VaultEndpoint.sol";
 import { Spend } from "../spend/providers/bridge/interfaces/IBridgeSpender.sol";
 import {
     IBridgeSpenderClone,
@@ -22,13 +21,15 @@ import {
 /// @dev The endpoint, not an account or a CardSpender, is the clone's payer. The holder's withdrawal sets the payment.
 ///      A route pins the program, settlement account, vault and pool. Bridge's handler and clone implementation
 ///      are its own to replace: each callback reads the factory's current state, and exact balance checks decide
-///      what was paid.
-contract BridgeCardEndpoint is VaultEndpoint {
+///      what was paid. The same holds for the vault's engine and the pool's oracle.
+contract BridgeCardEndpoint is ZoneEndpoint {
+    /// @dev asset is the vault's, read once: an EarnVault's asset and share never change.
     struct Program {
         bytes32 spenderId;
         address destination;
         address token;
-        Vault vault;
+        IEarnVault vault;
+        address asset;
         IPropAMMVenue pool;
     }
 
@@ -48,7 +49,7 @@ contract BridgeCardEndpoint is VaultEndpoint {
     /// @inheritdoc IZoneEndpoint
     function terms(bytes32 id) external view returns (bytes memory) {
         Program storage p = _programs[id];
-        return abi.encode(CardTerms(p.spenderId, p.destination, address(p.vault.target), address(p.pool)));
+        return abi.encode(CardTerms(p.spenderId, p.destination, address(p.vault), address(p.pool)));
     }
 
     /// @notice The program's clone, which the factory derives from its ID.
@@ -74,8 +75,13 @@ contract BridgeCardEndpoint is VaultEndpoint {
             if (address(pool) != address(0)) revert InvalidRoute();
             p.token = r.input;
         } else {
-            p.vault = _vault(vault, r.input);
-            p.token = address(pool) == address(0) ? p.vault.asset : _counterpart(pool, p.vault.asset);
+            p.vault = vault;
+            p.asset = vault.asset();
+            if (
+                p.asset == r.input || !StdPrecompiles.TIP20_FACTORY.isTIP20(p.asset) || vault.engine().code.length == 0
+                    || vault.earnShare() != r.input
+            ) revert InvalidRoute();
+            p.token = address(pool) == address(0) ? p.asset : _counterpart(pool, p.asset);
             if (p.token == r.input || !StdPrecompiles.TIP20_FACTORY.isTIP20(p.token)) revert InvalidRoute();
             // Every share-funded payment withdraws an exact amount. A later engine that cannot makes the vault
             // revert, and the input bounces; this only refuses a route that could never settle.
@@ -91,19 +97,27 @@ contract BridgeCardEndpoint is VaultEndpoint {
             clone == t.destination || clone.code.length == 0 || handler.code.length == 0
                 || _handlerFactory(handler) != address(factory)
         ) revert InvalidRoute();
-        _checkProgram(p, clone, r.input);
+        _checkProgram(p, clone);
         _programs[id] = p;
     }
 
-    function _checkProgram(Program memory p, address clone, address input) private view {
+    /// @dev The pool's other token, which a converted route settles in.
+    function _counterpart(IPropAMMVenue pool, address asset) private view returns (address) {
+        address base = pool.baseToken();
+        address quote = pool.quoteToken();
+        if (base == asset) return quote;
+        if (quote == asset) return base;
+        revert InvalidRoute();
+    }
+
+    function _checkProgram(Program memory p, address clone) private view {
         if (
             factory.paused() || factory.getSpenderAddress(p.spenderId) != clone
                 || !factory.isAuthorizedDestination(p.spenderId, p.destination)
         ) revert InvalidRoute();
-        if (address(p.vault.target) != address(0)) {
-            _checkVault(p.vault, input);
+        if (address(p.vault) != address(0)) {
             (bool ok, bytes memory data) = clone.staticcall(
-                abi.encodeCall(IBridgeSpenderClone.publicGetCall, (abi.encodePacked("TSGV", address(p.vault.target))))
+                abi.encodeCall(IBridgeSpenderClone.publicGetCall, (abi.encodePacked("TSGV", address(p.vault))))
             );
             if (!ok || !abi.decode(abi.decode(data, (bytes)), (bool))) revert InvalidRoute();
         }
@@ -131,13 +145,13 @@ contract BridgeCardEndpoint is VaultEndpoint {
     function _execute(Route memory r, uint128 amount, Instruction memory i) internal override returns (uint256) {
         Program memory p = _programs[i.route];
         address clone = cloneOf(p.spenderId);
-        _checkProgram(p, clone, r.input);
+        _checkProgram(p, clone);
         // Reserve the full fee cap, not just today's fee. A cheaper return must not increase buying power.
         uint256 reserve = uint256(i.minNet) + i.feeCap;
         if (i.payment == 0 || amount <= reserve) revert IncorrectAmount();
         uint256 cap = amount - reserve;
-        bool shares = address(p.vault.target) != address(0);
-        uint256 cost = shares ? p.vault.target.previewWithdraw(i.payment) : i.payment;
+        bool shares = address(p.vault) != address(0);
+        uint256 cost = shares ? p.vault.previewWithdraw(i.payment) : i.payment;
         if (cost > cap) revert IncorrectAmount();
 
         uint256 beforeInput = _balance(r.input);
@@ -145,7 +159,10 @@ contract BridgeCardEndpoint is VaultEndpoint {
         uint256 beforePayee = ITIP20(p.token).balanceOf(p.destination);
         // A stablecoin card's payment token is its input, checked below.
         uint256 beforeToken = shares ? _balance(p.token) : 0;
-        if (address(p.pool) != address(0)) {
+        // A converted card's asset only passes through.
+        bool convert = address(p.pool) != address(0);
+        uint256 beforeAsset = convert ? _balance(p.asset) : 0;
+        if (convert) {
             _convertAndPay(p, clone, r.input, i, cost);
         } else {
             _pay(p, clone, r.input, i, cost, shares);
@@ -154,30 +171,39 @@ contract BridgeCardEndpoint is VaultEndpoint {
         uint256 used = beforeInput - _balance(r.input);
         if (
             used == 0 || used > cost || (!shares && used != i.payment) || (shares && _balance(p.token) != beforeToken)
-                || ITIP20(r.input).balanceOf(clone) != beforeClone
+                || (convert && _balance(p.asset) != beforeAsset) || ITIP20(r.input).balanceOf(clone) != beforeClone
                 || ITIP20(p.token).balanceOf(p.destination) != beforePayee + i.payment
         ) revert IncorrectAmount();
         return amount - used;
     }
 
+    /// @dev Withdraws the payment in the asset, converts it, then pays in the token. The caller's balance checks
+    ///      decide whether the vault delivered exactly the payment and the pool returned it one to one.
     function _convertAndPay(Program memory p, address clone, address share, Instruction memory i, uint256 cost)
         private
     {
-        uint256 beforeAsset = _balance(p.vault.asset);
-        uint256 beforeShares = _balance(share);
-        IEarnVault vault = p.vault.target;
-        _approve(share, address(vault), cost);
-        uint256 used = vault.withdrawExact(i.payment, address(this), cost);
-        if (used < cost) _approve(share, address(vault), 0);
-        _spent(share, address(vault));
-        if (
-            used == 0 || used > cost || _balance(share) != beforeShares - used
-                || _balance(p.vault.asset) != beforeAsset + i.payment
-        ) revert IncorrectAmount();
-        _convert(p.pool, p.vault.asset, p.token, i.payment, i.route, i.ref);
+        _approve(share, address(p.vault), cost);
+        if (p.vault.withdrawExact(i.payment, address(this), cost) < cost) _approve(share, address(p.vault), 0);
+        _spent(share, address(p.vault));
+        _swap(p.pool, p.asset, i.payment, i.route, i.ref);
         // The vault's engine and the pool ran their code since the first check, so check again.
-        _checkProgram(p, clone, share);
+        _checkProgram(p, clone);
         _pay(p, clone, p.token, i, i.payment, false);
+    }
+
+    /// @dev Exactly par in the current oracle's decimals with zero tolerance, and the full amount out, which the
+    ///      pool enforces and this repeats. The route ID is the pool customer: every route is one Portal and org, so
+    ///      rounding credit, which a fill at par never leaves, cannot pass between orgs. The pool must pull exactly
+    ///      amount; the caller's balance checks decide whether exactly amount came back.
+    function _swap(IPropAMMVenue pool, address from, uint256 amount, bytes32 customer, bytes32 ref) private {
+        // TIP-20 decimals are fixed, so par needs no decimal check.
+        uint256 par = 10 ** uint256(IPropAMMPriceOracle(pool.oracle()).decimals());
+        _approve(from, address(pool), amount);
+        uint256 out = pool.swapExactInput(
+            pool.baseToken() == from, amount, amount, address(this), customer, ref, block.timestamp, par, 0, 0
+        );
+        _spent(from, address(pool));
+        if (out != amount) revert IncorrectAmount();
     }
 
     function _pay(Program memory p, address clone, address input, Instruction memory i, uint256 cost, bool shares)
@@ -188,7 +214,7 @@ contract BridgeCardEndpoint is VaultEndpoint {
             token: p.token,
             amount: i.payment,
             destination: p.destination,
-            vault: shares ? address(p.vault.target) : address(0),
+            vault: shares ? address(p.vault) : address(0),
             fromVault: shares ? i.payment : 0,
             maxShares: shares ? cost : 0,
             ref: i.ref

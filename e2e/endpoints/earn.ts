@@ -153,8 +153,8 @@ export async function prepareEarn(
       isAddressEqual(terms.output, output) &&
       isAddressEqual(terms.recovery, common.tempoRefundRecipient) &&
       position.deposit === input.deposit &&
-      isAddressEqual(position.vault.target, common.vault) &&
-      isAddressEqual(position.vault.asset, context.contracts.asset) &&
+      isAddressEqual(position.vault, common.vault) &&
+      isAddressEqual(position.asset, context.contracts.asset) &&
       !!pool &&
       isAddressEqual(position.pool, pool.pool),
     'Earn route does not match this withdrawal',

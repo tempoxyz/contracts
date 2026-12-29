@@ -17,7 +17,6 @@ import {
     IBridgeSpenderFactory
 } from "../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
 import { EarnEndpoint } from "../../src/endpoints/EarnEndpoint.sol";
-import { VaultEndpoint } from "../../src/endpoints/VaultEndpoint.sol";
 import { IOrgPortal, ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
 
 /// @dev The Portal's admission reads that `plan` makes, beside those the endpoint uses.
@@ -205,7 +204,7 @@ contract DeployEndpointsScript is Script {
             bool deposit = e.route.output == e.vault.earnShare();
             bytes32 id = out.earnRoutes[n];
             _checkRoute(out.earn, id, e.route, _terms(e));
-            EarnEndpoint.Position memory p = EarnEndpoint.Position(_vault(e.vault), e.pool, deposit);
+            EarnEndpoint.Position memory p = EarnEndpoint.Position(e.vault, e.vault.asset(), e.pool, deposit);
             _checkResolved(out.earn, id, abi.encode(p), abi.encode(out.earn.position(id)));
             _checkShare(out.earn, id, e.vault, deposit ? e.route.output : e.route.input);
         }
@@ -243,7 +242,7 @@ contract DeployEndpointsScript is Script {
     }
 
     /// @dev What the terms resolved to at registration, such as the vault's asset and a card's settlement token,
-    ///      still equals what they resolve to now. Callbacks recheck these, so a difference means they fail.
+    ///      still equals what they resolve to now. Callbacks settle in those tokens, so a difference means they fail.
     function _checkResolved(ZoneEndpoint endpoint, bytes32 id, bytes memory live, bytes memory registered)
         private
         pure
@@ -251,7 +250,8 @@ contract DeployEndpointsScript is Script {
         if (keccak256(live) != keccak256(registered)) revert RouteMismatch(address(endpoint), id);
     }
 
-    /// @dev Every vault callback compares the vault's share with the route's, which the binding does not hold.
+    /// @dev The vault's share must be the route's, which the binding does not hold. A callback would otherwise fail
+    ///      its balance checks.
     function _checkShare(ZoneEndpoint endpoint, bytes32 id, IEarnVault vault, address share) private view {
         if (address(vault) != address(0) && vault.earnShare() != share) revert RouteMismatch(address(endpoint), id);
     }
@@ -339,23 +339,22 @@ contract DeployEndpointsScript is Script {
         if (!ok) revert NotReady(endpoint, id, item, subject);
     }
 
-    function _vault(IEarnVault vault) private view returns (VaultEndpoint.Vault memory v) {
-        if (address(vault) != address(0)) v = VaultEndpoint.Vault(vault, vault.asset());
-    }
-
     /// @dev The settlement token is the input, the vault's asset or, with a pool, the pool's other token.
     function _program(CardRoute calldata c) private view returns (BridgeCardEndpoint.Program memory p) {
         p.spenderId = c.programId;
         p.destination = c.destination;
-        p.vault = _vault(c.vault);
+        p.vault = c.vault;
         p.pool = c.pool;
         if (address(c.vault) == address(0)) {
             p.token = c.route.input;
-        } else if (address(c.pool) == address(0)) {
-            p.token = p.vault.asset;
+            return p;
+        }
+        p.asset = c.vault.asset();
+        if (address(c.pool) == address(0)) {
+            p.token = p.asset;
         } else {
             address base = c.pool.baseToken();
-            p.token = base == p.vault.asset ? c.pool.quoteToken() : base;
+            p.token = base == p.asset ? c.pool.quoteToken() : base;
         }
     }
 

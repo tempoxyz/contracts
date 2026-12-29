@@ -23,7 +23,6 @@
     "SpenderTempoSpend",
     "UpshiftEngine",
     "UpshiftRedeemReceiver",
-    "VaultEndpoint",
     "VedaEngine",
     "VedaForwardingSolver",
     "VedaPeripheryRegistry",

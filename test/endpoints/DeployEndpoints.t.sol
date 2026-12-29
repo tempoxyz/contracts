@@ -522,18 +522,18 @@ contract DeployEndpointsTest is EndpointFixture {
         }
         EarnEndpoint.Position memory p = out.earn.position(out.earnRoutes[2]);
         assertTrue(p.deposit);
-        assertEq(address(p.vault.target), address(earnVault));
+        assertEq(address(p.vault), address(earnVault));
         assertEq(address(p.pool), address(pool));
         assertFalse(out.earn.position(out.earnRoutes[1]).deposit);
         assertEq(address(out.earn.position(out.earnRoutes[1]).pool), address(0));
 
-        assertEq(address(out.cards.program(out.cardRoutes[0]).vault.target), address(0));
+        assertEq(address(out.cards.program(out.cardRoutes[0]).vault), address(0));
         BridgeCardEndpoint.Program memory funded = out.cards.program(out.cardRoutes[1]);
-        assertEq(address(funded.vault.target), address(earnVault));
+        assertEq(address(funded.vault), address(earnVault));
         assertEq(address(funded.pool), address(0));
         assertEq(funded.token, address(usd));
         BridgeCardEndpoint.Program memory converted = out.cards.program(out.cardRoutes[2]);
-        assertEq(address(converted.vault.target), address(earnVault));
+        assertEq(address(converted.vault), address(earnVault));
         assertEq(address(converted.pool), address(pool));
         assertEq(converted.token, address(unit));
     }
