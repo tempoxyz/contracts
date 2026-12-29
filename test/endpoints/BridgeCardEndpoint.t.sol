@@ -96,21 +96,21 @@ contract BridgeCardEndpointTest is EndpointFixture {
         IEarnVault none = IEarnVault(address(0));
         IPropAMMVenue noPool = IPropAMMVenue(address(0));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.register(r, abi.encode(CardTerms(SPENDER_ID, recovery, address(none), address(noPool))), 0);
+        cards.register(r, abi.encode(CardTerms(SPENDER_ID, recovery, address(none), address(noPool))));
         bytes32 aliasId = keccak256("alias");
         address[] memory targets = new address[](1);
         targets[0] = settlement;
         vm.prank(bridgeManager);
         bridgeFactory.createSpenderWithExistingContract(aliasId, targets, spender);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.register(r, abi.encode(CardTerms(aliasId, settlement, address(none), address(noPool))), 0);
+        cards.register(r, abi.encode(CardTerms(aliasId, settlement, address(none), address(noPool))));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(earnVault), address(noPool))), 0);
+        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(earnVault), address(noPool))));
         // Program zero would share its references with every unregistered route ID.
         vm.prank(bridgeManager);
         bridgeFactory.createSpender(bytes32(0), targets);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.register(r, abi.encode(CardTerms(bytes32(0), settlement, address(none), address(noPool))), 0);
+        cards.register(r, abi.encode(CardTerms(bytes32(0), settlement, address(none), address(noPool))));
     }
 
     function test_noHandlerBuiltForAnotherFactory() public {
@@ -121,13 +121,13 @@ contract BridgeCardEndpointTest is EndpointFixture {
         vm.prank(bridgeAdmin);
         bridgeFactory.setSpenderHandler(PREFIX_TEMPO_SPEND, ISpenderHandler(address(other)));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(none), address(noPool))), 0);
+        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(none), address(noPool))));
         // A handler without the getter is refused too.
         address noGetter = address(new PayFromStock());
         vm.prank(bridgeAdmin);
         bridgeFactory.setSpenderHandler(PREFIX_TEMPO_SPEND, ISpenderHandler(noGetter));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(none), address(noPool))), 0);
+        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(none), address(noPool))));
     }
 
     function test_routeMustMatchTheInputAndTheReferenceIsUsedOnce() public {
@@ -144,12 +144,12 @@ contract BridgeCardEndpointTest is EndpointFixture {
         assertEq(usd.allowance(address(cards), address(first)), 0);
     }
 
-    function test_referenceStaysSpentAcrossPortalsVersionsAndFundingModes() public {
+    function test_referenceStaysSpentAcrossPortalsRoutesAndFundingModes() public {
         Instruction memory ins = _instruction(stable, PAYMENT);
         _deliver(first, address(cards), address(usd), AMOUNT, ins);
         assertTrue(cards.isSettled(stable, REF));
 
-        ins.route = _program(second, true, "new version");
+        ins.route = _program(second, true, "another route");
         _expectReceiverError(
             second, ORG, address(cards), address(earnShare), AMOUNT, _data(ins), ZoneEndpoint.AlreadySettled.selector
         );
@@ -166,7 +166,7 @@ contract BridgeCardEndpointTest is EndpointFixture {
     function test_anotherOrgConsumesACardReference() public {
         Route memory r = _route(second, address(usd), address(usd));
         r.org = ORG + 1;
-        bytes32 peer = cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(0), address(0))), 0);
+        bytes32 peer = cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(0), address(0))));
         vm.recordLogs();
         second.relay(address(cards), address(usd), AMOUNT, ORG + 1, TAG, _data(_instruction(peer, 1)));
 
@@ -201,7 +201,7 @@ contract BridgeCardEndpointTest is EndpointFixture {
         _bridgeGovernorCall(abi.encodePacked("TSUV", uint8(0), address(earnVault)));
         _cardError(ins, AMOUNT, ZoneEndpoint.InvalidRoute.selector);
         _bridgeGovernorCall(abi.encodePacked("TSUV", uint8(1), address(earnVault)));
-        cards.disable(shares);
+        cards.unregister(shares);
         _cardError(ins, AMOUNT, ZoneEndpoint.InvalidRoute.selector);
         assertEq(usd.balanceOf(settlement), 0);
     }

@@ -121,35 +121,32 @@ export async function prepareEarn(
   const binding = { address: to, abi: earnEndpointAbi, args: [id] } as const
   const portal = { address: portalAddress, abi: zonePortalAbi } as const
   const output = input.deposit ? context.contracts.earnShare : context.assets.alternate
-  const [terms, position, disabled, fromBlock, encrypted, feeCap, reserve, admitted] =
-    await Promise.all([
-      context.l1Public.readContract({ ...binding, functionName: 'route' }),
-      context.l1Public.readContract({ ...binding, functionName: 'position' }),
-      context.l1Public.readContract({ ...binding, functionName: 'disabled' }),
-      context.l1Public.getBlockNumber({ cacheTime: 0 }),
-      Actions.zone.encryptedDeposit.prepareRecipient(context.l1Public, {
-        portalAddress,
-        zoneId,
-        recipient,
-        sender: to,
-      }),
-      context.l1Public.readContract({
-        address: portalAddress,
-        abi: Abis.zonePortal,
-        functionName: 'calculateDepositFee',
-      }),
-      bounceReserve(context.l1Public, portalAddress),
-      context.l1Public.readContract({
-        ...portal,
-        functionName: 'hasRole',
-        args: [common.tempoRefundRecipient, zonePortalRole.account],
-      }),
-    ])
+  const [terms, position, fromBlock, encrypted, feeCap, reserve, admitted] = await Promise.all([
+    context.l1Public.readContract({ ...binding, functionName: 'route' }),
+    context.l1Public.readContract({ ...binding, functionName: 'position' }),
+    context.l1Public.getBlockNumber({ cacheTime: 0 }),
+    Actions.zone.encryptedDeposit.prepareRecipient(context.l1Public, {
+      portalAddress,
+      zoneId,
+      recipient,
+      sender: to,
+    }),
+    context.l1Public.readContract({
+      address: portalAddress,
+      abi: Abis.zonePortal,
+      functionName: 'calculateDepositFee',
+    }),
+    bounceReserve(context.l1Public, portalAddress),
+    context.l1Public.readContract({
+      ...portal,
+      functionName: 'hasRole',
+      args: [common.tempoRefundRecipient, zonePortalRole.account],
+    }),
+  ])
   // Retain the legacy prepare checks, with the route in place of immutable router getters.
   const pool = context.funding?.conversionPool
   assert(
     admitted &&
-      !disabled &&
       isAddressEqual(terms.portal, portalAddress) &&
       terms.org === (actor === 'operator' ? 2n : 1n) &&
       isAddressEqual(terms.input, token) &&

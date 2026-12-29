@@ -71,6 +71,10 @@ contract EarnEndpoint is VaultEndpoint {
         _positions[id] = Position(v, pool, deposit);
     }
 
+    function _clear(bytes32 id) internal override {
+        delete _positions[id];
+    }
+
     function _execute(Route memory r, uint128 amount, Instruction memory i) internal override returns (uint256 out) {
         if (i.payment != 0) revert InvalidInstruction();
         Position memory p = _positions[i.route];

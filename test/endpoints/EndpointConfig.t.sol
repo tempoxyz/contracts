@@ -37,12 +37,11 @@ contract EndpointConfigTest is EndpointFixture {
         Route memory r = _route(first, address(usd), address(unit));
         InventoryMarket peer = new InventoryMarket(address(transport), address(usd), address(unit));
         bytes32 otherBinding = transport.registerMarket(r, peer, 0);
-        bytes32 otherVersion = transport.registerMarket(r, market, "v2");
         bytes32 otherEndpoint = new TransportHarness(address(this)).registerMarket(r, market, 0);
         // The terms already registered here are new terms on another chain.
         vm.chainId(block.chainid + 1);
         bytes32 otherChain = transport.registerMarket(r, market, 0);
-        bytes32[5] memory ids = [buy, otherBinding, otherVersion, otherEndpoint, otherChain];
+        bytes32[4] memory ids = [buy, otherBinding, otherEndpoint, otherChain];
         for (uint256 i; i < ids.length; ++i) {
             for (uint256 j; j < i; ++j) {
                 assertNotEq(ids[i], ids[j]);
@@ -53,14 +52,14 @@ contract EndpointConfigTest is EndpointFixture {
     function test_productBindingIsPartOfTheRouteId() public {
         // Same shared terms: another literal destination of the same program is another route.
         Route memory r = _route(first, address(usd), address(usd));
-        bytes32 id = cards.register(r, abi.encode(CardTerms(SPENDER_ID, programWallet, address(0), address(0))), 0);
+        bytes32 id = cards.register(r, abi.encode(CardTerms(SPENDER_ID, programWallet, address(0), address(0))));
         assertNotEq(id, stable);
         assertEq(cards.program(id).destination, programWallet);
         // Direction is also bound, and another endpoint of the same kind has its own IDs.
         assertNotEq(entry, exit);
         EarnEndpoint other = new EarnEndpoint(address(this));
         bytes32 twin = other.register(
-            _route(first, address(usd), address(earnShare)), abi.encode(EarnTerms(address(earnVault), address(0))), 0
+            _route(first, address(usd), address(earnShare)), abi.encode(EarnTerms(address(earnVault), address(0)))
         );
         assertNotEq(twin, entry);
         assertEq(abi.encode(other.position(twin)), abi.encode(earn.position(entry)));
@@ -71,7 +70,7 @@ contract EndpointConfigTest is EndpointFixture {
         Route memory r = _route(first, address(usd), address(earnShare));
         bytes memory earnTerms = abi.encode(EarnTerms(address(earnVault), address(0)));
         assertEq(earn.terms(entry), earnTerms);
-        assertEq(entry, keccak256(abi.encode(block.chainid, address(earn), r, keccak256(earnTerms), bytes32(0))));
+        assertEq(entry, keccak256(abi.encode(block.chainid, address(earn), r, keccak256(earnTerms))));
         bytes memory cardTerms = abi.encode(CardTerms(SPENDER_ID, settlement, address(earnVault), address(0)));
         assertEq(cards.terms(shares), cardTerms);
         assertEq(cards.terms(keccak256("unknown")), abi.encode(CardTerms(0, address(0), address(0), address(0))));
@@ -83,15 +82,29 @@ contract EndpointConfigTest is EndpointFixture {
         Route[2] memory routes = [r, card];
         for (uint256 n; n < 2; ++n) {
             vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-            endpoints[n].register(routes[n], bytes.concat(valid[n], bytes32(0)), "v2");
+            endpoints[n].register(routes[n], bytes.concat(valid[n], bytes32(0)));
             vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-            endpoints[n].register(routes[n], valid[1 - n], "v2");
+            endpoints[n].register(routes[n], valid[1 - n]);
             vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-            endpoints[n].register(routes[n], "", "v2");
+            endpoints[n].register(routes[n], "");
             vm.prank(stray);
             vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
-            endpoints[n].register(routes[n], valid[n], "v2");
+            endpoints[n].register(routes[n], valid[n]);
         }
+
+        // Unregistering deletes the terms; registering them again restores the same ID.
+        vm.expectEmit(address(earn));
+        emit IZoneEndpoint.Unregistered(entry);
+        earn.unregister(entry);
+        assertEq(earn.route(entry).portal, address(0));
+        assertEq(earn.terms(entry), abi.encode(EarnTerms(address(0), address(0))));
+        assertEq(earn.register(r, earnTerms), entry);
+        assertEq(earn.terms(entry), earnTerms);
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        earn.register(r, earnTerms);
+        cards.unregister(shares);
+        assertEq(cards.program(shares).spenderId, bytes32(0));
+        assertEq(cards.register(card, cardTerms), shares);
     }
 
     function test_requiresAFactory() public {
@@ -110,10 +123,10 @@ contract EndpointConfigTest is EndpointFixture {
         r.output = stray;
         _invalidMarket(r, market);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        transport.disable("unknown");
-        transport.disable(buy);
+        transport.unregister("unknown");
+        transport.unregister(buy);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        transport.disable(buy);
+        transport.unregister(buy);
     }
 
     function test_recoveryMustBeAPublicRecipient() public {
@@ -194,9 +207,9 @@ contract EndpointConfigTest is EndpointFixture {
         _invalidVault(r, none, "no engine");
     }
 
-    function _invalidVault(Route memory r, IPropAMMVenue pool, bytes32 version) private {
+    function _invalidVault(Route memory r, IPropAMMVenue pool, bytes32) private {
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        earn.register(r, abi.encode(EarnTerms(address(earnVault), address(pool))), version);
+        earn.register(r, abi.encode(EarnTerms(address(earnVault), address(pool))));
     }
 
     function test_aVaultCannotBeItsOwnUnderlyingShare() public {
@@ -204,9 +217,7 @@ contract EndpointConfigTest is EndpointFixture {
         Route memory r = _route(first, token, token);
         vm.mockCall(address(earnVault), abi.encodeCall(earnVault.asset, ()), abi.encode(token));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.register(
-            r, abi.encode(CardTerms(SPENDER_ID, settlement, address(earnVault), address(0))), "share as cash"
-        );
+        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(earnVault), address(0))));
     }
 
     function test_cardFundingMustMatchTheInput() public {
@@ -227,9 +238,9 @@ contract EndpointConfigTest is EndpointFixture {
         assertNotEq(_program(first, true, "admitted"), 0);
     }
 
-    function _invalidProgram(Route memory r, IEarnVault vault, IPropAMMVenue pool, bytes32 version) private {
+    function _invalidProgram(Route memory r, IEarnVault vault, IPropAMMVenue pool, bytes32) private {
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(vault), address(pool))), version);
+        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(vault), address(pool))));
     }
 
     function test_rejectInvalidDestinationsEvenWhenTheProgramWouldAcceptThem() public {
@@ -244,7 +255,7 @@ contract EndpointConfigTest is EndpointFixture {
                 abi.encode(true)
             );
             vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-            cards.register(r, abi.encode(CardTerms(SPENDER_ID, invalid[i], address(0), address(0))), "bad payee");
+            cards.register(r, abi.encode(CardTerms(SPENDER_ID, invalid[i], address(0), address(0))));
         }
     }
 

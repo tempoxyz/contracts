@@ -37,15 +37,14 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     bytes12 private constant _PORTAL_PREFIX = 0x5Ad000000000000000000000;
     /// @dev Every TIP-20, including one not created yet. TIP-20 transfers to any of these addresses revert.
     bytes12 private constant _TIP20_PREFIX = 0x20C000000000000000000000;
-    /// @notice Registers new terms and can retire an ID permanently. Cannot rewrite or
-    ///         reactivate one. Transfer is two-step so a multisig can take over or rotate.
+    /// @notice Registers and unregisters routes. Cannot rewrite one: an ID only ever holds its own terms.
+    ///         Transfer is two-step so a multisig can take over or rotate.
     address public operator;
     address public pendingOperator;
     uint64 private immutable _messengerOnly;
     bool private transient _busy;
 
     mapping(bytes32 id => Route) private _routes;
-    mapping(bytes32 id => bool) public disabled;
     mapping(bytes32 scope => mapping(bytes32 ref => bool)) private _settled;
     /// @inheritdoc IZoneEndpoint
     mapping(address portal => bool) public returnsActive;
@@ -86,12 +85,8 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     }
 
     /// @inheritdoc IZoneEndpoint
-    function register(Route calldata r, bytes calldata encoded, bytes32 version)
-        external
-        onlyOperator
-        returns (bytes32 id)
-    {
-        id = _install(r, keccak256(encoded), version);
+    function register(Route calldata r, bytes calldata encoded) external onlyOperator returns (bytes32 id) {
+        id = _install(r, keccak256(encoded));
         _configure(id, r, encoded);
     }
 
@@ -119,13 +114,14 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         emit PendingOperatorSet(address(0));
     }
 
-    /// @dev Replacing any term, including the product terms, creates a different signed route.
-    function _install(Route calldata r, bytes32 binding, bytes32 version) internal returns (bytes32 id) {
+    /// @dev Replacing any term, including the product terms, creates a different signed route. Registering the
+    ///      same terms again after unregister restores the same ID, with its used references still used.
+    function _install(Route calldata r, bytes32 binding) internal returns (bytes32 id) {
         if (
             r.org == 0 || !FACTORY.isZonePortal(r.portal) || !_literalRecipient(r.recovery)
                 || !StdPrecompiles.TIP20_FACTORY.isTIP20(r.input) || !StdPrecompiles.TIP20_FACTORY.isTIP20(r.output)
         ) revert InvalidRoute();
-        id = keccak256(abi.encode(block.chainid, address(this), r, binding, version));
+        id = keccak256(abi.encode(block.chainid, address(this), r, binding));
         if (_routes[id].portal != address(0)) revert InvalidRoute();
         _routes[id] = r;
         emit Configured(id, r.portal, r.org);
@@ -134,11 +130,16 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     /// @dev Decodes and checks the product terms, refusing any encoding but the exact one, and stores them.
     function _configure(bytes32 id, Route calldata r, bytes calldata encoded) internal virtual;
 
-    /// @notice Stops queued and future callbacks without changing the terms of an outstanding instruction.
-    function disable(bytes32 id) external onlyOperator {
-        if (_routes[id].portal == address(0) || disabled[id]) revert InvalidRoute();
-        disabled[id] = true;
-        emit Disabled(id);
+    /// @dev Deletes the product terms, so terms(id) reads zero again.
+    function _clear(bytes32 id) internal virtual;
+
+    /// @inheritdoc IZoneEndpoint
+    /// @dev Keeps the used references, so re-registering cannot replay one.
+    function unregister(bytes32 id) external onlyOperator {
+        if (_routes[id].portal == address(0)) revert InvalidRoute();
+        delete _routes[id];
+        _clear(id);
+        emit Unregistered(id);
     }
 
     /// @inheritdoc IZoneEndpoint
@@ -173,7 +174,8 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         }
         Instruction memory i = abi.decode(data, (Instruction));
         Route memory r = route(i.route);
-        if (r.portal != portal || r.input != input || disabled[i.route]) revert InvalidRoute();
+        // An unknown or unregistered ID has no Portal.
+        if (r.portal != portal || r.input != input) revert InvalidRoute();
         if (!IOrgPortal(portal).isIdentityEnforced() || IOrgPortal(portal).callbackSenderOrg() != r.org) {
             revert InvalidSource();
         }

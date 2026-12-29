@@ -263,26 +263,31 @@ abstract contract EndpointFixture is TempoEnv {
         return Route(address(p), ORG, input, output, recovery);
     }
 
-    function _position(Delivery p, bool deposit, bytes32 version) internal returns (bytes32) {
+    /// @dev Test-only: a nonzero salt gives the route another recovery account, so the same product terms can be
+    ///      registered as a second route.
+    function _salted(Route memory r, bytes32 salt) internal pure returns (Route memory) {
+        if (salt != 0) r.recovery = address(uint160(uint256(keccak256(abi.encode("recovery", salt)))));
+        return r;
+    }
+
+    function _position(Delivery p, bool deposit, bytes32 salt) internal returns (bytes32) {
         address cash = address(usd);
         address share = address(earnShare);
         return earn.register(
-            _route(p, deposit ? cash : share, deposit ? share : cash),
-            abi.encode(EarnTerms(address(earnVault), address(0))),
-            version
+            _salted(_route(p, deposit ? cash : share, deposit ? share : cash), salt),
+            abi.encode(EarnTerms(address(earnVault), address(0)))
         );
     }
 
-    function _program(Delivery p, bool fromVault, bytes32 version) internal returns (bytes32) {
+    function _program(Delivery p, bool fromVault, bytes32 salt) internal returns (bytes32) {
         address token = fromVault ? address(earnShare) : address(usd);
         return cards.register(
-            _route(p, token, token),
+            _salted(_route(p, token, token), salt),
             abi.encode(
                 CardTerms(
                     SPENDER_ID, settlement, address(IEarnVault(fromVault ? address(earnVault) : address(0))), address(0)
                 )
-            ),
-            version
+            )
         );
     }
 

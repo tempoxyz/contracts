@@ -56,21 +56,19 @@ abstract contract DirectPoolFixture is EndpointFixture {
         pool.unpause();
     }
 
-    function _convertedPosition(IPropAMMVenue pool, bool deposit, bytes32 version) internal returns (bytes32) {
+    function _convertedPosition(IPropAMMVenue pool, bool deposit, bytes32 salt) internal returns (bytes32) {
         address cash = address(unit);
         address share = address(earnShare);
         return earn.register(
-            _route(first, deposit ? cash : share, deposit ? share : cash),
-            abi.encode(EarnTerms(address(earnVault), address(pool))),
-            version
+            _salted(_route(first, deposit ? cash : share, deposit ? share : cash), salt),
+            abi.encode(EarnTerms(address(earnVault), address(pool)))
         );
     }
 
-    function _convertedProgram(IPropAMMVenue pool, bytes32 version) internal returns (bytes32) {
+    function _convertedProgram(IPropAMMVenue pool, bytes32 salt) internal returns (bytes32) {
         return cards.register(
-            _route(first, address(earnShare), address(earnShare)),
-            abi.encode(CardTerms(SPENDER_ID, settlement, address(earnVault), address(pool))),
-            version
+            _salted(_route(first, address(earnShare), address(earnShare)), salt),
+            abi.encode(CardTerms(SPENDER_ID, settlement, address(earnVault), address(pool)))
         );
     }
 }

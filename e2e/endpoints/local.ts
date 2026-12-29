@@ -11,7 +11,6 @@ import {
   parseAbi,
   parseEventLogs,
   zeroAddress,
-  zeroHash,
   type Abi,
   type Address,
   type ContractFunctionArgs,
@@ -215,18 +214,12 @@ export function localEndpoints(
     return spenderFactory ? deployment.cards : deployment.earn
   }
   /** Registers a route through the endpoint's standard register, with its encoded terms. */
-  async function configure(
-    name: Name,
-    address: Address,
-    r: ReturnType<typeof route>,
-    terms: Hex,
-    version: Hex,
-  ) {
+  async function configure(name: Name, address: Address, r: ReturnType<typeof route>, terms: Hex) {
     const result = await wallet.writeContractSync({
       address,
       abi: abis[name] as Abi,
       functionName: 'register',
-      args: [r, terms, version],
+      args: [r, terms],
       throwOnReceiptRevert: true,
     })
     const logs = parseEventLogs({
@@ -341,13 +334,12 @@ export function localEndpoints(
       route: route(orgId, deposit ? cash : share, deposit ? share : cash, recovery),
       vault,
       pool,
-      version: zeroHash,
     })
     return [terms(true), terms(false)] as const
   }
   async function earn(endpoint: Address, ...terms: Parameters<typeof vaultRoutes>) {
     const bind = (r: ScriptInput['earn'][number]) =>
-      configure('EarnEndpoint', endpoint, r.route, earnTerms(r), r.version)
+      configure('EarnEndpoint', endpoint, r.route, earnTerms(r))
     const [deposit, redeem] = vaultRoutes(...terms)
     return { deposit: await bind(deposit), redeem: await bind(redeem) }
   }

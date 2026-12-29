@@ -51,7 +51,7 @@ struct Instruction {
 ///      docs/endpoints/design.md.
 interface IZoneEndpoint is IWithdrawalReceiver {
     event Configured(bytes32 indexed id, address indexed portal, uint64 indexed org);
-    event Disabled(bytes32 indexed id);
+    event Unregistered(bytes32 indexed id);
     event PendingOperatorSet(address indexed pendingOperator);
     event OperatorTransferred(address indexed previous, address indexed operator);
     event ReturnsActivated(address indexed portal);
@@ -61,7 +61,7 @@ interface IZoneEndpoint is IWithdrawalReceiver {
         bytes32 indexed id, bytes32 indexed ref, bytes32 indexed zoneDepositHash, uint256 input, uint256 output
     );
 
-    /// @notice Registers routes, retires them and activates returns.
+    /// @notice Registers and unregisters routes and activates returns.
     function operator() external view returns (address);
     /// @notice The account that may take over with acceptOperator, or zero.
     function pendingOperator() external view returns (address);
@@ -69,21 +69,24 @@ interface IZoneEndpoint is IWithdrawalReceiver {
     /// @notice The product terms a route was registered with, abi-encoded as the endpoint's terms struct
     ///         (EarnTerms or CardTerms). All zero for an unknown ID; route(id) tells.
     function terms(bytes32 id) external view returns (bytes memory);
-    function disabled(bytes32 id) external view returns (bool);
     /// @notice Whether a reference was used on this route's scope: the route itself, or for cards the program.
-    /// @dev Every route to one card program shares its references, whatever the org, Portal, version or funding.
+    /// @dev Every route to one card program shares its references, whatever the org, Portal or funding.
     ///      True does not mean that this card route paid: Settled names the route that used the reference.
+    ///      A card ID reads false while unregistered; its program's references stay used.
     function isSettled(bytes32 route, bytes32 ref) external view returns (bool);
     /// @notice Whether this Portal's returns use TIP-1167 returnToZone, which credits the withdrawal's
     ///         sender and ignores the encrypted recipient and recovery account.
     function returnsActive(address portal) external view returns (bool);
-    /// @notice Adds a route under a new ID: keccak256(abi.encode(chainid, endpoint, r, keccak256(terms), version)).
-    ///         terms is abi.encode of the endpoint's terms struct, exactly. Only the operator.
-    function register(Route calldata r, bytes calldata terms, bytes32 version) external returns (bytes32 id);
+    /// @notice Adds a route under its ID: keccak256(abi.encode(chainid, endpoint, r, keccak256(terms))).
+    ///         terms is abi.encode of the endpoint's terms struct, exactly. Reverts while the ID is registered.
+    ///         Only the operator.
+    function register(Route calldata r, bytes calldata terms) external returns (bytes32 id);
+    /// @notice Stops queued and future callbacks on a route and deletes it. register with the same terms restores
+    ///         the same ID. Only the operator.
+    function unregister(bytes32 id) external;
     /// @notice Nominates the next operator, who takes over with acceptOperator.
     function transferOperator(address next) external;
     function acceptOperator() external;
-    function disable(bytes32 id) external;
     /// @notice The operator switches a Portal to returnToZone once it supports TIP-1167. One-way.
     function activateReturns(address portal) external;
 }

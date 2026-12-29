@@ -233,8 +233,8 @@ const reviewedAdministration: Record<string, string> = {
   'src/endpoints/ZoneEndpoint.sol transferOperator':
     'nominates the next operator, which gains nothing until it accepts',
   'src/endpoints/ZoneEndpoint.sol acceptOperator': 'only the nominated operator can call it',
-  'src/endpoints/ZoneEndpoint.sol disable':
-    'retires one route for good; its callbacks bounce, and no term changes',
+  'src/endpoints/ZoneEndpoint.sol unregister':
+    'deletes one route; its callbacks bounce, and registering it again restores only the same terms',
   'src/endpoints/ZoneEndpoint.sol activateReturns':
     "one-way, per Portal: returns go to the withdrawal's fallback recipient, and only a Portal with returnToZone passes",
   'src/endpoints/ZoneEndpoint.sol register':
@@ -243,7 +243,7 @@ const reviewedAdministration: Record<string, string> = {
 
 test('routers, spenders, endpoints and card programs are immutable apart from the reviewed endpoint operator', () => {
   const administrative =
-    /^(owner|pendingOwner|transferOwnership|acceptOwnership|renounceOwnership|operator|pendingOperator|transferOperator|acceptOperator|set[A-Z]\w*|(?:register|disable|enable|activate)(?:[A-Z]\w*)?|pause|unpause|upgrade\w*|initialize|migrate\w*|grantRole|revokeRole)$/
+    /^(owner|pendingOwner|transferOwnership|acceptOwnership|renounceOwnership|operator|pendingOperator|transferOperator|acceptOperator|set[A-Z]\w*|(?:register|unregister|disable|enable|activate)(?:[A-Z]\w*)?|pause|unpause|upgrade\w*|initialize|migrate\w*|grantRole|revokeRole)$/
   const immutable: Record<string, Abi> = {
     zoneRouterAbi: generated.zoneRouterAbi,
     zoneRouterFactoryAbi: generated.zoneRouterFactoryAbi,

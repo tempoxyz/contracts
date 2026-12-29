@@ -94,7 +94,6 @@ export async function setupCards(
     destination: program.settlement,
     vault: earn,
     pool,
-    version: zeroHash,
   })
   const stableTerms = cardTerms({
     program: program.spenderId,
@@ -154,7 +153,6 @@ export async function setupCards(
       card,
       route(r.privateAsset),
       stableTerms,
-      zeroHash,
     )
     await local.admit(r.pool, card)
     assert(!!converted, 'Missing converted card route')
@@ -200,19 +198,16 @@ export async function setupCards(
     pool: Address = zeroAddress,
   ) {
     const binding = { address: card, abi: bridgeCardEndpointAbi, args: [id] } as const
-    const [terms, payment, disabled, policy, edge, peerEdge, [deposit, withdraw]] =
-      await Promise.all([
-        local.wallet.readContract({ ...binding, functionName: 'route' }),
-        local.wallet.readContract({ ...binding, functionName: 'program' }),
-        local.wallet.readContract({ ...binding, functionName: 'disabled' }),
-        local.registrar.readContract({ ...org, functionName: 'l1Policy', args: [1n, token] }),
-        local.registrar.readContract({ ...org, functionName: 'edge', args: [1n, 1n, token] }),
-        local.registrar.readContract({ ...org, functionName: 'edge', args: [1n, 2n, token] }),
-        local.registrar.readContract({ ...org, functionName: 'l1Target', args: [1n, card, token] }),
-      ])
+    const [terms, payment, policy, edge, peerEdge, [deposit, withdraw]] = await Promise.all([
+      local.wallet.readContract({ ...binding, functionName: 'route' }),
+      local.wallet.readContract({ ...binding, functionName: 'program' }),
+      local.registrar.readContract({ ...org, functionName: 'l1Policy', args: [1n, token] }),
+      local.registrar.readContract({ ...org, functionName: 'edge', args: [1n, 1n, token] }),
+      local.registrar.readContract({ ...org, functionName: 'edge', args: [1n, 2n, token] }),
+      local.registrar.readContract({ ...org, functionName: 'l1Target', args: [1n, card, token] }),
+    ])
     assert(
-      !disabled &&
-        !policy.openWithdrawal &&
+      !policy.openWithdrawal &&
         !edge &&
         !peerEdge &&
         deposit &&
@@ -316,7 +311,6 @@ export async function setupCards(
       card,
       other.route(1n, pathUsd, pathUsd, recovery),
       stableTerms,
-      zeroHash,
     )
     await other.setupIdentity([card])
     await other.apply([

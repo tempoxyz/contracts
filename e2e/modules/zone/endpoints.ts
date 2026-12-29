@@ -402,7 +402,7 @@ export const endpointCases: readonly E2eCase[] = [
   },
   {
     id: 'zone-endpoint-retired',
-    description: 'Retire a route after its request leaves the Zone and before L1 delivers it.',
+    description: 'Unregister a route after its request leaves the Zone and before L1 delivers it.',
     environments: ['local'],
     requiredCapabilities: ['privateRouting'],
     default: false,
@@ -417,25 +417,28 @@ export const endpointCases: readonly E2eCase[] = [
       const { earnShare, earnVault } = context.contracts
       const operator = await endpointOperator(context)
       const amount = AMOUNT
-      // Retirement is permanent, so use further versions of the holder's own deposit terms. The Zone
-      // stops while its Portal is paused, so nothing holds the callback back: the operator's
+      // The holder's deposit terms with a recovery account of its own, so no other route shares the ID.
+      // Unregister deletes the route, and registering the same terms again restores the same ID. The
+      // Zone stops while its Portal is paused, so nothing holds the callback back: the operator's
       // transaction normally lands one L1 block ahead of it. Try again if the callback was first.
-      let route: Hex
+      const terms = local.route(1n, token, earnShare, `0x${randomId().slice(26)}`)
+      let route: Hex | undefined
       let sent: Sent
       for (let attempt = 1; ; attempt += 1) {
-        route = await local.configure(
+        const id = await local.configure(
           'EarnEndpoint',
           address,
-          local.route(1n, token, earnShare, context.user.address),
+          terms,
           earnTerms({ vault: earnVault, pool }),
-          randomId(),
         )
+        assert(route === undefined || id === route, 'The same terms registered under another ID')
+        route = id
         await fundPrivateInput(context, amount)
         sent = await request(context, { route, token, amount })
         await operator.writeContractSync({
           address,
           abi: earnEndpointAbi,
-          functionName: 'disable',
+          functionName: 'unregister',
           args: [route],
           gas: 1_000_000n,
           throwOnReceiptRevert: true,
@@ -444,15 +447,13 @@ export const endpointCases: readonly E2eCase[] = [
         assert(attempt < 3, 'The callback always ran before the route was retired')
       }
       await requireRefusal(context, sent, 'InvalidRoute')
-      assert(
-        await context.l1Public.readContract({
-          address,
-          abi: earnEndpointAbi,
-          functionName: 'disabled',
-          args: [route],
-        }),
-        'Route is still enabled',
-      )
+      const deleted = await context.l1Public.readContract({
+        address,
+        abi: earnEndpointAbi,
+        functionName: 'route',
+        args: [route],
+      })
+      assert(deleted.portal === zeroAddress, 'Route is still registered')
     },
   },
   {

@@ -118,7 +118,11 @@ contract BridgeCardEndpoint is VaultEndpoint {
         return word >> 160 == 0 ? address(uint160(word)) : address(0);
     }
 
-    /// @dev An authorization stays consumed across funding modes, route versions, orgs and Portals. Any org with
+    function _clear(bytes32 id) internal override {
+        delete _programs[id];
+    }
+
+    /// @dev An authorization stays consumed across funding modes, registrations, orgs and Portals. Any org with
     ///      a route to the program can use a reference, so isSettled is true for routes that never paid it.
     function _scope(bytes32 id) internal view override returns (bytes32) {
         return _programs[id].spenderId;

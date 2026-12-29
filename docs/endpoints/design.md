@@ -1,6 +1,6 @@
 # Shared Zone endpoints
 
-An endpoint is one L1 withdrawal receiver for one integration. A route is one version of the
+An endpoint is one L1 withdrawal receiver for one integration. A route is one set of the
 terms it will accept from one Portal and org. Another Zone or org adds configuration, not another
 deployment. A new vault, issuer token, market or program still needs to exist.
 
@@ -30,15 +30,16 @@ Swaps are not part of this proposal. A venue that settles later needs its own de
    gateway. The org admin uses `setL1Target` for the input (withdraw to) and output (deposit from).
    An open direction does not require a target. The policy covers future members too.
 2. The product operator registers an immutable [route](../../src/interfaces/endpoints/IZoneEndpoint.sol)
-   with `register(route, terms, version)`, the same call on every endpoint. `terms` is the endpoint's
+   with `register(route, terms)`, the same call on every endpoint. `terms` is the endpoint's
    terms struct, abi-encoded exactly: `EarnTerms(vault, pool)` for Earn, and
    `CardTerms(program, destination, vault, pool)` for cards. The ID is
-   `keccak256(abi.encode(chainid, endpoint, route, keccak256(terms), version))`, so an SDK can compute it
+   `keccak256(abi.encode(chainid, endpoint, route, keccak256(terms)))`, so an SDK can compute it
    before registration, and `terms(id)` reads the terms back. The vault's engine, the pool's oracle, and Bridge's TS
    handler and clone implementation are not terms: each callback uses the current ones
    ([Upgrading a dependency](#upgrading-a-dependency)). There is no route setter or global pause. The
-   operator can permanently retire individual IDs, including requests still in flight. Replacing any term
-   needs a new ID and a new signed instruction. Registration refuses a route that could not settle now: a
+   operator can `unregister` an individual ID, which stops it at once, including requests still in flight.
+   Registering the same terms again restores the same ID, and its used references stay used. Replacing any
+   term needs a new ID and a new signed instruction. Registration refuses a route that could not settle now: a
    redemption route needs an engine that redeems at once (`IEarnEngineRedeem`), and a share-funded card
    route one that withdraws an exact amount (`IEarnEngineExactWithdraw`). It also refuses program ID zero,
    and a TS handler whose `FACTORY()` is another factory.
@@ -70,10 +71,10 @@ For example, for a vault with no conversion:
 ```solidity
 bytes memory terms = abi.encode(EarnTerms(address(vault), address(0)));
 Route memory r = Route(portal, org, asset, share, recovery);
-bytes32 entry = earn.register(r, terms, version);
+bytes32 entry = earn.register(r, terms);
 // The inverse route is separate and can outlive entry.
 Route memory back = Route(portal, org, share, asset, recovery);
-bytes32 exit = earn.register(back, terms, version);
+bytes32 exit = earn.register(back, terms);
 ```
 
 `position(id)` and `program(id)` show what the terms resolved to at registration: the vault's asset and the
@@ -131,7 +132,7 @@ A reference is single use within its scope:
 
 - **Earn:** the route. Only members of the route's org can consume it.
 - **Cards:** the whole program. Every route to a program shares its references, across orgs, Portals,
-  versions and funding modes, so a member of any org with a route to it can consume one.
+  registrations and funding modes, so a member of any org with a route to it can consume one.
 
 A callback that reverts leaves its reference unused but publishes it in the L1 calldata. Another org
 on the program can then settle its own one-unit payment with it, and a retry under that reference
@@ -353,7 +354,7 @@ its own `outputPath`.
    registration to the card endpoint, in order.
 2. **Verify.** Run the script's `verify` with the same input and the recorded output. It sends nothing
    and needs no key. It reads the operator, each route with its vault, pool and program, each vault's
-   share token and `disabled` from the chain, and reverts on the first difference. For each card route it
+   share token from the chain, and reverts on the first difference. For each card route it
    also makes the checks that every callback repeats: Bridge's factory is not paused and still gives the
    program the same clone, the settlement account is authorized, and the vault, if the route has one, is
    allowed. It also requires TS to be on for the program.
@@ -366,7 +367,7 @@ its own `outputPath`.
 
    `verify` covers only the routes in the input. Confirm that `Configured` events name no others.
 
-   `RouteMismatch` means that a route is missing, retired or different from the input, or that its vault
+   `RouteMismatch` means that a route is missing, unregistered or different from the input, or that its vault
    no longer has the same asset or share. Confirm that the multisig submitted that call unchanged, and
    compare the recorded ID with the one in `Configured`. `verify` does not compare the vault's engine, the
    pool's oracle, or Bridge's handler and clone implementation, which can change under a route. Review the
@@ -398,12 +399,13 @@ the multisig's registration, `verify`, then a small payment. Do not use `run`, w
 new pair.
 
 Run [`plan`](#plan-the-routes) first, with an input that lists only the routes to add and the existing
-endpoints. A route already registered under the same ID reverts, even once retired, so leave those out.
+endpoints. A route still registered under the same ID reverts, so leave those out. One that was unregistered
+registers again under its old ID.
 
 Give `verify` that same input and the output `plan` returned, which names the existing endpoints and
 the IDs the multisig approved. An ID depends only on the input, the vault's asset and the pool's pair, so
 an upgrade between `plan` and execution does not change it. If `Configured` shows another ID, the
-registered terms are not the approved ones: `disable` that route and plan again.
+registered terms are not the approved ones: `unregister` that route and plan again.
 
 ### Activating returns
 
@@ -432,7 +434,7 @@ a canary first.
       delivered or has bounced.
 3. **Activate.** The multisig calls `activateReturns(portal)` on each production endpoint. Read back
    `returnsActive(portal)`, and run one small flow per endpoint.
-4. **Retire the canary.** `disable` its routes, and remove its org targets, pool admission and
+4. **Retire the canary.** `unregister` its routes, and remove its org targets, pool admission and
    Portal roles.
 
 Repeat for each Portal.
@@ -472,12 +474,13 @@ whoever controls each dependency. Then:
 3. **Check.** Run one small flow on each kind of route that uses it. For cards, run `verify` too. It does not
    compare the replaced part, only that the program still accepts the route.
 
-If a replacement is not acceptable, stop submissions and `disable` the routes that use it. That is permanent:
-the same terms then need a new `version`, and wallets and card services the new IDs. To replace a route's own
-term, register the new route as [a later one](#adding-a-later-route), publish its ID, then retire the old route
-once it has drained.
+If a replacement is not acceptable, stop submissions and `unregister` the routes that use it. Once it is fixed,
+register the same terms again: they come back under the same IDs, so wallets and card services change nothing.
+To replace a route's own term, register the new route as [a later one](#adding-a-later-route), publish its ID,
+then unregister the old route once it has drained.
 
-A program's card references span its routes and versions, so one used before a change stays used.
+References stay used across unregister and registration. A program's card references span all its routes, so one
+used before a change stays used.
 
 ## Settlement and cutover
 

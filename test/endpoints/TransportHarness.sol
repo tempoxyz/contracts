@@ -23,7 +23,8 @@ contract TransportHarness is ZoneEndpoint {
 
     constructor(address operator_) ZoneEndpoint(operator_) { }
 
-    function registerMarket(Route calldata r, IExactInputMarket venue, bytes32 version)
+    /// @param salt Test-only: part of this harness's terms, so one route can be registered beside another.
+    function registerMarket(Route calldata r, IExactInputMarket venue, bytes32 salt)
         external
         onlyOperator
         returns (bytes32 id)
@@ -31,7 +32,7 @@ contract TransportHarness is ZoneEndpoint {
         if (r.input == r.output || address(venue).code.length == 0 || !_literalRecipient(address(venue))) {
             revert InvalidRoute();
         }
-        id = _install(r, keccak256(abi.encode(venue)), version);
+        id = _install(r, keccak256(abi.encode(venue, salt)));
         market[id] = venue;
     }
 
@@ -40,6 +41,8 @@ contract TransportHarness is ZoneEndpoint {
     function _configure(bytes32, Route calldata, bytes calldata) internal pure override {
         revert InvalidRoute();
     }
+
+    function _clear(bytes32) internal override { }
 
     function _execute(Route memory r, uint128 amount, Instruction memory ins) internal override returns (uint256 out) {
         if (ins.payment != 0) revert InvalidInstruction();

@@ -44,7 +44,6 @@ contract DeployEndpointsScript is Script {
         Route route;
         IEarnVault vault;
         IPropAMMVenue pool;
-        bytes32 version;
     }
 
     /// @notice A card route: register's arguments with CardTerms spelled out. The settlement token follows from
@@ -55,7 +54,6 @@ contract DeployEndpointsScript is Script {
         address destination;
         IEarnVault vault;
         IPropAMMVenue pool;
-        bytes32 version;
     }
 
     struct Input {
@@ -160,12 +158,12 @@ contract DeployEndpointsScript is Script {
         calls.earn = new bytes[](input.earn.length);
         for (uint256 n; n < input.earn.length; ++n) {
             EarnRoute calldata e = input.earn[n];
-            calls.earn[n] = abi.encodeCall(IZoneEndpoint.register, (e.route, _terms(e), e.version));
+            calls.earn[n] = abi.encodeCall(IZoneEndpoint.register, (e.route, _terms(e)));
         }
         calls.cards = new bytes[](input.cards.length);
         for (uint256 n; n < input.cards.length; ++n) {
             CardRoute calldata c = input.cards[n];
-            calls.cards[n] = abi.encodeCall(IZoneEndpoint.register, (c.route, _terms(c), c.version));
+            calls.cards[n] = abi.encodeCall(IZoneEndpoint.register, (c.route, _terms(c)));
         }
     }
 
@@ -206,7 +204,7 @@ contract DeployEndpointsScript is Script {
             EarnRoute calldata e = input.earn[n];
             bool deposit = e.route.output == e.vault.earnShare();
             bytes32 id = out.earnRoutes[n];
-            _checkRoute(out.earn, id, e.route, _terms(e), e.version);
+            _checkRoute(out.earn, id, e.route, _terms(e));
             EarnEndpoint.Position memory p = EarnEndpoint.Position(_vault(e.vault), e.pool, deposit);
             _checkResolved(out.earn, id, abi.encode(p), abi.encode(out.earn.position(id)));
             _checkShare(out.earn, id, e.vault, deposit ? e.route.output : e.route.input);
@@ -220,7 +218,7 @@ contract DeployEndpointsScript is Script {
         for (uint256 n; n < input.cards.length; ++n) {
             CardRoute calldata c = input.cards[n];
             bytes32 id = out.cardRoutes[n];
-            _checkRoute(out.cards, id, c.route, _terms(c), c.version);
+            _checkRoute(out.cards, id, c.route, _terms(c));
             _checkResolved(out.cards, id, abi.encode(_program(c)), abi.encode(out.cards.program(id)));
             _checkShare(out.cards, id, c.vault, c.route.input);
             _checkSettles(out.cards, id, c);
@@ -235,18 +233,12 @@ contract DeployEndpointsScript is Script {
         }
     }
 
-    /// @dev The ID also commits to the version, which the endpoint does not store.
-    function _checkRoute(
-        ZoneEndpoint endpoint,
-        bytes32 id,
-        Route calldata expected,
-        bytes memory terms,
-        bytes32 version
-    ) private view {
+    /// @dev An unregistered ID reads an empty route, so it fails here.
+    function _checkRoute(ZoneEndpoint endpoint, bytes32 id, Route calldata expected, bytes memory terms) private view {
         if (
-            id != keccak256(abi.encode(block.chainid, endpoint, expected, keccak256(terms), version))
+            id != keccak256(abi.encode(block.chainid, endpoint, expected, keccak256(terms)))
                 || keccak256(abi.encode(endpoint.route(id))) != keccak256(abi.encode(expected))
-                || keccak256(endpoint.terms(id)) != keccak256(terms) || endpoint.disabled(id)
+                || keccak256(endpoint.terms(id)) != keccak256(terms)
         ) revert RouteMismatch(address(endpoint), id);
     }
 

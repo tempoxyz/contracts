@@ -131,15 +131,17 @@ contract EndpointHandler is Test {
             Before memory a = _before(lane);
             if (keccak256(abi.encode(a)) != keccak256(abi.encode(b))) _fail("a bounce moved value");
         }
-        if (lane.endpoint.isSettled(lane.id, ins.ref) != used[_scope(lane)][ins.ref]) _fail("reference state");
+        // An unregistered card ID has no program, so it reads false; the program's references stay used.
+        bool expected = used[_scope(lane)][ins.ref] && !(lane.retired && _isCard(lane.kind));
+        if (lane.endpoint.isSettled(lane.id, ins.ref) != expected) _fail("reference state");
     }
 
-    /// @dev Retires a route and registers its replacement, as an upgrade would.
-    function disable(uint256 laneSeed) external {
+    /// @dev Unregisters a route and registers a replacement beside it, as an upgrade would.
+    function unregister(uint256 laneSeed) external {
         if (lanes.length == MAX_LANES) return;
         Lane storage lane = lanes[laneSeed % lanes.length];
         if (lane.retired) return;
-        lane.endpoint.disable(lane.id);
+        lane.endpoint.unregister(lane.id);
         lane.retired = true;
         _register(lane.portal, lane.kind);
     }
@@ -315,15 +317,16 @@ contract EndpointHandler is Test {
         lane.input = deposit ? cash : w.share;
         lane.output = deposit ? w.share : cash;
         if (_isCard(kind)) lane.input = lane.output = kind == Kind.StableCard ? w.usd : w.share;
-        Route memory r = Route(address(portal), w.org, address(lane.input), address(lane.output), address(0xb0b0b0));
-        bytes32 version = bytes32(lanes.length);
+        // Each lane has its own recovery account, so a replacement is another route beside the one it replaces.
+        address recovery = address(uint160(0xb0b0b0 + lanes.length));
+        Route memory r = Route(address(portal), w.org, address(lane.input), address(lane.output), recovery);
         IPropAMMVenue pool = converted || kind == Kind.ConvertedCard ? w.pool : IPropAMMVenue(address(0));
         if (_isCard(kind)) {
             IEarnVault vault = kind == Kind.StableCard ? IEarnVault(address(0)) : w.vault;
-            lane.id = w.cards
-                .register(r, abi.encode(CardTerms(w.programId, w.settlement, address(vault), address(pool))), version);
+            lane.id =
+                w.cards.register(r, abi.encode(CardTerms(w.programId, w.settlement, address(vault), address(pool))));
         } else {
-            lane.id = w.earn.register(r, abi.encode(EarnTerms(address(w.vault), address(pool))), version);
+            lane.id = w.earn.register(r, abi.encode(EarnTerms(address(w.vault), address(pool))));
         }
         lanes.push(lane);
     }
@@ -379,7 +382,7 @@ contract EndpointInvariantTest is DirectPoolFixture {
         for (uint256 i; i < 4; ++i) {
             selectors[i] = EndpointHandler.deliver.selector;
         }
-        selectors[4] = EndpointHandler.disable.selector;
+        selectors[4] = EndpointHandler.unregister.selector;
         selectors[5] = EndpointHandler.donate.selector;
         selectors[6] = EndpointHandler.strand.selector;
         selectors[7] = EndpointHandler.setFees.selector;
@@ -439,7 +442,7 @@ contract EndpointInvariantTest is DirectPoolFixture {
                 seed[j] = uint256(keccak256(abi.encode(i, j)));
             }
             handler.deliver(seed[0], seed[1], seed[2], seed[3], seed[4], seed[5]);
-            if (i % 50 == 0) handler.disable(seed[0]);
+            if (i % 50 == 0) handler.unregister(seed[0]);
             if (i % 40 == 0) handler.setFees(seed[0], seed[1], seed[2]);
             if (i % 30 == 0) handler.strand(seed[0], seed[1]);
             if (i % 20 == 0) handler.donate(seed[0], seed[1]);

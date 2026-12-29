@@ -183,11 +183,6 @@ contract DeployEndpointsTest is EndpointFixture {
         script.verify(input, out);
 
         input = _input(deployer);
-        input.earn[1].version = "next";
-        _expectMismatch(address(out.earn), out.earnRoutes[1]);
-        script.verify(input, out);
-
-        input = _input(deployer);
         input.earn[2].pool = IPropAMMVenue(stray);
         _expectMismatch(address(out.earn), out.earnRoutes[2]);
         script.verify(input, out);
@@ -241,7 +236,7 @@ contract DeployEndpointsTest is EndpointFixture {
         vm.mockCall(address(out.cards), abi.encodeCall(out.cards.factory, ()), abi.encode(address(bridgeFactory)));
 
         vm.prank(deployer);
-        out.cards.disable(out.cardRoutes[1]);
+        out.cards.unregister(out.cardRoutes[1]);
         _expectMismatch(address(out.cards), out.cardRoutes[1]);
         script.verify(input, out);
     }
@@ -347,9 +342,12 @@ contract DeployEndpointsTest is EndpointFixture {
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         script.plan(input, live.earn, live.cards);
 
-        // The same terms under another version are other routes, beside the live ones.
+        // Once unregistered, the same terms plan the same IDs again.
         for (uint256 n; n < 3; ++n) {
-            input.earn[n].version = input.cards[n].version = "v2";
+            vm.startPrank(multisig);
+            live.earn.unregister(live.earnRoutes[n]);
+            live.cards.unregister(live.cardRoutes[n]);
+            vm.stopPrank();
         }
         DeployEndpointsScript.Output memory out;
         (out, pending) = script.plan(input, live.earn, live.cards);
@@ -360,8 +358,8 @@ contract DeployEndpointsTest is EndpointFixture {
         for (uint256 n; n < 3; ++n) {
             assertEq(pending.earn[n], _earnCall(input.earn[n]));
             assertEq(pending.cards[n], _cardCall(input.cards[n]));
-            assertNotEq(out.earnRoutes[n], live.earnRoutes[n]);
-            assertNotEq(out.cardRoutes[n], live.cardRoutes[n]);
+            assertEq(out.earnRoutes[n], live.earnRoutes[n]);
+            assertEq(out.cardRoutes[n], live.cardRoutes[n]);
             assertEq(out.earn.route(out.earnRoutes[n]).portal, address(0));
             assertEq(out.cards.route(out.cardRoutes[n]).portal, address(0));
         }
@@ -607,14 +605,13 @@ contract DeployEndpointsTest is EndpointFixture {
     }
 
     function _earnCall(DeployEndpointsScript.EarnRoute memory e) private pure returns (bytes memory) {
-        return abi.encodeCall(
-            IZoneEndpoint.register, (e.route, abi.encode(EarnTerms(address(e.vault), address(e.pool))), e.version)
-        );
+        return
+            abi.encodeCall(IZoneEndpoint.register, (e.route, abi.encode(EarnTerms(address(e.vault), address(e.pool)))));
     }
 
     function _cardCall(DeployEndpointsScript.CardRoute memory c) private pure returns (bytes memory) {
         bytes memory terms = abi.encode(CardTerms(c.programId, c.destination, address(c.vault), address(c.pool)));
-        return abi.encodeCall(IZoneEndpoint.register, (c.route, terms, c.version));
+        return abi.encodeCall(IZoneEndpoint.register, (c.route, terms));
     }
 
     /// @dev A direct deposit and redemption and a converted deposit; stablecoin, vault-funded and converted cards.
@@ -641,7 +638,7 @@ contract DeployEndpointsTest is EndpointFixture {
         view
         returns (DeployEndpointsScript.EarnRoute memory)
     {
-        return DeployEndpointsScript.EarnRoute(r, IEarnVault(address(earnVault)), venue, 0);
+        return DeployEndpointsScript.EarnRoute(r, IEarnVault(address(earnVault)), venue);
     }
 
     function _cardRoute(address input, address vault, IPropAMMVenue venue)
@@ -650,7 +647,7 @@ contract DeployEndpointsTest is EndpointFixture {
         returns (DeployEndpointsScript.CardRoute memory)
     {
         return DeployEndpointsScript.CardRoute(
-            _route(first, input, input), SPENDER_ID, settlement, IEarnVault(vault), venue, 0
+            _route(first, input, input), SPENDER_ID, settlement, IEarnVault(vault), venue
         );
     }
 }

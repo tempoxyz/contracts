@@ -159,12 +159,12 @@ contract EndpointDependenciesTest is DirectPoolFixture {
         IPropAMMVenue pool = _directPool();
         Route memory r = _route(first, share, share);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(vault), address(0))), 0);
+        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(vault), address(0))));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(vault), address(pool))), 0);
+        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(vault), address(pool))));
         // Earn only deposits and redeems, so the same vault works there.
         r.output = address(usd);
-        assertNotEq(earn.register(r, abi.encode(EarnTerms(address(vault), address(0))), 0), 0);
+        assertNotEq(earn.register(r, abi.encode(EarnTerms(address(vault), address(0)))), 0);
     }
 
     /// @dev The converse: an engine that only withdraws exactly takes deposits and funds cards.

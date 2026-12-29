@@ -34,7 +34,7 @@ abstract contract EndpointRail is TempoPrivateRail {
             deployCode("BridgeCardEndpoint.sol:BridgeCardEndpoint", abi.encode(address(this), address(bridgeFactory)));
         Route memory r = Route(address(portal), 1, _inputToken(), _inputToken(), programRefundRecipient);
         _routeId = BridgeCardEndpoint(endpoint)
-            .register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(IEarnVault(_vaultFor())), address(0))), 0);
+            .register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(IEarnVault(_vaultFor())), address(0))));
         // The vendored Portal has no returnToZone either, so its returns cannot be switched away from the
         // encrypted deposit.
         vm.expectRevert(ZoneEndpoint.ReturnsUnavailable.selector);

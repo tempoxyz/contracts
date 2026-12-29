@@ -37,7 +37,7 @@ contract IdleEndpoint is ZoneEndpoint {
     }
 
     function configure(Route calldata r) external onlyOperator returns (bytes32) {
-        return _install(r, 0, 0);
+        return _install(r, 0);
     }
 
     function terms(bytes32) external pure returns (bytes memory) { }
@@ -45,6 +45,8 @@ contract IdleEndpoint is ZoneEndpoint {
     function _configure(bytes32, Route calldata, bytes calldata) internal pure override {
         revert InvalidRoute();
     }
+
+    function _clear(bytes32) internal override { }
 
     function _execute(Route memory r, uint128 amount, Instruction memory) internal override returns (uint256) {
         if (r.input != r.output) ITIP20Token(r.output).mint(address(this), amount);
@@ -98,7 +100,7 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         _deliver(first, address(transport), address(usd), AMOUNT, _instruction(id, 0));
         assertEq(usd.balanceOf(address(this)), before + AMOUNT);
         assertEq(first.net(), AMOUNT - FEE);
-        assertFalse(transport.disabled(buy));
+        assertEq(transport.route(buy).portal, address(first));
         assertEq(usd.allowance(address(transport), address(this)), 0);
         // Outside the callback the nominee can accept.
         assertEq(transport.pendingOperator(), NOMINEE);
@@ -133,7 +135,7 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         (bool pulled,) = input.call(abi.encodeCall(ITIP20.transferFrom, (msg.sender, address(second), amount)));
         require(!pulled);
         // The configured operator is also the venue in this test.
-        (bool ok, bytes memory reason) = address(transport).call(abi.encodeCall(transport.disable, (buy)));
+        (bool ok, bytes memory reason) = address(transport).call(abi.encodeCall(transport.unregister, (buy)));
         require(!ok && bytes4(reason) == ZoneEndpoint.Unauthorized.selector);
         vm.prank(NOMINEE);
         (ok, reason) = address(transport).call(abi.encodeCall(transport.acceptOperator, ()));
@@ -155,19 +157,21 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         assertEq(first.net(), maximum - FEE);
     }
 
-    function test_separatePortalAndDirectionSurviveDepositRetirement() public {
+    function test_separatePortalAndDirectionSurviveUnregisteringADeposit() public {
         bytes32 other = _position(second, true, 0);
         _deliver(first, address(earn), address(usd), AMOUNT, _instruction(entry, 0));
         uint128 minted = first.net();
         assertGt(minted, 0);
         assertEq(first.recovery(), recovery);
-        earn.disable(entry);
-        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        _position(first, true, 0);
-        assertNotEq(_position(first, true, "v2"), entry);
+        earn.unregister(entry);
         Instruction memory old = _instruction(entry, 0);
         old.ref = "stale";
         _expectReceiverError(address(earn), address(usd), AMOUNT, _data(old), ZoneEndpoint.InvalidRoute.selector);
+        // The same terms restore the same ID, and a reference it used stays used.
+        assertEq(_position(first, true, 0), entry);
+        _expectReceiverError(
+            address(earn), address(usd), AMOUNT, _data(_instruction(entry, 0)), ZoneEndpoint.AlreadySettled.selector
+        );
         _deliver(first, address(earn), address(earnShare), minted, _instruction(exit, 0));
         assertGt(first.net(), 0);
         _deliver(second, address(earn), address(usd), AMOUNT, _instruction(other, 0));
@@ -202,7 +206,7 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         assertFalse(transport.isSettled(buy, REF));
     }
 
-    function test_registrationOnlyAppendsAndRetirementIsPermanent() public {
+    function test_registrationNeverRewritesAnIdAndUnregisterDeletesIt() public {
         Route memory active = transport.route(buy);
         Route memory next = transport.route(buy);
         next.recovery = stray;
@@ -211,10 +215,11 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         assertEq(abi.encode(transport.route(buy)), abi.encode(active));
         assertEq(abi.encode(transport.route(replacement)), abi.encode(next));
         vm.expectEmit(address(transport));
-        emit IZoneEndpoint.Disabled(buy);
-        transport.disable(buy);
-        assertTrue(transport.disabled(buy));
-        assertFalse(transport.disabled(replacement));
+        emit IZoneEndpoint.Unregistered(buy);
+        transport.unregister(buy);
+        assertEq(transport.route(buy).portal, address(0));
+        assertEq(abi.encode(transport.route(replacement)), abi.encode(next));
+        assertEq(transport.registerMarket(active, market, 0), buy);
         assertEq(abi.encode(transport.route(buy)), abi.encode(active));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         transport.registerMarket(active, market, 0);
@@ -245,9 +250,9 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         assertEq(transport.operator(), next);
         assertEq(transport.pendingOperator(), address(0));
         vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
-        transport.disable(buy);
+        transport.unregister(buy);
         vm.startPrank(next);
-        transport.disable(buy);
+        transport.unregister(buy);
         vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
         transport.transferOperator(address(0));
         transport.transferOperator(address(this));
@@ -284,7 +289,7 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         transport.registerMarket(r, market, "not a wildcard");
         vm.startPrank(stray);
         vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
-        transport.disable(buy);
+        transport.unregister(buy);
         vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
         transport.registerMarket(r, market, "x");
         vm.expectRevert(ZoneEndpoint.Unauthorized.selector);
