@@ -40,6 +40,12 @@ contract IdleEndpoint is ZoneEndpoint {
         return _install(r, 0, 0);
     }
 
+    function terms(bytes32) external pure returns (bytes memory) { }
+
+    function _configure(bytes32, Route calldata, bytes calldata) internal pure override {
+        revert InvalidRoute();
+    }
+
     function _execute(Route memory r, uint128 amount, Instruction memory) internal override returns (uint256) {
         if (r.input != r.output) ITIP20Token(r.output).mint(address(this), amount);
         return amount + bonus;

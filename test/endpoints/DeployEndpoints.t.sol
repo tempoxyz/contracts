@@ -12,7 +12,7 @@ import { Role } from "tempo-zones/interfaces/IZone.sol";
 import { DeployEndpointsScript } from "../../script/endpoints/DeployEndpoints.s.sol";
 import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { CardTerms, EarnTerms, IZoneEndpoint, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
 import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
 import { SpenderTempoSpend } from "../../src/spend/providers/bridge/SpenderTempoSpend.sol";
 import { IBridgeSpenderFactory } from "../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
@@ -607,13 +607,14 @@ contract DeployEndpointsTest is EndpointFixture {
     }
 
     function _earnCall(DeployEndpointsScript.EarnRoute memory e) private pure returns (bytes memory) {
-        return abi.encodeCall(EarnEndpoint.registerVault, (e.route, e.vault, e.pool, e.version));
+        return abi.encodeCall(
+            IZoneEndpoint.register, (e.route, abi.encode(EarnTerms(address(e.vault), address(e.pool))), e.version)
+        );
     }
 
     function _cardCall(DeployEndpointsScript.CardRoute memory c) private pure returns (bytes memory) {
-        return abi.encodeCall(
-            BridgeCardEndpoint.registerProgram, (c.route, c.programId, c.destination, c.vault, c.pool, c.version)
-        );
+        bytes memory terms = abi.encode(CardTerms(c.programId, c.destination, address(c.vault), address(c.pool)));
+        return abi.encodeCall(IZoneEndpoint.register, (c.route, terms, c.version));
     }
 
     /// @dev A direct deposit and redemption and a converted deposit; stablecoin, vault-funded and converted cards.

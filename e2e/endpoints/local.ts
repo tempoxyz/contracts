@@ -33,6 +33,7 @@ import {
   foundryRpcEnvironment,
 } from '@tempoxyz/contracts/deployments/node'
 import { assert } from '../harness/support/utils.js'
+import { earnTerms } from './interface.js'
 
 export const identity = '0x1c00000000000000000000000000000000000003'
 export const identityAbi = parseAbi([
@@ -213,12 +214,19 @@ export function localEndpoints(
     const deployment = await deployEndpoints(spenderFactory ? { spenderFactory } : {})
     return spenderFactory ? deployment.cards : deployment.earn
   }
-  async function configure(name: Name, address: Address, fn: string, args: readonly unknown[]) {
+  /** Registers a route through the endpoint's standard register, with its encoded terms. */
+  async function configure(
+    name: Name,
+    address: Address,
+    r: ReturnType<typeof route>,
+    terms: Hex,
+    version: Hex,
+  ) {
     const result = await wallet.writeContractSync({
       address,
       abi: abis[name] as Abi,
-      functionName: fn,
-      args,
+      functionName: 'register',
+      args: [r, terms, version],
       throwOnReceiptRevert: true,
     })
     const logs = parseEventLogs({
@@ -339,7 +347,7 @@ export function localEndpoints(
   }
   async function earn(endpoint: Address, ...terms: Parameters<typeof vaultRoutes>) {
     const bind = (r: ScriptInput['earn'][number]) =>
-      configure('EarnEndpoint', endpoint, 'registerVault', [r.route, r.vault, r.pool, r.version])
+      configure('EarnEndpoint', endpoint, r.route, earnTerms(r), r.version)
     const [deposit, redeem] = vaultRoutes(...terms)
     return { deposit: await bind(deposit), redeem: await bind(redeem) }
   }

@@ -237,10 +237,8 @@ const reviewedAdministration: Record<string, string> = {
     'retires one route for good; its callbacks bounce, and no term changes',
   'src/endpoints/ZoneEndpoint.sol activateReturns':
     "one-way, per Portal: returns go to the withdrawal's fallback recipient, and only a Portal with returnToZone passes",
-  'src/endpoints/EarnEndpoint.sol registerVault':
-    'adds a route under a new ID; an existing ID never changes',
-  'src/endpoints/BridgeCardEndpoint.sol registerProgram':
-    'adds a route under a new ID, to a destination the program already authorizes',
+  'src/endpoints/ZoneEndpoint.sol register':
+    'adds a route under a new ID; an existing ID never changes, and a card route only pays a destination its program already authorizes',
 }
 
 test('routers, spenders, endpoints and card programs are immutable apart from the reviewed endpoint operator', () => {

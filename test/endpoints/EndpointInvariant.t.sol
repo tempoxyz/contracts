@@ -9,7 +9,13 @@ import { ITIP20Token } from "tempo-std/interfaces/ITIP20.sol";
 import { ZONE_MESSENGER_ADDRESS } from "../../src/interfaces/external/tempo/IZone.sol";
 import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { IZoneEndpoint, Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import {
+    CardTerms,
+    EarnTerms,
+    IZoneEndpoint,
+    Instruction,
+    Route
+} from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
 import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
 import { EarnEndpoint } from "../../src/endpoints/EarnEndpoint.sol";
 import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
@@ -314,9 +320,10 @@ contract EndpointHandler is Test {
         IPropAMMVenue pool = converted || kind == Kind.ConvertedCard ? w.pool : IPropAMMVenue(address(0));
         if (_isCard(kind)) {
             IEarnVault vault = kind == Kind.StableCard ? IEarnVault(address(0)) : w.vault;
-            lane.id = w.cards.registerProgram(r, w.programId, w.settlement, vault, pool, version);
+            lane.id = w.cards
+                .register(r, abi.encode(CardTerms(w.programId, w.settlement, address(vault), address(pool))), version);
         } else {
-            lane.id = w.earn.registerVault(r, w.vault, pool, version);
+            lane.id = w.earn.register(r, abi.encode(EarnTerms(address(w.vault), address(pool))), version);
         }
         lanes.push(lane);
     }

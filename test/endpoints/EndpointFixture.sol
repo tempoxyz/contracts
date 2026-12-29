@@ -15,7 +15,7 @@ import {
 import { FeeConfig, FixedFeeRecipient } from "../../src/interfaces/earn/EarnFeeTypes.sol";
 import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { CardTerms, EarnTerms, Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
 import { Spend } from "../../src/spend/providers/bridge/interfaces/IBridgeSpender.sol";
 import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
 import { IBridgeSpenderFactory } from "../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
@@ -266,22 +266,22 @@ abstract contract EndpointFixture is TempoEnv {
     function _position(Delivery p, bool deposit, bytes32 version) internal returns (bytes32) {
         address cash = address(usd);
         address share = address(earnShare);
-        return earn.registerVault(
+        return earn.register(
             _route(p, deposit ? cash : share, deposit ? share : cash),
-            IEarnVault(address(earnVault)),
-            IPropAMMVenue(address(0)),
+            abi.encode(EarnTerms(address(earnVault), address(0))),
             version
         );
     }
 
     function _program(Delivery p, bool fromVault, bytes32 version) internal returns (bytes32) {
         address token = fromVault ? address(earnShare) : address(usd);
-        return cards.registerProgram(
+        return cards.register(
             _route(p, token, token),
-            SPENDER_ID,
-            settlement,
-            IEarnVault(fromVault ? address(earnVault) : address(0)),
-            IPropAMMVenue(address(0)),
+            abi.encode(
+                CardTerms(
+                    SPENDER_ID, settlement, address(IEarnVault(fromVault ? address(earnVault) : address(0))), address(0)
+                )
+            ),
             version
         );
     }

@@ -9,7 +9,7 @@ import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 import { IEarnEngineExactWithdraw } from "../interfaces/earn/engines/IEarnEngineExactWithdraw.sol";
 import { IEarnVault } from "../interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../interfaces/external/propamm/IPropAMMVenue.sol";
-import { Instruction, Route } from "../interfaces/endpoints/IZoneEndpoint.sol";
+import { CardTerms, IZoneEndpoint, Instruction, Route } from "../interfaces/endpoints/IZoneEndpoint.sol";
 import { ZoneEndpoint } from "./ZoneEndpoint.sol";
 import { VaultEndpoint } from "./VaultEndpoint.sol";
 import { Spend } from "../spend/providers/bridge/interfaces/IBridgeSpender.sol";
@@ -40,8 +40,15 @@ contract BridgeCardEndpoint is VaultEndpoint {
         factory = factory_;
     }
 
+    /// @notice What the terms resolve to, including the settlement token.
     function program(bytes32 id) external view returns (Program memory) {
         return _programs[id];
+    }
+
+    /// @inheritdoc IZoneEndpoint
+    function terms(bytes32 id) external view returns (bytes memory) {
+        Program storage p = _programs[id];
+        return abi.encode(CardTerms(p.spenderId, p.destination, address(p.vault.target), address(p.pool)));
     }
 
     /// @notice The program's clone, which the factory derives from its ID.
@@ -49,24 +56,19 @@ contract BridgeCardEndpoint is VaultEndpoint {
         return LibClone.predictDeterministicAddressERC1967BeaconProxy(address(factory), programId, address(factory));
     }
 
-    /// @notice Three funding modes, set by vault and pool. The settlement token follows from them.
-    ///         No vault: the input pays itself. A vault: shares withdraw exactly the payment in the vault asset.
-    ///         A vault and a pool: that asset converts at par into the pool's other token, which pays.
-    /// @dev A converted program must admit the vault even though the clone sees only the stablecoin leg.
-    function registerProgram(
-        Route calldata r,
-        bytes32 programId,
-        address destination,
-        IEarnVault vault,
-        IPropAMMVenue pool,
-        bytes32 version
-    ) external onlyOperator returns (bytes32 id) {
-        if (programId == bytes32(0) || r.input != r.output || !_literalRecipient(destination)) {
+    /// @dev Three funding modes, set by vault and pool (see CardTerms). The settlement token follows from them.
+    ///      A converted program must admit the vault even though the clone sees only the stablecoin leg.
+    function _configure(bytes32 id, Route calldata r, bytes calldata encoded) internal override {
+        if (encoded.length != 128) revert InvalidRoute();
+        CardTerms memory t = abi.decode(encoded, (CardTerms));
+        if (t.program == bytes32(0) || r.input != r.output || !_literalRecipient(t.destination)) {
             revert InvalidRoute();
         }
+        IEarnVault vault = IEarnVault(t.vault);
+        IPropAMMVenue pool = IPropAMMVenue(t.pool);
         Program memory p;
-        p.spenderId = programId;
-        p.destination = destination;
+        p.spenderId = t.program;
+        p.destination = t.destination;
         p.pool = pool;
         if (address(vault) == address(0)) {
             if (address(pool) != address(0)) revert InvalidRoute();
@@ -81,16 +83,15 @@ contract BridgeCardEndpoint is VaultEndpoint {
                 revert InvalidRoute();
             }
         }
-        address clone = cloneOf(programId);
+        address clone = cloneOf(t.program);
         address handler = factory.getSpenderHandlerWithCheckedPermissions("TS", clone);
         // TS predicts the payer's clone from its own factory, so a handler built for another factory pays no
         // program here. Refuse a route that could not settle today; later changes are Bridge's to make.
         if (
-            clone == destination || clone.code.length == 0 || handler.code.length == 0
+            clone == t.destination || clone.code.length == 0 || handler.code.length == 0
                 || _handlerFactory(handler) != address(factory)
         ) revert InvalidRoute();
         _checkProgram(p, clone, r.input);
-        id = _install(r, keccak256(abi.encode(p)), version);
         _programs[id] = p;
     }
 

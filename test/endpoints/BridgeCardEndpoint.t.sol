@@ -7,7 +7,7 @@ import { Vm } from "forge-std/Vm.sol";
 import { ITIP20, ITIP20Token } from "tempo-std/interfaces/ITIP20.sol";
 import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { IZoneEndpoint, Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { CardTerms, IZoneEndpoint, Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
 import { Spend } from "../../src/spend/providers/bridge/interfaces/IBridgeSpender.sol";
 import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
 import { SpenderTempoSpend } from "../../src/spend/providers/bridge/SpenderTempoSpend.sol";
@@ -96,21 +96,21 @@ contract BridgeCardEndpointTest is EndpointFixture {
         IEarnVault none = IEarnVault(address(0));
         IPropAMMVenue noPool = IPropAMMVenue(address(0));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, SPENDER_ID, recovery, none, noPool, 0);
+        cards.register(r, abi.encode(CardTerms(SPENDER_ID, recovery, address(none), address(noPool))), 0);
         bytes32 aliasId = keccak256("alias");
         address[] memory targets = new address[](1);
         targets[0] = settlement;
         vm.prank(bridgeManager);
         bridgeFactory.createSpenderWithExistingContract(aliasId, targets, spender);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, aliasId, settlement, none, noPool, 0);
+        cards.register(r, abi.encode(CardTerms(aliasId, settlement, address(none), address(noPool))), 0);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, SPENDER_ID, settlement, IEarnVault(address(earnVault)), noPool, 0);
+        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(earnVault), address(noPool))), 0);
         // Program zero would share its references with every unregistered route ID.
         vm.prank(bridgeManager);
         bridgeFactory.createSpender(bytes32(0), targets);
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, bytes32(0), settlement, none, noPool, 0);
+        cards.register(r, abi.encode(CardTerms(bytes32(0), settlement, address(none), address(noPool))), 0);
     }
 
     function test_noHandlerBuiltForAnotherFactory() public {
@@ -121,13 +121,13 @@ contract BridgeCardEndpointTest is EndpointFixture {
         vm.prank(bridgeAdmin);
         bridgeFactory.setSpenderHandler(PREFIX_TEMPO_SPEND, ISpenderHandler(address(other)));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, SPENDER_ID, settlement, none, noPool, 0);
+        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(none), address(noPool))), 0);
         // A handler without the getter is refused too.
         address noGetter = address(new PayFromStock());
         vm.prank(bridgeAdmin);
         bridgeFactory.setSpenderHandler(PREFIX_TEMPO_SPEND, ISpenderHandler(noGetter));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        cards.registerProgram(r, SPENDER_ID, settlement, none, noPool, 0);
+        cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(none), address(noPool))), 0);
     }
 
     function test_routeMustMatchTheInputAndTheReferenceIsUsedOnce() public {
@@ -166,8 +166,7 @@ contract BridgeCardEndpointTest is EndpointFixture {
     function test_anotherOrgConsumesACardReference() public {
         Route memory r = _route(second, address(usd), address(usd));
         r.org = ORG + 1;
-        bytes32 peer =
-            cards.registerProgram(r, SPENDER_ID, settlement, IEarnVault(address(0)), IPropAMMVenue(address(0)), 0);
+        bytes32 peer = cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(0), address(0))), 0);
         vm.recordLogs();
         second.relay(address(cards), address(usd), AMOUNT, ORG + 1, TAG, _data(_instruction(peer, 1)));
 

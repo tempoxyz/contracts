@@ -5,6 +5,7 @@ import { Abis, Addresses } from 'viem/tempo'
 import { waitForWithdrawalProcessed } from '@tempoxyz/contracts/tempo/zone'
 import {
   bounceReserve,
+  earnTerms,
   encodeInstruction,
   randomId,
   withdrawalCalls,
@@ -422,12 +423,13 @@ export const endpointCases: readonly E2eCase[] = [
       let route: Hex
       let sent: Sent
       for (let attempt = 1; ; attempt += 1) {
-        route = await local.configure('EarnEndpoint', address, 'registerVault', [
+        route = await local.configure(
+          'EarnEndpoint',
+          address,
           local.route(1n, token, earnShare, context.user.address),
-          earnVault,
-          pool,
+          earnTerms({ vault: earnVault, pool }),
           randomId(),
-        ])
+        )
         await fundPrivateInput(context, amount)
         sent = await request(context, { route, token, amount })
         await operator.writeContractSync({

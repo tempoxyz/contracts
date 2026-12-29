@@ -29,10 +29,12 @@ Swaps are not part of this proposal. A venue that settles later needs its own de
 1. The Portal admin enables the TIP-20s and, where enforced, admits the endpoint as a callback
    gateway. The org admin uses `setL1Target` for the input (withdraw to) and output (deposit from).
    An open direction does not require a target. The policy covers future members too.
-2. The product operator registers an immutable [route](../../src/interfaces/endpoints/IZoneEndpoint.sol).
-   Its ID commits to the chain, endpoint, route terms, product terms and version. The product terms are
-   the vault, its asset, the pool and the direction for Earn, and the program, settlement account, payment
-   token, vault, its asset and the pool for cards. The vault's engine, the pool's oracle, and Bridge's TS
+2. The product operator registers an immutable [route](../../src/interfaces/endpoints/IZoneEndpoint.sol)
+   with `register(route, terms, version)`, the same call on every endpoint. `terms` is the endpoint's
+   terms struct, abi-encoded exactly: `EarnTerms(vault, pool)` for Earn, and
+   `CardTerms(program, destination, vault, pool)` for cards. The ID is
+   `keccak256(abi.encode(chainid, endpoint, route, keccak256(terms), version))`, so an SDK can compute it
+   before registration, and `terms(id)` reads the terms back. The vault's engine, the pool's oracle, and Bridge's TS
    handler and clone implementation are not terms: each callback uses the current ones
    ([Upgrading a dependency](#upgrading-a-dependency)). There is no route setter or global pause. The
    operator can permanently retire individual IDs, including requests still in flight. Replacing any term
@@ -66,12 +68,16 @@ the route ID as the customer ID, so no two orgs share a credit. A conversion at 
 For example, for a vault with no conversion:
 
 ```solidity
+bytes memory terms = abi.encode(EarnTerms(address(vault), address(0)));
 Route memory r = Route(portal, org, asset, share, recovery);
-bytes32 entry = earn.registerVault(r, vault, IPropAMMVenue(address(0)), version);
+bytes32 entry = earn.register(r, terms, version);
 // The inverse route is separate and can outlive entry.
 Route memory back = Route(portal, org, share, asset, recovery);
-bytes32 exit = earn.registerVault(back, vault, IPropAMMVenue(address(0)), version);
+bytes32 exit = earn.register(back, terms, version);
 ```
+
+`position(id)` and `program(id)` show what the terms resolved to at registration: the vault's asset and the
+direction for Earn, and the payment token for cards.
 
 The operator is a multisig from construction and registers every route. Its role moves in two steps:
 `transferOperator`, then `acceptOperator` by the nominee. The operator cancels a handover by nominating

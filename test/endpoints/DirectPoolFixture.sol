@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
+import { CardTerms, EarnTerms } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
 import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
 import { MockRecipientRegistry } from "../earn/helpers/PropAMMEngineMocks.sol";
@@ -58,18 +59,17 @@ abstract contract DirectPoolFixture is EndpointFixture {
     function _convertedPosition(IPropAMMVenue pool, bool deposit, bytes32 version) internal returns (bytes32) {
         address cash = address(unit);
         address share = address(earnShare);
-        return earn.registerVault(
-            _route(first, deposit ? cash : share, deposit ? share : cash), IEarnVault(address(earnVault)), pool, version
+        return earn.register(
+            _route(first, deposit ? cash : share, deposit ? share : cash),
+            abi.encode(EarnTerms(address(earnVault), address(pool))),
+            version
         );
     }
 
     function _convertedProgram(IPropAMMVenue pool, bytes32 version) internal returns (bytes32) {
-        return cards.registerProgram(
+        return cards.register(
             _route(first, address(earnShare), address(earnShare)),
-            SPENDER_ID,
-            settlement,
-            IEarnVault(address(earnVault)),
-            pool,
+            abi.encode(CardTerms(SPENDER_ID, settlement, address(earnVault), address(pool))),
             version
         );
     }

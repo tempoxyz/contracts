@@ -86,6 +86,16 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     }
 
     /// @inheritdoc IZoneEndpoint
+    function register(Route calldata r, bytes calldata encoded, bytes32 version)
+        external
+        onlyOperator
+        returns (bytes32 id)
+    {
+        id = _install(r, keccak256(encoded), version);
+        _configure(id, r, encoded);
+    }
+
+    /// @inheritdoc IZoneEndpoint
     function isSettled(bytes32 id, bytes32 ref) external view returns (bool) {
         return _settled[_scope(id)][ref];
     }
@@ -109,7 +119,7 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         emit PendingOperatorSet(address(0));
     }
 
-    /// @dev Replacing any term, including the product binding, creates a different signed route.
+    /// @dev Replacing any term, including the product terms, creates a different signed route.
     function _install(Route calldata r, bytes32 binding, bytes32 version) internal returns (bytes32 id) {
         if (
             r.org == 0 || !FACTORY.isZonePortal(r.portal) || !_literalRecipient(r.recovery)
@@ -120,6 +130,9 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         _routes[id] = r;
         emit Configured(id, r.portal, r.org);
     }
+
+    /// @dev Decodes and checks the product terms, refusing any encoding but the exact one, and stores them.
+    function _configure(bytes32 id, Route calldata r, bytes calldata encoded) internal virtual;
 
     /// @notice Stops queued and future callbacks without changing the terms of an outstanding instruction.
     function disable(bytes32 id) external onlyOperator {

@@ -19,6 +19,23 @@ const callback = parseAbiParameters(
   '(bytes32 route, bytes32 ref, uint64 expiry, uint128 minNet, uint128 feeCap, uint128 payment, uint256 keyIndex, (bytes32 ephemeralPubkeyX, uint8 ephemeralPubkeyYParity, bytes ciphertext, bytes12 nonce, bytes16 tag) encrypted)',
 )
 
+const earnTermsAbi = parseAbiParameters('(address vault, address pool)')
+const cardTermsAbi = parseAbiParameters(
+  '(bytes32 program, address destination, address vault, address pool)',
+)
+
+/** EarnEndpoint's register terms. A zero pool means the cash side is already the vault asset. */
+export const earnTerms = (terms: { vault: Address; pool: Address }) =>
+  encodeAbiParameters(earnTermsAbi, [terms])
+
+/** BridgeCardEndpoint's register terms. No vault pays with the input; a vault and a pool convert at par. */
+export const cardTerms = (terms: {
+  program: Hex
+  destination: Address
+  vault: Address
+  pool: Address
+}) => encodeAbiParameters(cardTermsAbi, [terms])
+
 export const randomId = () => bytesToHex(crypto.getRandomValues(new Uint8Array(32)))
 
 const portal = parseAbi(['function bouncebackGas() view returns (uint64)'])

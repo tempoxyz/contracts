@@ -6,7 +6,7 @@ import { ERC165Checker } from "@openzeppelin/contracts/utils/introspection/ERC16
 import { IEarnEngineRedeem } from "../interfaces/earn/engines/IEarnEngineRedeem.sol";
 import { IEarnVault } from "../interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../interfaces/external/propamm/IPropAMMVenue.sol";
-import { Instruction, Route } from "../interfaces/endpoints/IZoneEndpoint.sol";
+import { EarnTerms, IZoneEndpoint, Instruction, Route } from "../interfaces/endpoints/IZoneEndpoint.sol";
 import { ZoneEndpoint } from "./ZoneEndpoint.sol";
 import { VaultEndpoint } from "./VaultEndpoint.sol";
 
@@ -43,18 +43,23 @@ contract EarnEndpoint is VaultEndpoint {
 
     constructor(address operator_) ZoneEndpoint(operator_) { }
 
+    /// @notice What the terms resolve to: the vault's asset and the direction.
     function position(bytes32 id) external view returns (Position memory) {
         return _positions[id];
     }
 
-    /// @notice A route whose output is the vault's share deposits; one whose input is the share redeems.
-    /// @param pool Zero iff the cash side is already the vault asset.
-    function registerVault(Route calldata r, IEarnVault target, IPropAMMVenue pool, bytes32 version)
-        external
-        onlyOperator
-        returns (bytes32 id)
-    {
-        if (r.input == r.output) revert InvalidRoute();
+    /// @inheritdoc IZoneEndpoint
+    function terms(bytes32 id) external view returns (bytes memory) {
+        Position storage p = _positions[id];
+        return abi.encode(EarnTerms(address(p.vault.target), address(p.pool)));
+    }
+
+    /// @dev A route whose output is the vault's share deposits; one whose input is the share redeems.
+    function _configure(bytes32 id, Route calldata r, bytes calldata encoded) internal override {
+        if (encoded.length != 64 || r.input == r.output) revert InvalidRoute();
+        EarnTerms memory t = abi.decode(encoded, (EarnTerms));
+        IEarnVault target = IEarnVault(t.vault);
+        IPropAMMVenue pool = IPropAMMVenue(t.pool);
         bool deposit = r.output == target.earnShare();
         Vault memory v = _vault(target, deposit ? r.output : r.input);
         // Not every engine redeems at once. A later engine that cannot makes the vault revert, and the input
@@ -63,9 +68,7 @@ contract EarnEndpoint is VaultEndpoint {
             revert InvalidRoute();
         }
         _checkPool(pool, v.asset, deposit ? r.input : r.output);
-        Position memory p = Position(v, pool, deposit);
-        id = _install(r, keccak256(abi.encode(p)), version);
-        _positions[id] = p;
+        _positions[id] = Position(v, pool, deposit);
     }
 
     function _execute(Route memory r, uint128 amount, Instruction memory i) internal override returns (uint256 out) {

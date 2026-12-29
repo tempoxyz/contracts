@@ -15,7 +15,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { Actions } from 'viem/tempo'
 import { bridgeCardEndpointAbi, zoneRouterAbi } from '@tempoxyz/contracts/abis'
 import { portalDeposit } from '../../../modules/zone/delivery.js'
-import { encodeInstruction, type Recipient } from '../../../endpoints/interface.js'
+import { cardTerms, encodeInstruction, type Recipient } from '../../../endpoints/interface.js'
 import {
   identity,
   localEndpoints,
@@ -96,6 +96,12 @@ export async function setupCards(
     pool,
     version: zeroHash,
   })
+  const stableTerms = cardTerms({
+    program: program.spenderId,
+    destination: program.settlement,
+    vault: zeroAddress,
+    pool: zeroAddress,
+  })
   const { cards: card, cardRoutes } = await local.deployEndpoints({
     spenderFactory: program.factory,
     cards: [
@@ -143,14 +149,13 @@ export async function setupCards(
       1n,
       recovery,
     )
-    const cash = await local.configure('BridgeCardEndpoint', card, 'registerProgram', [
+    const cash = await local.configure(
+      'BridgeCardEndpoint',
+      card,
       route(r.privateAsset),
-      program.spenderId,
-      program.settlement,
-      zeroAddress,
-      zeroAddress,
+      stableTerms,
       zeroHash,
-    ])
+    )
     await local.admit(r.pool, card)
     assert(!!converted, 'Missing converted card route')
     // The peer can receive Earn returns; only the payer's permissions should decide this request.
@@ -306,14 +311,13 @@ export async function setupCards(
   /** Admits the holder on another Zone of the same L1 and registers this program's route there. */
   async function addZone(next: LocalZone & { id: number }) {
     const other = localEndpoints(network, next, operator, admin)
-    const id = await other.configure('BridgeCardEndpoint', card, 'registerProgram', [
+    const id = await other.configure(
+      'BridgeCardEndpoint',
+      card,
       other.route(1n, pathUsd, pathUsd, recovery),
-      program.spenderId,
-      program.settlement,
-      zeroAddress,
-      zeroAddress,
+      stableTerms,
       zeroHash,
-    ])
+    )
     await other.setupIdentity([card])
     await other.apply([
       ...other.org(1n, [holder]),

@@ -12,6 +12,23 @@ struct Route {
     address recovery; // L1 recipient of a failed return deposit. Never supplied by the withdrawal.
 }
 
+/// @notice EarnEndpoint's terms. The route's side that is the vault's share sets the direction.
+/// @dev pool is zero iff the route's cash side is already the vault asset; otherwise it converts at par.
+struct EarnTerms {
+    address vault;
+    address pool;
+}
+
+/// @notice BridgeCardEndpoint's terms. destination is the program's settlement account.
+/// @dev No vault: the input pays. A vault: shares withdraw exactly the payment in the vault asset. A vault and a
+///      pool: that asset converts at par into the pool's other token, which pays.
+struct CardTerms {
+    bytes32 program;
+    address destination;
+    address vault;
+    address pool;
+}
+
 /// @notice What one withdrawal asks a route to do. Callback data is abi.encode(Instruction).
 /// @dev The withdrawal supplies the input token and amount. minNet and feeCap are in the return token
 ///      (the input token for card change). payment is the exact card payment and zero for Earn.
@@ -49,6 +66,9 @@ interface IZoneEndpoint is IWithdrawalReceiver {
     /// @notice The account that may take over with acceptOperator, or zero.
     function pendingOperator() external view returns (address);
     function route(bytes32 id) external view returns (Route memory);
+    /// @notice The product terms a route was registered with, abi-encoded as the endpoint's terms struct
+    ///         (EarnTerms or CardTerms). All zero for an unknown ID; route(id) tells.
+    function terms(bytes32 id) external view returns (bytes memory);
     function disabled(bytes32 id) external view returns (bool);
     /// @notice Whether a reference was used on this route's scope: the route itself, or for cards the program.
     /// @dev Every route to one card program shares its references, whatever the org, Portal, version or funding.
@@ -57,6 +77,9 @@ interface IZoneEndpoint is IWithdrawalReceiver {
     /// @notice Whether this Portal's returns use TIP-1167 returnToZone, which credits the withdrawal's
     ///         sender and ignores the encrypted recipient and recovery account.
     function returnsActive(address portal) external view returns (bool);
+    /// @notice Adds a route under a new ID: keccak256(abi.encode(chainid, endpoint, r, keccak256(terms), version)).
+    ///         terms is abi.encode of the endpoint's terms struct, exactly. Only the operator.
+    function register(Route calldata r, bytes calldata terms, bytes32 version) external returns (bytes32 id);
     /// @notice Nominates the next operator, who takes over with acceptOperator.
     function transferOperator(address next) external;
     function acceptOperator() external;

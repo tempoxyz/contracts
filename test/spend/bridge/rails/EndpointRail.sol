@@ -4,7 +4,7 @@ pragma solidity ^0.8.36;
 import { IEarnVault } from "../../../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../../../src/interfaces/external/propamm/IPropAMMVenue.sol";
 import { IZoneFactory, ZONE_FACTORY_ADDRESS } from "../../../../src/interfaces/external/tempo/IZone.sol";
-import { Instruction, Route } from "../../../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { CardTerms, Instruction, Route } from "../../../../src/interfaces/endpoints/IZoneEndpoint.sol";
 import { BridgeCardEndpoint } from "../../../../src/endpoints/BridgeCardEndpoint.sol";
 import { IOrgPortal, ZoneEndpoint } from "../../../../src/endpoints/ZoneEndpoint.sol";
 import { ZoneRouter } from "../../../../src/zone/ZoneRouter.sol";
@@ -34,7 +34,7 @@ abstract contract EndpointRail is TempoPrivateRail {
             deployCode("BridgeCardEndpoint.sol:BridgeCardEndpoint", abi.encode(address(this), address(bridgeFactory)));
         Route memory r = Route(address(portal), 1, _inputToken(), _inputToken(), programRefundRecipient);
         _routeId = BridgeCardEndpoint(endpoint)
-            .registerProgram(r, SPENDER_ID, settlement, IEarnVault(_vaultFor()), IPropAMMVenue(address(0)), 0);
+            .register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(IEarnVault(_vaultFor())), address(0))), 0);
         // The vendored Portal has no returnToZone either, so its returns cannot be switched away from the
         // encrypted deposit.
         vm.expectRevert(ZoneEndpoint.ReturnsUnavailable.selector);

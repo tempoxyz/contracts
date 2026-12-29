@@ -10,7 +10,7 @@ import { Role } from "tempo-zones/interfaces/IZone.sol";
 import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
 import { ZONE_MESSENGER_ADDRESS } from "../../src/interfaces/external/tempo/IZone.sol";
-import { Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { CardTerms, EarnTerms, IZoneEndpoint, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
 import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
 import {
     IBridgeSpenderClone,
@@ -38,8 +38,8 @@ interface IPortalSetup is IOrgPortal {
 ///         (DeployEndpointReleaseScript) and register routes only through `plan` and `verify`.
 ///         docs/endpoints/design.md#deployment is the runbook.
 contract DeployEndpointsScript is Script {
-    /// @notice EarnEndpoint.registerVault's arguments. A zero pool means no conversion. The route's side that is
-    ///         the vault's share sets the direction.
+    /// @notice An Earn route: register's arguments with EarnTerms spelled out. A zero pool means no conversion.
+    ///         The route's side that is the vault's share sets the direction.
     struct EarnRoute {
         Route route;
         IEarnVault vault;
@@ -47,7 +47,8 @@ contract DeployEndpointsScript is Script {
         bytes32 version;
     }
 
-    /// @notice BridgeCardEndpoint.registerProgram's arguments. The settlement token follows from vault and pool.
+    /// @notice A card route: register's arguments with CardTerms spelled out. The settlement token follows from
+    ///         vault and pool.
     struct CardRoute {
         Route route;
         bytes32 programId;
@@ -159,14 +160,12 @@ contract DeployEndpointsScript is Script {
         calls.earn = new bytes[](input.earn.length);
         for (uint256 n; n < input.earn.length; ++n) {
             EarnRoute calldata e = input.earn[n];
-            calls.earn[n] = abi.encodeCall(EarnEndpoint.registerVault, (e.route, e.vault, e.pool, e.version));
+            calls.earn[n] = abi.encodeCall(IZoneEndpoint.register, (e.route, _terms(e), e.version));
         }
         calls.cards = new bytes[](input.cards.length);
         for (uint256 n; n < input.cards.length; ++n) {
             CardRoute calldata c = input.cards[n];
-            calls.cards[n] = abi.encodeCall(
-                BridgeCardEndpoint.registerProgram, (c.route, c.programId, c.destination, c.vault, c.pool, c.version)
-            );
+            calls.cards[n] = abi.encodeCall(IZoneEndpoint.register, (c.route, _terms(c), c.version));
         }
     }
 
@@ -206,9 +205,10 @@ contract DeployEndpointsScript is Script {
         for (uint256 n; n < input.earn.length; ++n) {
             EarnRoute calldata e = input.earn[n];
             bool deposit = e.route.output == e.vault.earnShare();
-            EarnEndpoint.Position memory p = EarnEndpoint.Position(_vault(e.vault), e.pool, deposit);
             bytes32 id = out.earnRoutes[n];
-            _checkRoute(out.earn, id, e.route, abi.encode(p), abi.encode(out.earn.position(id)), e.version);
+            _checkRoute(out.earn, id, e.route, _terms(e), e.version);
+            EarnEndpoint.Position memory p = EarnEndpoint.Position(_vault(e.vault), e.pool, deposit);
+            _checkResolved(out.earn, id, abi.encode(p), abi.encode(out.earn.position(id)));
             _checkShare(out.earn, id, e.vault, deposit ? e.route.output : e.route.input);
         }
         if (address(input.spenderFactory) == address(0)) {
@@ -219,11 +219,11 @@ contract DeployEndpointsScript is Script {
         if (out.cards.factory() != input.spenderFactory) revert BindingFailed();
         for (uint256 n; n < input.cards.length; ++n) {
             CardRoute calldata c = input.cards[n];
-            BridgeCardEndpoint.Program memory p = _program(c);
             bytes32 id = out.cardRoutes[n];
-            _checkRoute(out.cards, id, c.route, abi.encode(p), abi.encode(out.cards.program(id)), c.version);
+            _checkRoute(out.cards, id, c.route, _terms(c), c.version);
+            _checkResolved(out.cards, id, abi.encode(_program(c)), abi.encode(out.cards.program(id)));
             _checkShare(out.cards, id, c.vault, c.route.input);
-            _checkSettles(out.cards, id, p);
+            _checkSettles(out.cards, id, c);
         }
     }
 
@@ -240,15 +240,23 @@ contract DeployEndpointsScript is Script {
         ZoneEndpoint endpoint,
         bytes32 id,
         Route calldata expected,
-        bytes memory binding,
-        bytes memory registered,
+        bytes memory terms,
         bytes32 version
     ) private view {
         if (
-            id != keccak256(abi.encode(block.chainid, endpoint, expected, keccak256(binding), version))
+            id != keccak256(abi.encode(block.chainid, endpoint, expected, keccak256(terms), version))
                 || keccak256(abi.encode(endpoint.route(id))) != keccak256(abi.encode(expected))
-                || keccak256(registered) != keccak256(binding) || endpoint.disabled(id)
+                || keccak256(endpoint.terms(id)) != keccak256(terms) || endpoint.disabled(id)
         ) revert RouteMismatch(address(endpoint), id);
+    }
+
+    /// @dev What the terms resolved to at registration, such as the vault's asset and a card's settlement token,
+    ///      still equals what they resolve to now. Callbacks recheck these, so a difference means they fail.
+    function _checkResolved(ZoneEndpoint endpoint, bytes32 id, bytes memory live, bytes memory registered)
+        private
+        pure
+    {
+        if (keccak256(live) != keccak256(registered)) revert RouteMismatch(address(endpoint), id);
     }
 
     /// @dev Every vault callback compares the vault's share with the route's, which the binding does not hold.
@@ -258,15 +266,15 @@ contract DeployEndpointsScript is Script {
 
     /// @dev What the card endpoint rereads on every callback beyond the values the route pins, and Bridge's TS
     ///      handler, which the clone pays through. The factory's own error says why it names none.
-    function _checkSettles(BridgeCardEndpoint endpoint, bytes32 id, BridgeCardEndpoint.Program memory p) private view {
+    function _checkSettles(BridgeCardEndpoint endpoint, bytes32 id, CardRoute calldata c) private view {
         IBridgeSpenderFactory factory = endpoint.factory();
-        address clone = endpoint.cloneOf(p.spenderId);
+        address clone = endpoint.cloneOf(c.programId);
         if (
-            factory.paused() || factory.getSpenderAddress(p.spenderId) != clone
-                || !factory.isAuthorizedDestination(p.spenderId, p.destination)
+            factory.paused() || factory.getSpenderAddress(c.programId) != clone
+                || !factory.isAuthorizedDestination(c.programId, c.destination)
         ) revert NotSettling(address(endpoint), id);
         factory.getSpenderHandlerWithCheckedPermissions("TS", clone);
-        address vault = address(p.vault.target);
+        address vault = address(c.vault);
         if (vault == address(0)) return;
         (bool ok, bytes memory data) =
             clone.staticcall(abi.encodeCall(IBridgeSpenderClone.publicGetCall, (abi.encodePacked("TSGV", vault))));
@@ -357,6 +365,14 @@ contract DeployEndpointsScript is Script {
             address base = c.pool.baseToken();
             p.token = base == p.vault.asset ? c.pool.quoteToken() : base;
         }
+    }
+
+    function _terms(EarnRoute calldata e) private pure returns (bytes memory) {
+        return abi.encode(EarnTerms(address(e.vault), address(e.pool)));
+    }
+
+    function _terms(CardRoute calldata c) private pure returns (bytes memory) {
+        return abi.encode(CardTerms(c.programId, c.destination, address(c.vault), address(c.pool)));
     }
 
     function _log(Output memory out, Registrations memory pending) private pure {

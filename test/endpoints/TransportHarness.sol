@@ -35,6 +35,12 @@ contract TransportHarness is ZoneEndpoint {
         market[id] = venue;
     }
 
+    function terms(bytes32) external pure returns (bytes memory) { }
+
+    function _configure(bytes32, Route calldata, bytes calldata) internal pure override {
+        revert InvalidRoute();
+    }
+
     function _execute(Route memory r, uint128 amount, Instruction memory ins) internal override returns (uint256 out) {
         if (ins.payment != 0) revert InvalidInstruction();
         IExactInputMarket venue = market[ins.route];

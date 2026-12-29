@@ -4,7 +4,7 @@ pragma solidity ^0.8.36;
 import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
 import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
-import { Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
+import { EarnTerms, Instruction, Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
 import { IBridgeSpenderClone } from "../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
 import { EarnEndpoint } from "../../src/endpoints/EarnEndpoint.sol";
 import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
@@ -320,7 +320,7 @@ contract EndpointConversionTest is DirectPoolFixture {
         IPropAMMVenue venue = IPropAMMVenue(address(pool));
         Route memory r = _route(first, address(unit), address(earnShare));
         r.org = ORG + 1;
-        bytes32 peer = earn.registerVault(r, IEarnVault(address(earnVault)), venue, 0);
+        bytes32 peer = earn.register(r, abi.encode(EarnTerms(address(earnVault), address(venue))), 0);
         bytes32 deposit = _convertedPosition(venue, true, 0);
         bytes32 redeem = _convertedPosition(venue, false, 0);
         bytes32 card = _convertedProgram(venue, 0);
@@ -401,6 +401,6 @@ contract EndpointConversionTest is DirectPoolFixture {
         // The share is never the cash side, even on a pool that trades it.
         Route memory r = _route(first, address(earnShare), address(earnShare));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
-        earn.registerVault(r, IEarnVault(address(earnVault)), wrong, 0);
+        earn.register(r, abi.encode(EarnTerms(address(earnVault), address(wrong))), 0);
     }
 }
