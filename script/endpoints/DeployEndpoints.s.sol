@@ -3,9 +3,13 @@ pragma solidity ^0.8.36;
 
 import { Script, console2 } from "forge-std/Script.sol";
 import { VmSafe } from "forge-std/Vm.sol";
+import { ITIP20 } from "tempo-std/interfaces/ITIP20.sol";
+import { StdPrecompiles } from "tempo-std/StdPrecompiles.sol";
+import { Role } from "tempo-zones/interfaces/IZone.sol";
 
 import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
 import { IPropAMMVenue } from "../../src/interfaces/external/propamm/IPropAMMVenue.sol";
+import { ZONE_MESSENGER_ADDRESS } from "../../src/interfaces/external/tempo/IZone.sol";
 import { Route } from "../../src/interfaces/endpoints/IZoneEndpoint.sol";
 import { BridgeCardEndpoint } from "../../src/endpoints/BridgeCardEndpoint.sol";
 import {
@@ -14,7 +18,15 @@ import {
 } from "../../src/spend/providers/bridge/interfaces/IBridgeSpenderFactory.sol";
 import { EarnEndpoint } from "../../src/endpoints/EarnEndpoint.sol";
 import { VaultEndpoint } from "../../src/endpoints/VaultEndpoint.sol";
-import { ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
+import { IOrgPortal, ZoneEndpoint } from "../../src/endpoints/ZoneEndpoint.sol";
+
+/// @dev The Portal's admission reads that `plan` makes, beside those the endpoint uses.
+interface IPortalSetup is IOrgPortal {
+    function isGatewayOpen() external view returns (bool);
+    function isAccessEnforced() external view returns (bool);
+    function hasRole(address account, Role role) external view returns (bool);
+    function admin() external view returns (address);
+}
 
 /// @notice Deploys the shared Earn endpoint and, with a Bridge spender factory, the card endpoint, both operated
 ///         by `operator` from construction. A deployer that is the operator also registers the routes. Otherwise
@@ -77,6 +89,9 @@ contract DeployEndpointsScript is Script {
     error OperatorMismatch(address endpoint, address operator, address pendingOperator);
     error RouteMismatch(address endpoint, bytes32 id);
     error UnexpectedChain(uint256 actual, uint256 expected);
+    /// @dev A prerequisite of the route that registration does not check: `item` names it, `subject` is the
+    ///      Portal, token or account it concerns.
+    error NotReady(address endpoint, bytes32 id, string item, address subject);
 
     /// @return out The endpoints and every route's ID.
     /// @return pending The operator's remaining calls. Empty when the deployer is the operator.
@@ -106,7 +121,9 @@ contract DeployEndpointsScript is Script {
         else console2.log("dry run: the output file is written only with --broadcast");
     }
 
-    /// @notice Tries the input's routes on existing endpoints. Sends and writes nothing and needs no key.
+    /// @notice Tries the input's routes on existing endpoints, then reads back each route's prerequisites that
+    ///         registration does not check, and reverts with `NotReady` on the first one missing. Sends and writes
+    ///         nothing and needs no key. The org's targets live on the Zone, so it cannot read them.
     /// @param input Only the routes to add. The operator and factory are the endpoints' own.
     /// @param cards Zero without a spender factory.
     /// @return out What `verify` takes once the operator has submitted the calls.
@@ -119,6 +136,7 @@ contract DeployEndpointsScript is Script {
         (out.earn, out.cards) = (earn, cards);
         pending = _registrations(input);
         _try(input, out, pending);
+        _checkSetup(input, out);
         _log(out, pending);
     }
 
@@ -253,6 +271,72 @@ contract DeployEndpointsScript is Script {
         (bool ok, bytes memory data) =
             clone.staticcall(abi.encodeCall(IBridgeSpenderClone.publicGetCall, (abi.encodePacked("TSGV", vault))));
         if (!ok || !abi.decode(abi.decode(data, (bytes)), (bool))) revert NotSettling(address(endpoint), id);
+    }
+
+    function _checkSetup(Input calldata input, Output memory out) private view {
+        for (uint256 n; n < input.earn.length; ++n) {
+            EarnRoute calldata e = input.earn[n];
+            _checkSetup(address(out.earn), out.earnRoutes[n], e.route, e.vault, e.pool, address(0));
+        }
+        for (uint256 n; n < input.cards.length; ++n) {
+            CardRoute calldata c = input.cards[n];
+            // A converted card pays the clone the pool's token, so only a direct share-funded one hands it shares.
+            bool shares = address(c.vault) != address(0) && address(c.pool) == address(0);
+            address clone = shares ? out.cards.cloneOf(c.programId) : address(0);
+            _checkSetup(address(out.cards), out.cardRoutes[n], c.route, c.vault, c.pool, clone);
+        }
+    }
+
+    /// @dev docs/endpoints/design.md#before-the-script lists each item with the call that grants it.
+    /// @param clone The program's clone, for a card the shares pay directly. Zero otherwise.
+    function _checkSetup(
+        address endpoint,
+        bytes32 id,
+        Route calldata r,
+        IEarnVault vault,
+        IPropAMMVenue pool,
+        address clone
+    ) private view {
+        IPortalSetup portal = IPortalSetup(r.portal);
+        _ready(portal.isIdentityEnforced(), endpoint, id, "identity", r.portal);
+        _ready(portal.isTokenEnabled(r.input) && portal.areDepositsActive(r.input), endpoint, id, "token", r.input);
+        _ready(portal.isTokenEnabled(r.output) && portal.areDepositsActive(r.output), endpoint, id, "token", r.output);
+        bool access = portal.isAccessEnforced();
+        if (!portal.isGatewayOpen()) {
+            _ready(portal.hasRole(endpoint, Role.CallbackGateway), endpoint, id, "gateway role", endpoint);
+        } else if (access) {
+            _ready(portal.hasRole(endpoint, Role.Account), endpoint, id, "account role", endpoint);
+        }
+        if (access) _ready(portal.hasRole(r.recovery, Role.Account), endpoint, id, "account role", r.recovery);
+        if (address(pool) != address(0)) {
+            _ready(
+                pool.takerAllowed(endpoint) && pool.recipientAllowed(endpoint)
+                    && pool.resolveRecipient(endpoint) == endpoint,
+                endpoint,
+                id,
+                "pool admission",
+                address(pool)
+            );
+        }
+        if (address(vault) != address(0)) {
+            address[6] memory holders = [endpoint, r.recovery, address(vault), r.portal, ZONE_MESSENGER_ADDRESS, clone];
+            for (uint256 n; n < holders.length; ++n) {
+                if (holders[n] != address(0)) _authorized(vault.earnShare(), holders[n], endpoint, id, "share policy");
+            }
+        }
+        if (portal.calculateDepositFee() != 0) _authorized(r.output, portal.admin(), endpoint, id, "fee recipient");
+    }
+
+    function _authorized(address token, address account, address endpoint, bytes32 id, string memory item)
+        private
+        view
+    {
+        uint64 policy = ITIP20(token).transferPolicyId();
+        _ready(StdPrecompiles.TIP403_REGISTRY.isAuthorized(policy, account), endpoint, id, item, account);
+    }
+
+    function _ready(bool ok, address endpoint, bytes32 id, string memory item, address subject) private pure {
+        if (!ok) revert NotReady(endpoint, id, item, subject);
     }
 
     function _vault(IEarnVault vault) private view returns (VaultEndpoint.Vault memory v) {

@@ -100,7 +100,7 @@ export function networkReleases(network: HostedEnvironmentId): Readonly<NetworkR
  */
 export const bridgeSpenderFactories: Readonly<Record<HostedEnvironmentId, Address | null>> = {
   moderato: getAddress('0x9fde22D142C556a7963b1bB0FF84bfA246CE2C1e'),
-  mainnet: null,
+  mainnet: getAddress('0x6cc2f9039343f1f540fc97459568965cbfe24df3'),
 }
 
 /**

@@ -27,10 +27,21 @@ contract ParityPool {
     uint8 public decimals = 8;
     Fault public fault;
     bytes32 public customer;
+    /// @dev Admission is only read by the deployment script. Swaps ignore it.
+    mapping(address account => bool) public takerAllowed;
+    mapping(address account => bool) public recipientAllowed;
 
     constructor(address base, address quote) {
         baseToken = base;
         quoteToken = quote;
+    }
+
+    function admit(address account, bool allowed) external {
+        (takerAllowed[account], recipientAllowed[account]) = (allowed, allowed);
+    }
+
+    function resolveRecipient(address recipient) external pure returns (address) {
+        return recipient;
     }
 
     function change(Fault mode) external {

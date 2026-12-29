@@ -2,6 +2,7 @@
 pragma solidity ^0.8.36;
 
 import { ITIP20, ITIP20Token } from "tempo-std/interfaces/ITIP20.sol";
+import { Role } from "tempo-zones/interfaces/IZone.sol";
 import { ZoneMessenger } from "tempo-zones/tempo/ZoneMessenger.sol";
 
 import {
@@ -25,12 +26,17 @@ import { InventoryMarket } from "./InventoryMarket.sol";
 import { TempoEnv } from "../spend/bridge/harness/TempoEnv.sol";
 
 /// @dev Models the Portal's L1 delivery frame and fees, whom a deposit or return credits in the Zone, and the
-///      Outbox's fallback rule. No queue, proof, encryption or access control. Returns follow TIP-1167. The
-///      Messenger, TIP-20s, vault and Bridge program are real. The T15 Docker suite exercises the actual Portal.
+///      Outbox's fallback rule. No queue, proof or encryption. Access control is only the readbacks the
+///      deployment script checks; delivery ignores it. Returns follow TIP-1167. The Messenger, TIP-20s, vault and
+///      Bridge program are real. The T15 Docker suite exercises the actual Portal.
 contract Delivery {
     uint32 public immutable zone;
-    bool public constant isGatewayOpen = true;
+    bool public isGatewayOpen = true;
+    bool public isAccessEnforced;
     bool public isIdentityEnforced = true;
+    address public admin = address(0xfee);
+    mapping(address account => Role) public roleOf;
+    mapping(address token => bool) public isTokenDisabled;
     uint64 public callbackSenderOrg;
     address private _receiver;
     uint64 private _nonce;
@@ -61,6 +67,30 @@ contract Delivery {
 
     function setIdentity(bool on) external {
         isIdentityEnforced = on;
+    }
+
+    function setAccess(bool gatewayOpen, bool accessEnforced) external {
+        (isGatewayOpen, isAccessEnforced) = (gatewayOpen, accessEnforced);
+    }
+
+    function setRole(address account, Role role) external {
+        roleOf[account] = role;
+    }
+
+    function setTokenDisabled(address token, bool off) external {
+        isTokenDisabled[token] = off;
+    }
+
+    function hasRole(address account, Role role) external view returns (bool) {
+        return roleOf[account] == role;
+    }
+
+    function isTokenEnabled(address token) external view returns (bool) {
+        return !isTokenDisabled[token];
+    }
+
+    function areDepositsActive(address token) external view returns (bool) {
+        return !isTokenDisabled[token];
     }
 
     function setMissingHash() external {

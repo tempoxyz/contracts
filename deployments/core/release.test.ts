@@ -66,8 +66,12 @@ const create2 = (initCode: Hex) =>
 
 /** Each test declares the Zone endpoint operators it needs, whatever releases.ts does. */
 const operators = zoneEndpointOperators as Record<HostedEnvironmentId, Address | null>
+/** Each test starts from the declared SpenderFactories, and clears one to test a network without it. */
+const factories = bridgeSpenderFactories as Record<HostedEnvironmentId, Address | null>
+const declaredFactories = { ...bridgeSpenderFactories }
 beforeEach(() => {
   Object.assign(operators, { mainnet: null, moderato: null })
+  Object.assign(factories, declaredFactories)
 })
 
 /** Forge's broadcast of CREATE2 creations: the deployer call's input is the salt, then the init code. */
@@ -200,14 +204,17 @@ describe('planRelease', () => {
   })
 
   test("the TS handler needs the network's declared SpenderFactory", () => {
-    expect(bridgeSpenderFactories.mainnet).toBeNull()
+    expect(planRelease('tempoSpend', 4217).parameters).toEqual({
+      factory: getAddress('0x6cc2f9039343f1f540fc97459568965cbfe24df3'),
+    })
+    expect(planRelease('tempoSpend', 42431).parameters).toEqual({
+      factory: bridgeSpenderFactories.moderato,
+    })
+    factories.mainnet = null
     for (const chainId of [4217, 1337])
       expect(() => planRelease('tempoSpend', chainId)).toThrow(
         `No Bridge SpenderFactory is declared for chain ${chainId}`,
       )
-    expect(planRelease('tempoSpend', 42431).parameters).toEqual({
-      factory: bridgeSpenderFactories.moderato,
-    })
   })
 
   test("the Zone endpoints are operated by the network's declared operator from construction", () => {
@@ -265,6 +272,11 @@ describe('planRelease', () => {
         )
     operators.mainnet = address('a11ce')
     expect(planRelease('zoneEarnEndpoint', 4217).parameters).toEqual({ operator: address('a11ce') })
+    expect(planRelease('zoneCardEndpoint', 4217).parameters).toEqual({
+      operator: address('a11ce'),
+      factory: declaredFactories.mainnet,
+    })
+    factories.mainnet = null
     expect(() => planRelease('zoneCardEndpoint', 4217)).toThrow(
       'No Bridge SpenderFactory is declared for chain 4217',
     )
@@ -594,6 +606,8 @@ describe('network releases', () => {
     const cards = ['cardFactory', 'tempoSpend']
     expect(releaseKinds).toEqual([...shared, ...cards, 'zoneEarnEndpoint', 'zoneCardEndpoint'])
     expect(networkReleaseKinds('moderato')).toEqual([...shared, ...cards])
+    expect(networkReleaseKinds('mainnet')).toEqual([...shared, ...cards])
+    factories.mainnet = null
     expect(networkReleaseKinds('mainnet')).toEqual(shared)
     expect(() => networkReleaseKinds('devnet')).toThrow('Unknown hosted network devnet')
   })
@@ -601,6 +615,8 @@ describe('network releases', () => {
   test('a network that declares their operator also takes the Zone endpoints, the card endpoint only with a Bridge SpenderFactory', () => {
     Object.assign(operators, { mainnet: address('a11ce'), moderato: address('a11ce') })
     expect(networkReleaseKinds('moderato')).toEqual(releaseKinds)
+    expect(networkReleaseKinds('mainnet')).toEqual(releaseKinds)
+    factories.mainnet = null
     expect(networkReleaseKinds('mainnet')).toEqual(
       releaseKinds.filter(
         (kind) => !['cardFactory', 'tempoSpend', 'zoneCardEndpoint'].includes(kind),
@@ -673,7 +689,8 @@ describe('registry updates', () => {
   })
 
   test('records the shared router contracts under their own keys', () => {
-    // Mainnet declares no Bridge SpenderFactory, so its router group has no card releases.
+    // Without a Bridge SpenderFactory the router group has no card releases.
+    factories.mainnet = null
     const routers = run('mainnet', {
       releases: [release('mainnet', 'zoneRouterFactory'), release('mainnet', 'sendSpender')],
     })
@@ -707,6 +724,7 @@ describe('registry updates', () => {
   })
 
   test('records the router factory only together with the releases bound to it', () => {
+    factories.mainnet = null
     const partial = run('mainnet', {
       releases: [release('mainnet', 'core'), release('mainnet', 'zoneRouterFactory')],
       failed: { kind: 'sendSpender' },

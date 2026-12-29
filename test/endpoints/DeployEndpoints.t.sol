@@ -5,6 +5,9 @@ import { ISpenderHandler, SpenderStatus } from "bridge-spender/src/ISpenderHandl
 import { SpenderFactory } from "bridge-spender/src/SpenderFactory.sol";
 import { IFactory } from "bridge-spender/src/lib/IFactory.sol";
 import { SpenderFactoryErrorsAndEvents } from "bridge-spender/src/SpenderFactoryErrorsAndEvents.sol";
+import { ITIP403Registry } from "tempo-std/interfaces/ITIP403Registry.sol";
+import { StdPrecompiles } from "tempo-std/StdPrecompiles.sol";
+import { Role } from "tempo-zones/interfaces/IZone.sol";
 
 import { DeployEndpointsScript } from "../../script/endpoints/DeployEndpoints.s.sol";
 import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
@@ -338,6 +341,7 @@ contract DeployEndpointsTest is EndpointFixture {
             script.run(input);
         _submit(address(live.earn), pending.earn, live.earnRoutes);
         _submit(address(live.cards), pending.cards, live.cardRoutes);
+        _admit(live);
 
         // Registered already.
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
@@ -365,6 +369,81 @@ contract DeployEndpointsTest is EndpointFixture {
         _submit(address(out.earn), pending.earn, out.earnRoutes);
         _submit(address(out.cards), pending.cards, out.cardRoutes);
         script.verify(input, out);
+    }
+
+    /// @dev Each prerequisite that registration does not check, in the order `plan` reads them.
+    function test_planChecksEachRoutesPrerequisites() public {
+        _setUpScript();
+        DeployEndpointsScript.Input memory input = _input(multisig);
+        (DeployEndpointsScript.Output memory live,) = script.run(input);
+        (EarnEndpoint e, BridgeCardEndpoint c) = (live.earn, live.cards);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                DeployEndpointsScript.NotReady.selector, address(e), live.earnRoutes[2], "pool admission", pool
+            )
+        );
+        script.plan(input, e, c);
+        _admit(live);
+        (DeployEndpointsScript.Output memory out,) = script.plan(input, e, c);
+        (bytes32 deposit, bytes32 converted, bytes32 funded) = (out.earnRoutes[0], out.earnRoutes[2], out.cardRoutes[1]);
+        uint256 state = vm.snapshotState();
+
+        first.setIdentity(false);
+        _expectNotReady(e, deposit, "identity", address(first));
+        script.plan(input, e, c);
+        first.setIdentity(true);
+
+        first.setTokenDisabled(address(unit), true);
+        _expectNotReady(e, converted, "token", address(unit));
+        script.plan(input, e, c);
+        first.setTokenDisabled(address(unit), false);
+
+        // A closed gateway admits only callback gateways.
+        first.setAccess(false, false);
+        _expectNotReady(e, deposit, "gateway role", address(e));
+        script.plan(input, e, c);
+        first.setRole(address(e), Role.CallbackGateway);
+        first.setRole(address(c), Role.CallbackGateway);
+        script.plan(input, e, c);
+
+        // An open gateway under enforced access admits endpoints as accounts, and returns need the recovery one.
+        first.setAccess(true, true);
+        _expectNotReady(e, deposit, "account role", address(e));
+        script.plan(input, e, c);
+        first.setRole(address(e), Role.Account);
+        first.setRole(address(c), Role.Account);
+        _expectNotReady(e, deposit, "account role", recovery);
+        script.plan(input, e, c);
+        first.setRole(recovery, Role.Account);
+        script.plan(input, e, c);
+        require(vm.revertToState(state));
+
+        ParityPool(address(pool)).admit(address(c), false);
+        _expectNotReady(c, out.cardRoutes[2], "pool admission", address(pool));
+        script.plan(input, e, c);
+        require(vm.revertToState(state));
+
+        uint64 policy = earnShare.transferPolicyId();
+        _refuse(policy, address(earnVault));
+        _expectNotReady(e, deposit, "share policy", address(earnVault));
+        script.plan(input, e, c);
+        _restore(policy, address(earnVault));
+
+        // Only the card that hands its clone shares needs the clone admitted.
+        address clone = c.cloneOf(SPENDER_ID);
+        _refuse(policy, clone);
+        _expectNotReady(c, funded, "share policy", clone);
+        script.plan(input, e, c);
+        _restore(policy, clone);
+
+        // The Portal pays its admin the deposit fee in the output token.
+        _refuse(policy, first.admin());
+        _expectNotReady(e, deposit, "fee recipient", first.admin());
+        script.plan(input, e, c);
+        first.setFees(0, 500);
+        script.plan(input, e, c);
+        _restore(policy, first.admin());
+        require(vm.revertToStateAndDelete(state));
     }
 
     function test_planRefusesAnotherOperatorOrFactory() public {
@@ -419,6 +498,12 @@ contract DeployEndpointsTest is EndpointFixture {
         DeployEndpointsScript.Output memory out;
         vm.expectRevert(wrongChain);
         script.verify(input, out);
+    }
+
+    /// @dev What a Zone with both modes off and permissive token policies needs beyond registration.
+    function _admit(DeployEndpointsScript.Output memory out) private {
+        ParityPool(address(pool)).admit(address(out.earn), true);
+        ParityPool(address(pool)).admit(address(out.cards), true);
     }
 
     function _assertOperator(DeployEndpointsScript.Output memory out, address operator) private view {
@@ -484,6 +569,26 @@ contract DeployEndpointsTest is EndpointFixture {
 
     function _expectNotSettling(address endpoint, bytes32 id) private {
         vm.expectRevert(abi.encodeWithSelector(DeployEndpointsScript.NotSettling.selector, endpoint, id));
+    }
+
+    function _expectNotReady(ZoneEndpoint endpoint, bytes32 id, string memory item, address subject) private {
+        vm.expectRevert(
+            abi.encodeWithSelector(DeployEndpointsScript.NotReady.selector, address(endpoint), id, item, subject)
+        );
+    }
+
+    function _refuse(uint64 policy, address account) private {
+        vm.mockCall(
+            address(StdPrecompiles.TIP403_REGISTRY),
+            abi.encodeCall(ITIP403Registry.isAuthorized, (policy, account)),
+            abi.encode(false)
+        );
+    }
+
+    /// @dev State snapshots keep mocks, and clearing them all would drop the fixture's.
+    function _restore(uint64 policy, address account) private {
+        bytes memory call = abi.encodeCall(ITIP403Registry.isAuthorized, (policy, account));
+        vm.mockCall(address(StdPrecompiles.TIP403_REGISTRY), call, abi.encode(true));
     }
 
     function _expectOperatorMismatch(address endpoint, address operator, address pendingOperator) private {

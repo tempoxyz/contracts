@@ -236,8 +236,10 @@ declaration only together with a new build.
 ### Before the script
 
 Registration, which the script tries and the multisig repeats, refuses a card route unless the last
-three items are true. **Nothing checks the others**, so read them back: a route registers without them and
-its callbacks bounce.
+three items below are true. A route registers without the others and its callbacks bounce.
+[`plan`](#plan-the-routes) reads back identity, the tokens and every [admission](#admissions) except the
+org's targets, and reverts with `NotReady(endpoint, id, item, subject)` on the first one missing. **Read
+the rest back yourself.**
 
 | Item                                       | Call, and who makes it                                                                                                                                                   | Readback                                                                                                                                                                          |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -254,6 +256,26 @@ its callbacks bounce.
 
 The Bridge calls are those of steps [1](../spend/bridge/deploy.md#1-deploy-the-handler-once) and
 [3](../spend/bridge/deploy.md#3-turn-it-on-for-a-program) of its deployment, which write their calldata.
+
+#### Admissions
+
+Grant each endpoint, and each recovery account, only what its Zone and tokens require. None of these
+depends on a registered route, so grant them before `plan`. An address holds one Portal role at a time
+(2 is `Account`, 3 is `CallbackGateway`), so clear the other first. A Zone with both modes off, as a
+shared Zone normally runs, needs neither role.
+
+| Item                                                          | Call, and who makes it                                                                                                                                              | Readback                                                                                             |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Gateway role, if `isGatewayOpen()` is false                   | Portal admin: `setGateway(endpoint, true)`                                                                                                                          | `hasRole(endpoint, 3)`                                                                               |
+| Account role, if the gateway is open and `isAccessEnforced()` | Portal admin: `setAllowedAccount(endpoint, true)`                                                                                                                   | `hasRole(endpoint, 2)`                                                                               |
+| Recovery account, if `isAccessEnforced()`                     | Portal admin: `setAllowedAccount(recovery, true)`. The Portal refuses every return without it                                                                       | `hasRole(recovery, 2)`                                                                               |
+| Org targets                                                   | Org admin: `setL1Target(org, endpoint, tokens, depositFrom, withdrawTo)`, with `withdrawTo` for the input and `depositFrom` for the output                          | `l1Target(org, endpoint, token)` on the Zone, as the org admin or a reader. `plan` cannot read it    |
+| Pool admission, for a converted route                         | Pool owner: `setTakerAllowed(endpoint, true)` and `setRecipientAllowed(endpoint, true)`                                                                             | `takerAllowed(endpoint)`, `recipientAllowed(endpoint)`, `resolveRecipient(endpoint)` is the endpoint |
+| EarnShare eligibility, under a whitelist                      | Policy admin: `modifyPolicyWhitelist(policyId, account, true)` for the endpoint, recovery account, vault, Portal, Messenger and, for a share-funded card, the clone | `isAuthorized(policyId, account)` with `policyId = share.transferPolicyId()`                         |
+| Fee recipient, if the Portal charges fees                     | The same, for `portal.admin()`: the Portal pays it the deposit fee in the output token                                                                              | `isAuthorized(policyId, admin)` for each output token                                                |
+
+Check every other token's transfer policy the same way: the settlement account must be able to
+receive the payment token, and the pool both sides of a conversion. `plan` does not.
 
 ### Plan the routes
 
@@ -349,40 +371,24 @@ its own `outputPath`.
    `verify` again once Bridge restores the setting. If TS is off for the program, `verify` reverts with the
    factory's own `SpenderHandlerDisabled` or `SpenderHandlerNotAllowed`.
 
-   `verify` passes only for the block it reads, and does not cover the admissions in the next step.
+   `verify` passes only for the block it reads, and does not repeat `plan`'s readbacks of the
+   [admissions](#admissions).
 
-3. **Admit.** Grant each endpoint, and each recovery account, only what its Zone and tokens require.
-   An address holds one Portal role at a time (2 is `Account`, 3 is `CallbackGateway`), so clear the
-   other first. A Zone with both modes off, as a shared Zone normally runs, needs neither.
-
-   | Item                                                          | Call, and who makes it                                                                                                                                              | Readback                                                                                             |
-   | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-   | Gateway role, if `isGatewayOpen()` is false                   | Portal admin: `setGateway(endpoint, true)`                                                                                                                          | `hasRole(endpoint, 3)`                                                                               |
-   | Account role, if the gateway is open and `isAccessEnforced()` | Portal admin: `setAllowedAccount(endpoint, true)`                                                                                                                   | `hasRole(endpoint, 2)`                                                                               |
-   | Recovery account, if `isAccessEnforced()`                     | Portal admin: `setAllowedAccount(recovery, true)`. The Portal refuses every return without it                                                                       | `hasRole(recovery, 2)`                                                                               |
-   | Org targets                                                   | Org admin: `setL1Target(org, endpoint, tokens, depositFrom, withdrawTo)`, with `withdrawTo` for the input and `depositFrom` for the output                          | `l1Target(org, endpoint, token)`, as the org admin or a reader                                       |
-   | Pool admission, for a converted route                         | Pool owner: `setTakerAllowed(endpoint, true)` and `setRecipientAllowed(endpoint, true)`                                                                             | `takerAllowed(endpoint)`, `recipientAllowed(endpoint)`, `resolveRecipient(endpoint)` is the endpoint |
-   | EarnShare eligibility, under a whitelist                      | Policy admin: `modifyPolicyWhitelist(policyId, account, true)` for the endpoint, recovery account, vault, Portal, Messenger and, for a share-funded card, the clone | `isAuthorized(policyId, account)` with `policyId = share.transferPolicyId()`                         |
-   | Fee recipient, if the Portal charges fees                     | The same, for `portal.admin()`: the Portal pays it the deposit fee in the output token                                                                              | `isAuthorized(policyId, admin)` for each output token                                                |
-
-   Check every other token's transfer policy the same way: the settlement account must be able to
-   receive the payment token, and the pool both sides of a conversion.
-
-4. **Recovery.** Confirm the recovery account can call `claimRefund(token)` on the Portal for each
+3. **Recovery.** Confirm the recovery account can call `claimRefund(token)` on the Portal for each
    output token, and who reconciles `refunds(token, recovery)` to holders. Registration does not check
    this. A vault, engine, program clone or the other endpoint can never make that call.
-5. **Program acceptance, off chain.** Bridge confirms that it accepts the card endpoint's address as
+4. **Program acceptance, off chain.** Bridge confirms that it accepts the card endpoint's address as
    the program's payer, with the payment currency and reporting of each route. No contract records
    this: `publicCall` takes any payer, so a payment that settles on chain does not prove that Bridge
    credits it. Keep the confirmation with the deployment record.
-6. **Try each route.** Run one small Earn deposit, redemption and card payment per route. Reconcile
+5. **Try each route.** Run one small Earn deposit, redemption and card payment per route. Reconcile
    each by `Settled` as in [Settlement and cutover](#settlement-and-cutover), confirm the private
    credit, and have Bridge confirm that it credited the card payment.
 
 ### Adding a later route
 
-A later route on the same endpoints follows the same order: its prerequisites, the multisig's
-registration, `verify`, then its own admissions and a small payment. Do not use `run`, which deploys a
+A later route on the same endpoints follows the same order: its prerequisites and admissions, `plan`,
+the multisig's registration, `verify`, then a small payment. Do not use `run`, which deploys a
 new pair.
 
 Run [`plan`](#plan-the-routes) first, with an input that lists only the routes to add and the existing
