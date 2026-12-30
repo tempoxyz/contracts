@@ -15,7 +15,9 @@ const provenance = JSON.parse(
 
 /** Checks the observed immutable image and its recorded build labels, not a signed build attestation. */
 export function assertImageIdentity(role: 'l1' | 'zone', observed: ImageIdentity) {
-  const expected = provenance.evidence.images[role]
+  const expected = Config.t15
+    ? { source: 'https://github.com/tempoxyz/tempo', revision: Config.t15[role].revision }
+    : provenance.evidence.images[role]
   if (
     !isDeepStrictEqual(provenance.runtime, Config.runtimeLock) ||
     !observed.RepoDigests?.includes(repositoryDigest(Config.image[role])) ||

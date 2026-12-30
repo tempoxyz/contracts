@@ -392,8 +392,8 @@ an adapter may satisfy only authority it legitimately owns before invoking it ag
 
 ## Releases
 
-Every shared contract is a release: ownerless and immutable, created once per network at its
-deterministic address, and named in that network's entry of the
+Every shared contract is a release: immutable, created once per network at its deterministic
+address, and named in that network's entry of the
 [release registry](../../deployments/core/releases.ts). `pnpm release <network>`
 ([`deployments/core/release.ts`](../../deployments/core/release.ts)) deploys or reuses all of them, in the order it lists; each registry key is in `releaseKeys` of [`releases.ts`](../../deployments/core/releases.ts).
 
@@ -402,6 +402,11 @@ and fails, naming `pnpm release`, when the network has none. A registry entry is
 release is broadcast and source verified there. Each network's Bridge `SpenderFactory` is declared
 once, in `bridgeSpenderFactories` ([`releases.ts`](../../deployments/core/releases.ts)); a network
 without one takes no card releases, and no profile there can declare a card program.
+
+Every release is ownerless except the two [shared Zone endpoints](../endpoints/design.md#deployment),
+`zoneEarnEndpoint` and `zoneCardEndpoint`. Each network's operator for them, a multisig, is declared once,
+in `zoneEndpointOperators`; a network without one takes neither, and the card endpoint is a card
+release too. The operator holds its role from construction, and registering routes stays with it.
 
 The Earn factory release (`earn` and the engine factories, each under its engine's
 `factory.releaseKey`) is the identity every profile deployment pins. Each chain has exactly one
@@ -545,7 +550,7 @@ Each network's job runs in the `factory-release-<network>` environment, which ha
 reviewer, accepts only `main`, and holds `DEPLOYER_PRIVATE_KEY` (and optional `TEMPO_RPC_URL`,
 `TEMPO_RPC_USERNAME`, `TEMPO_RPC_PASSWORD`), so dispatching from `main` is the only approval. Both
 environments hold the one deployer key, which is also every committed profile's deployer; releases
-are ownerless, so for them it only pays fees. Rotating it updates both environments. Deploy also
+give it no role, so for them it only pays fees. Rotating it updates both environments. Deploy also
 passes an optional `ZONE_ADMIN_PRIVATE_KEY`: where an environment holds it, a profile on a Zone it
 administers makes the [Zone administrator's grants](#commands) itself instead of stopping at that
 handoff. Hosted E2E runs in the same environment and also reads an optional `END_USER_PRIVATE_KEY`,

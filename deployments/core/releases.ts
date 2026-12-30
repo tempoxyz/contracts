@@ -34,7 +34,8 @@ const factoryReleaseKeys: readonly (keyof EarnFactoryRelease)[] = ['earn', ...en
 /**
  * Every shared contract `pnpm release` deploys besides the Earn factory release, keyed as the
  * registry records it: the rewards factory, the ZoneRouterFactory, the SendSpender bound to it, the
- * CardFactory bound to it, and Bridge's "TS" handler for the network's declared SpenderFactory.
+ * CardFactory bound to it, Bridge's "TS" handler for the network's declared SpenderFactory, and the
+ * shared Zone endpoints of the network's declared operator.
  */
 export const singletonReleaseKeys = [
   'rewards',
@@ -42,6 +43,8 @@ export const singletonReleaseKeys = [
   'sendSpender',
   'cardFactory',
   'tempoSpend',
+  'zoneEarnEndpoint',
+  'zoneCardEndpoint',
 ] as const
 
 export type SingletonReleaseKey = (typeof singletonReleaseKeys)[number]
@@ -68,6 +71,8 @@ const canonicalReleases: Readonly<Record<HostedEnvironmentId, NetworkRelease>> =
     sendSpender: getAddress('0x3d86d4Cb4A094499009acD635121561dF1188174'),
     cardFactory: null,
     tempoSpend: null,
+    zoneEarnEndpoint: null,
+    zoneCardEndpoint: null,
   },
   moderato: {
     earn: getAddress('0x8A6ac99A223CCF08bfe45dc98e228038e3B1Be77'),
@@ -77,6 +82,8 @@ const canonicalReleases: Readonly<Record<HostedEnvironmentId, NetworkRelease>> =
     sendSpender: getAddress('0x30918a882cFd9345702AF2bd790f68c1878218D4'),
     cardFactory: getAddress('0x29cBac7b3DcD9E7406dAF69B5FaD0295a54557e4'),
     tempoSpend: getAddress('0x7FAb68a2D0e9390E9904A311581234e8124C6963'),
+    zoneEarnEndpoint: null,
+    zoneCardEndpoint: null,
   },
 }
 
@@ -93,7 +100,18 @@ export function networkReleases(network: HostedEnvironmentId): Readonly<NetworkR
  */
 export const bridgeSpenderFactories: Readonly<Record<HostedEnvironmentId, Address | null>> = {
   moderato: getAddress('0x9fde22D142C556a7963b1bB0FF84bfA246CE2C1e'),
-  mainnet: null,
+  mainnet: getAddress('0x6cc2f9039343f1f540fc97459568965cbfe24df3'),
+}
+
+/**
+ * The multisig that operates each hosted network's shared Zone endpoints from construction, declared
+ * once and read by the release. It is part of their release addresses, so changing it releases new
+ * endpoints: after a handover on the endpoints, change it only with a new build of them. `null` until
+ * a network has one; there the release deploys no endpoint.
+ */
+export const zoneEndpointOperators: Readonly<Record<HostedEnvironmentId, Address | null>> = {
+  moderato: getAddress('0x5FEDB95CDB5C512Fe93baf4D4F8c1b77f7767401'),
+  mainnet: getAddress('0xc46a0C9a0B778dfDB33cAB24A9C730152fef1C0b'),
 }
 
 /** The registry entry of the hosted network on a chain ID. */

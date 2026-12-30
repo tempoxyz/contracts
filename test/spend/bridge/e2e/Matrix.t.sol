@@ -4,6 +4,7 @@ pragma solidity ^0.8.36;
 import { Funding } from "../harness/SpendRail.sol";
 import { BridgeErc20Rail, BridgeErc4626Rail, BridgePermit2Rail, BridgeTewfRail } from "../rails/BridgeRails.sol";
 import { TempoAccessKeyRail, TempoPrivateRail } from "../rails/TempoRails.sol";
+import { EndpointRail } from "../rails/EndpointRail.sol";
 import { CardScenarios } from "./CardScenarios.sol";
 
 // Every contract setup crossed with every funding source it supports. Each contract runs the full
@@ -90,6 +91,48 @@ contract Tempo_PrivateClosedLoop_Stablecoin is CardScenarios, TempoPrivateRail {
 }
 
 contract Tempo_PrivateClosedLoop_Earn is CardScenarios, TempoPrivateRail {
+    function _funding() internal pure override returns (Funding) {
+        return Funding.Earn;
+    }
+
+    function _closedLoop() internal pure override returns (bool) {
+        return true;
+    }
+}
+
+// The same scenarios and authorization model with the shared Bridge gateway.
+
+contract Endpoint_Private_Stablecoin is CardScenarios, EndpointRail {
+    function _funding() internal pure override returns (Funding) {
+        return Funding.Stablecoin;
+    }
+
+    function _closedLoop() internal pure override returns (bool) {
+        return false;
+    }
+}
+
+contract Endpoint_Private_Earn is CardScenarios, EndpointRail {
+    function _funding() internal pure override returns (Funding) {
+        return Funding.Earn;
+    }
+
+    function _closedLoop() internal pure override returns (bool) {
+        return false;
+    }
+}
+
+contract Endpoint_PrivateClosedLoop_Stablecoin is CardScenarios, EndpointRail {
+    function _funding() internal pure override returns (Funding) {
+        return Funding.Stablecoin;
+    }
+
+    function _closedLoop() internal pure override returns (bool) {
+        return true;
+    }
+}
+
+contract Endpoint_PrivateClosedLoop_Earn is CardScenarios, EndpointRail {
     function _funding() internal pure override returns (Funding) {
         return Funding.Earn;
     }

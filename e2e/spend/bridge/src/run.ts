@@ -9,38 +9,18 @@
 //                                               refund recipient the Portal roles they lack, with
 //                                               ZONE_ADMIN_PRIVATE_KEY
 //
-// 1. Prepares the target: its L1, its Zone, and a Bridge card program with the "TS" handler, its
-//    CardSpender (over a BridgeProvider for the clone, deployed by the CardFactory), and a
-//    factory-deployed ZoneRouter in Spend mode listing that program as its spender
-//    (script/spend/bridge/ZoneE2EDeploy.s.sol). The local target then requires script/spend/bridge/deploy/Preflight.s.sol to
-//    report no todo.
-// 2. The cardholder moves pathUSD into the Zone with an encrypted deposit and authorizes Bridge's
-//    access key, scoped to an approval of the outbox and the outbox's requestWithdrawal.
-// 3. Bridge requests the withdrawal to the router with its Zone access key and Spend callback data.
-//    The Zone batches it to the L1, where the portal calls the router, which transfers maxInput
-//    to the CardSpender. The program pays through Bridge's spender clone and the router
-//    returns the change to the Zone.
-// 4. Checks: a Zone token transfer reverts, the settlement wallet is paid on the L1, no L1 log or
-//    input (callback data included) of the settlement names the cardholder, the cardholder's private balance ends exactly the spend
-//    and fees lower once any change is back, and a spend to an address outside the program bounces
-//    back into the Zone in full. On a disposable Zone it also shows the outbox-scoped key
-//    withdrawing to an address outside the program, an accepted risk.
-// 5. Where the target has a Tempo Earn vault (Moderato, or local with --earn), spends from Earn shares in the Zone: the
-//    cardholder deposits into the vault and moves the EarnShare into the Zone, Bridge withdraws
-//    shares to the router, and the handler redeems exactly the spend for the settlement wallet.
-//    Checks: the settlement wallet is paid in the vault's asset, the shares spent stay within
-//    Bridge's quote, the unused shares come back to the Zone, and no L1 log or input names the cardholder.
-// 6. Times the card-approval path: Zone request to Zone receipt (what Bridge waits for before it
-//    approves), Zone receipt to L1 settlement (after approval), and a public spend's one L1
-//    transaction through the CardSpender's spend, signed with Bridge's L1 access key. Writes them,
-//    with the gas of the router callback and of each public spend, to
-//    reports/zone-e2e-latency-<target>.json.
-// 7. Local with --earn only (router.ts): every ZoneRouter flow through one router with every op,
-//    over the local Earn stack, whose private stablecoin converts to the vault asset at par through
-//    a DirectPropAMM pool: Earn deposit and redeem, card spends from the stablecoin and from Earn,
-//    sends of the stablecoin, EarnShare, the vault asset redeemed from Earn and that asset converted
-//    back at par, a refund into the Zone, a paused pool, and the Zone's closed loop. Writes each
-//    flow's router callback gas to reports/zone-e2e-router-flows-<target>.json.
+// The default path uses the program's CardSpender through a ZoneRouter. The T15 local path
+// registers a checked card endpoint, then pays through the same program clone. Only holder
+// transactions can use Earn or sends after the fixture revokes both Outbox keys. The last step pays
+// through the CardSpender's own router again, as a rollback would.
+//
+// A Zone receipt proves a request, not payment. Measure submission and L1 execution separately,
+// then account for private change. The local T15 tests cover duplicate and misrouted instructions, the
+// change's fee cap, recipient and recovery (returns.ts) and a second Zone, and check each refusal
+// against its actual policy or endpoint error. Keep the open T14 control.
+//
+// --earn also exercises deposit, redemption, sends, program refunds, pool pause and a closed
+// Portal. Callback gas and transaction timings go to reports/zone-e2e-*-<target>.json.
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -48,6 +28,7 @@ import { resolve } from 'node:path'
 import {
   encodeAbiParameters,
   encodeFunctionData,
+  encodeErrorResult,
   erc20Abi,
   formatUnits,
   isAddressEqual,
@@ -57,14 +38,18 @@ import {
   toFunctionSelector,
   toHex,
   zeroAddress,
-  zeroHash,
   type Address,
   type Hex,
   type Log,
 } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { Account, Actions } from 'viem/tempo'
+import { bridgeCardEndpointAbi } from '@tempoxyz/contracts/abis'
 
+import { bounceReserve, orgWithdrawal, withdrawalCalls } from '../../../endpoints/interface.js'
+import { requireEndpointRefusal, type EndpointRefusal } from '../../../modules/zone/delivery.js'
+import { cardGateway, endpointPaid, paymentTarget, privatePayment, retireKey } from './endpoints.js'
+import { cardReturns } from './returns.js'
 import { routerFlows } from './router.js'
 import {
   CALLBACK_GAS,
@@ -178,7 +163,38 @@ function paid(logs: readonly Log[], destination: Address, token: Address = pathU
   )
 }
 
-/** Steps 5 to 12: a private spend, a bounce, and (on a disposable Zone) the leaked-key withdrawal. */
+type ZoneWallet = Awaited<ReturnType<Prepared['zoneClient']>>
+
+// Submit with explicit gas so a rejected request still leaves a receipt and a trace of the org check.
+async function requireWithdrawalDenial(
+  client: ZoneWallet,
+  input: Parameters<typeof withdrawalCalls>[0],
+  fee: bigint,
+  reason:
+    | 'OrgPolicyForbids(address,address,address)'
+    | 'InvalidCallbackTarget()' = 'OrgPolicyForbids(address,address,address)',
+) {
+  const result = await client.sendTransactionSync({
+    calls: withdrawalCalls(input, fee, input.callbackGas !== 0n),
+    feeToken: pathUsd,
+    gas: 12_000_000n,
+  })
+  assert(result.status === 'reverted', 'Expected withdrawal to be denied by the funding org')
+  const trace = (await client.request({
+    method: 'debug_traceTransaction',
+    params: [result.transactionHash, { tracer: 'callTracer' }],
+  } as never)) as { calls?: { to?: string; output?: Hex }[] }
+  assert(
+    trace.calls?.some(
+      (call) =>
+        call.to?.toLowerCase() === outbox.toLowerCase() &&
+        call.output?.startsWith(toFunctionSelector(reason)),
+    ),
+    `Expected Outbox ${reason}, not a balance or key limit failure`,
+  )
+}
+
+/** Steps 5 to 12: a private spend, a bounce, and delegated withdrawal boundaries. */
 async function privateSpend(t: Prepared, run: string) {
   const programArtifact = artifact('CardSpender')
   const { cardholder, program, refundRecipient } = t
@@ -242,13 +258,21 @@ async function privateSpend(t: Prepared, run: string) {
       () => undefined,
       (error: unknown) => error,
     )
+  const denied = t.endpoints ? 'OrgPolicyForbids' : 'Unauthorized'
+  const expectedError = t.endpoints
+    ? encodeErrorResult({
+        abi: parseAbi(['error OrgPolicyForbids(address token,address from,address to)']),
+        errorName: 'OrgPolicyForbids',
+        args: [pathUsd, cardholder.address, program.settlement],
+      })
+    : toFunctionSelector('Unauthorized()')
   assert(
-    revertData(transferError) === toFunctionSelector('Unauthorized()'),
-    `a Zone pathUSD transfer reverts with Unauthorized() (got ${transferError === undefined ? 'success' : String(transferError)})`,
+    revertData(transferError) === expectedError,
+    `a Zone pathUSD transfer reverts with ${denied} (got ${transferError === undefined ? 'success' : String(transferError)})`,
   )
   step(
     5,
-    `Cardholder deposited ${formatUnits(DEPOSIT, 6)} pathUSD privately into the Zone (fee ${formatUnits(depositFee, 6)}), and a Zone pathUSD transfer reverts with Unauthorized() in simulation: Zone funds leave only by withdrawal`,
+    `Cardholder deposited ${formatUnits(DEPOSIT, 6)} pathUSD privately into the Zone (fee ${formatUnits(depositFee, 6)}), and a Zone pathUSD transfer reverts with ${denied} in simulation: Zone funds leave only by withdrawal`,
   )
 
   const userZoneReceipts = await t.zoneClient(cardholder, true)
@@ -260,18 +284,16 @@ async function privateSpend(t: Prepared, run: string) {
       { address: pathUsd, selector: 'approve(address,uint256)', recipients: [outbox] },
       {
         address: outbox,
-        selector: 'requestWithdrawal(address,address,uint128,bytes32,uint64,address,bytes,bytes)',
+        selector: t.endpoints
+          ? orgWithdrawal
+          : 'requestWithdrawal(address,address,uint128,bytes32,uint64,address,bytes,bytes)',
       },
     ],
     feeToken: pathUsd,
   })
   step(6, 'Cardholder authorized Bridge access key: 100 pathUSD per 30 days, outbox only')
 
-  const bouncebackFee = await l1Public.readContract({
-    address: t.zone.portal,
-    abi: portalAbi,
-    functionName: 'calculateBouncebackFee',
-  })
+  const bouncebackFee = await bounceReserve(l1Public, t.zone.portal)
   const withdrawalFee = await userZone.readContract({
     address: outbox,
     abi: outboxAbi,
@@ -282,10 +304,20 @@ async function privateSpend(t: Prepared, run: string) {
   // rejects below its fees, so the withdrawal carries the spend plus change that covers them.
   const change = depositFee + bouncebackFee + 1n
 
-  async function callback(spendRef: Hex, destination: Address) {
+  async function callback(spendRef: Hex, destination: Address, gateway = cardGateway(t)) {
+    if (t.endpoints && gateway === t.endpoints.card)
+      return t.endpoints.instruction({
+        input: pathUsd,
+        amount: SPEND + change,
+        payment: SPEND,
+        ref: spendRef,
+        feeCap: depositFee,
+        change,
+        destination,
+      })
     const recipient = await Actions.zone.encryptedDeposit.prepareRecipient(l1Public, {
       recipient: cardholder.address,
-      sender: program.router,
+      sender: gateway,
       portalAddress: t.zone.portal,
       zoneId: t.zone.id,
     })
@@ -329,40 +361,42 @@ async function privateSpend(t: Prepared, run: string) {
             args: [gas],
           })
     return bridgeZone.sendTransactionSync({
-      calls: [
+      calls: withdrawalCalls(
         {
-          to: pathUsd,
-          data: encodeFunctionData({
-            abi: erc20Abi,
-            functionName: 'approve',
-            args: [outbox, amount + fee],
-          }),
+          token: pathUsd,
+          to,
+          amount,
+          callbackGas: gas,
+          fallbackRecipient: cardholder.address,
+          data: callbackData,
         },
-        {
-          to: outbox,
-          data: encodeFunctionData({
-            abi: outboxAbi,
-            functionName: 'requestWithdrawal',
-            args: [pathUsd, to, amount, zeroHash, gas, cardholder.address, callbackData, '0x'],
-          }),
-        },
-      ],
+        fee,
+        t.endpoints ? gas !== 0n : 'legacy',
+      ),
       feeToken: pathUsd,
     })
   }
   const requestSpend = (callbackData: Hex) =>
-    requestWithdrawal(program.router, SPEND + change, callbackData)
+    requestWithdrawal(cardGateway(t), SPEND + change, callbackData)
 
   // Settlement checks key on this run's `ref` and its own receipts, not the shared settlement
   // wallet's balance, so overlapping runs against one program do not trip each other.
   const settledEvents = (spendRef: Hex, fromBlock: bigint) =>
-    l1Public.getContractEvents({
-      address: program.program,
-      abi: programArtifact.abi,
-      eventName: 'InputSpent',
-      args: { ref: spendRef },
-      fromBlock,
-    })
+    t.endpoints
+      ? l1Public.getContractEvents({
+          address: t.endpoints.card,
+          abi: bridgeCardEndpointAbi,
+          eventName: 'Settled',
+          args: { ref: spendRef },
+          fromBlock,
+        })
+      : l1Public.getContractEvents({
+          address: program.program,
+          abi: programArtifact.abi,
+          eventName: 'InputSpent',
+          args: { ref: spendRef },
+          fromBlock,
+        })
   const zoneBefore = await balance()
   const fromBlock = await l1Public.getBlockNumber()
   const spendRef = ref('auth.1')
@@ -396,14 +430,16 @@ async function privateSpend(t: Prepared, run: string) {
       ),
     'no L1 log or input of the settlement, callback data included, names the cardholder',
   )
-  const routed = routerSpent(settlementLogs, program.router)
-  const carded = cardSpent(settlementLogs, program.program, spendRef, program.clone)
+  const routed = t.endpoints
+    ? endpointPaid(settlementLogs, t.endpoints.card, program.clone)
+    : routerSpent(settlementLogs, cardGateway(t))
+  const carded = privatePayment(t, settlementLogs, spendRef)
   assert(
-    carded.isPrivate && isAddressEqual(carded.payer, program.router) && carded.amount === SPEND,
-    'the CardSpender recorded a private spend paid by the router, not the cardholder',
+    carded.isPrivate && isAddressEqual(carded.payer, cardGateway(t)) && carded.amount === SPEND,
+    'the program recorded a private spend paid by the router, not the cardholder',
   )
   assert(
-    isAddressEqual(routed.spender, program.program) &&
+    isAddressEqual(routed.spender, paymentTarget(t)) &&
       routed.used === SPEND &&
       routed.change === change,
     `the router used exactly the spend and returned the change (used ${routed.used}, change ${routed.change})`,
@@ -437,7 +473,7 @@ async function privateSpend(t: Prepared, run: string) {
     const onWithdrawal = toFunctionSelector(
       'onWithdrawalReceived(uint32,address,bytes32,address,uint128,bytes)',
     )
-    const callbackFrame = findCall(trace, program.router, onWithdrawal)
+    const callbackFrame = findCall(trace, cardGateway(t), onWithdrawal)
     assert(callbackFrame?.gasUsed !== undefined, 'settlement trace contains the router callback')
     callbackGas = BigInt(callbackFrame.gasUsed)
     console.log(
@@ -485,13 +521,23 @@ async function privateSpend(t: Prepared, run: string) {
     bounceRequest.fee,
     bounceTxFee,
   )
-  const { receipt: bounceReceipt } = await withdrawalSettlement(
-    l1Public,
-    t.zone.portal,
-    outside,
-    bounceFrom,
-    false,
-  )
+  /** A failed callback, on the endpoint for exactly `reason`. The router path has no such trace check. */
+  const refusal = async (
+    source: Parameters<typeof withdrawalSettlement>[2],
+    from: bigint,
+    reason: EndpointRefusal,
+  ) => {
+    const { receipt } = await withdrawalSettlement(l1Public, t.zone.portal, source, from, false)
+    if (t.endpoints)
+      await requireEndpointRefusal(l1Public, {
+        hash: receipt.transactionHash,
+        endpoint: t.endpoints.card,
+        senderTag: withdrawalRequested(source).senderTag,
+        error: reason,
+      })
+    return receipt
+  }
+  const bounceReceipt = await refusal(outside, bounceFrom, 'InvalidRoute')
   assert(
     !names(bounceReceipt.logs, cardholder.address) &&
       !inputNames(
@@ -522,8 +568,158 @@ async function privateSpend(t: Prepared, run: string) {
     `Spend to an address outside the program bounced (callback failed on the L1): nothing paid, all ${formatUnits(SPEND + change, 6)} pathUSD back in the Zone`,
   )
 
-  // Only on a disposable Zone: a hosted Zone would need an admitted outside account to receive it.
-  if (t.disposable) {
+  if (t.endpoints) {
+    const { card, instruction } = t.endpoints
+    const rawFee = await userZone.readContract({
+      address: outbox,
+      abi: outboxAbi,
+      functionName: 'calculateWithdrawalFee',
+      args: [0n],
+    })
+    const base = {
+      token: pathUsd,
+      amount: 1_000_000n,
+      to: stranger,
+      fallbackRecipient: cardholder.address,
+    }
+    await requireWithdrawalDenial(bridgeZone, { ...base, callbackGas: 0n, data: '0x' }, rawFee)
+    await requireWithdrawalDenial(
+      bridgeZone,
+      { ...base, to: card, callbackGas: 0n, data: '0x' },
+      rawFee,
+      'InvalidCallbackTarget()',
+    )
+    await requireWithdrawalDenial(
+      bridgeZone,
+      {
+        ...base,
+        to: card,
+        callbackGas: CALLBACK_GAS,
+        data: '0x11223344',
+        fallbackRecipient: t.endpoints.peer,
+      },
+      withdrawalFee,
+    )
+    const repeat = await callback(spendRef, program.settlement, program.router)
+    await requireWithdrawalDenial(
+      bridgeZone,
+      {
+        ...base,
+        to: program.router,
+        amount: SPEND + change,
+        callbackGas: CALLBACK_GAS,
+        data: repeat,
+      },
+      withdrawalFee,
+      'InvalidCallbackTarget()',
+    )
+
+    if (t.routerFlows)
+      await requireWithdrawalDenial(
+        bridgeZone,
+        {
+          ...base,
+          to: t.routerFlows.router,
+          amount: SPEND + change,
+          callbackGas: CALLBACK_GAS,
+          data: await callback(spendRef, program.settlement, t.routerFlows.router),
+        },
+        withdrawalFee,
+      )
+
+    // A second request is not a transaction replay. It carries the same payment ref; the endpoint
+    // must still refuse it.
+    const before = await balance()
+    const duplicate = await requestSpend(await callback(spendRef, program.settlement))
+    assert(duplicate.status === 'success', 'Duplicate did not reach the endpoint')
+    await refusal(duplicate, fromBlock, 'AlreadySettled')
+    const duplicateFee = await zoneTransactionFeeFromChain(
+      bridgeZone,
+      duplicate,
+      cardholder.address,
+    )
+    await waitFor(
+      'duplicate input returned',
+      balance,
+      (v) => v === before - withdrawalFee - duplicateFee,
+    )
+    assert(
+      (await settledEvents(spendRef, fromBlock)).length === 1,
+      'Repeated authorization paid twice',
+    )
+
+    // An instruction for an unregistered route is not a payment. Reconcile both the failed delivery and
+    // the private bounce before retrying. The bounce published its reference on the L1, where another
+    // route to this program could use it first, so the retry signs a fresh one.
+    const delayed = ref('late')
+    const fresh = ref('late.retry')
+    const payment = 4_000_000n
+    const submit = async (misrouted: boolean) =>
+      requestWithdrawal(
+        card,
+        payment + change,
+        await instruction({
+          input: pathUsd,
+          amount: payment + change,
+          payment,
+          ref: misrouted ? delayed : fresh,
+          feeCap: depositFee,
+          change,
+          misrouted,
+        }),
+      )
+    const opening = await balance()
+    const late = await submit(true)
+    assert(late.status === 'success', 'Expected a well-formed misrouted request')
+    await refusal(late, fromBlock, 'InvalidRoute')
+    const fees =
+      withdrawalFee + (await zoneTransactionFeeFromChain(bridgeZone, late, cardholder.address))
+    await waitFor('misrouted input returned', balance, (v) => v === opening - fees)
+    const retry = await submit(false)
+    assert(retry.status === 'success', 'Expected retry after the bounce')
+    const paidRetry = await withdrawalSettlement(l1Public, t.zone.portal, retry, fromBlock)
+    const debit = privatePayment(t, paidRetry.logs, fresh)
+    assert(
+      debit.amount === payment &&
+        (await settledEvents(fresh, fromBlock)).length === 1 &&
+        !(await settledEvents(delayed, fromBlock)).length,
+      'Only the retry pays, once',
+    )
+    const retryFee = await zoneTransactionFeeFromChain(bridgeZone, retry, cardholder.address)
+    await waitFor(
+      'retry change credited',
+      balance,
+      (v) => v === opening - fees - payment - withdrawalFee - retryFee - depositFee,
+    )
+    if (t.routerFlows?.admin) {
+      const { programWallet } = t.routerFlows.admin
+      const beforeRefund = await balance()
+      const amount = 1_000_000n
+      await t.l1Wallet(programWallet).zone.encryptedDepositSync({
+        token: pathUsd,
+        amount,
+        recipient: cardholder.address,
+        portalAddress: t.zone.portal,
+        zoneId: t.zone.id,
+        timeout: 180_000,
+      })
+      await waitFor(
+        'program refund while the grant is active',
+        balance,
+        (v) => v === beforeRefund + amount - depositFee,
+      )
+      await requireWithdrawalDenial(
+        bridgeZone,
+        { ...base, to: programWallet.address, callbackGas: 0n, data: '0x' },
+        rawFee,
+      )
+    }
+    await retireKey(userZoneReceipts, cardholder.address, bridgeKey.address)
+    step(
+      12,
+      'Direct exit, alternate fallback and legacy payment denied; duplicate and misrouted instructions bounced, retry paid once, key revoked',
+    )
+  } else if (t.disposable) {
     const outsider = privateKeyToAccount(generatePrivateKey()).address
     const leak = await requestWithdrawal(outsider, 1_000_000n, '0x', 0n)
     assert(leak.status === 'success', 'outbox-scoped key withdrew outside the program')
@@ -544,7 +740,7 @@ async function privateSpend(t: Prepared, run: string) {
     )
   }
 
-  return { zoneReceiptMs, l1SettlementMs, callbackGas }
+  return { zoneReceiptMs, l1SettlementMs, callbackGas, key: bridgeKey.address }
 }
 
 const earnVaultAbi = parseAbi([
@@ -652,7 +848,9 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
       { address: earn.earnShare, selector: 'approve(address,uint256)', recipients: [outbox] },
       {
         address: outbox,
-        selector: 'requestWithdrawal(address,address,uint128,bytes32,uint64,address,bytes,bytes)',
+        selector: t.endpoints
+          ? orgWithdrawal
+          : 'requestWithdrawal(address,address,uint128,bytes32,uint64,address,bytes,bytes)',
       },
     ],
     feeToken: pathUsd,
@@ -663,11 +861,7 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
   )
 
   const [bouncebackFee, live] = await Promise.all([
-    l1Public.readContract({
-      address: t.zone.portal,
-      abi: portalAbi,
-      functionName: 'calculateBouncebackFee',
-    }),
+    bounceReserve(l1Public, t.zone.portal),
     l1Public.readContract({
       address: earn.vault,
       abi: earnVaultAbi,
@@ -686,29 +880,39 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
     functionName: 'calculateWithdrawalFee',
     args: [CALLBACK_GAS],
   })
-  const recipient = await Actions.zone.encryptedDeposit.prepareRecipient(l1Public, {
-    recipient: cardholder.address,
-    sender: program.router,
-    portalAddress: t.zone.portal,
-    zoneId: t.zone.id,
-  })
+  const legacyReturn = () =>
+    Actions.zone.encryptedDeposit.prepareRecipient(l1Public, {
+      recipient: cardholder.address,
+      sender: cardGateway(t),
+      portalAddress: t.zone.portal,
+      zoneId: t.zone.id,
+    })
   const spendRef = keccak256(toHex(`zone-e2e.${run}.earn`))
-  const callbackData = spendCallback(
-    program,
-    {
-      program: program.program,
-      token: earn.asset,
-      amount: SPEND,
-      destination: program.settlement,
-      destinationHint: 0n,
-      vault: earn.vault,
-      fromVault: SPEND,
-      maxShares,
-      ref: spendRef,
-    },
-    maxShares,
-    { recipient, refundRecipient, maxDepositFee: depositFee },
-  )
+  const callbackData = t.endpoints
+    ? await t.endpoints.instruction({
+        input: earn.earnShare,
+        amount: input,
+        payment: SPEND,
+        ref: spendRef,
+        feeCap: depositFee,
+        change,
+      })
+    : spendCallback(
+        program,
+        {
+          program: program.program,
+          token: earn.asset,
+          amount: SPEND,
+          destination: program.settlement,
+          destinationHint: 0n,
+          vault: earn.vault,
+          fromVault: SPEND,
+          maxShares,
+          ref: spendRef,
+        },
+        maxShares,
+        { recipient: await legacyReturn(), refundRecipient, maxDepositFee: depositFee },
+      )
   const bridgeZone = await t.zoneClient(
     Account.fromSecp256k1(bridgeKeyPk, { access: cardholder.address }),
     true,
@@ -726,33 +930,18 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
   const fromBlock = await l1Public.getBlockNumber()
   const requested = performance.now()
   const request = await bridgeZone.sendTransactionSync({
-    calls: [
+    calls: withdrawalCalls(
       {
-        to: earn.earnShare,
-        data: encodeFunctionData({
-          abi: erc20Abi,
-          functionName: 'approve',
-          args: [outbox, input + withdrawalFee],
-        }),
+        token: earn.earnShare,
+        to: cardGateway(t),
+        amount: input,
+        callbackGas: CALLBACK_GAS,
+        fallbackRecipient: cardholder.address,
+        data: callbackData,
       },
-      {
-        to: outbox,
-        data: encodeFunctionData({
-          abi: outboxAbi,
-          functionName: 'requestWithdrawal',
-          args: [
-            earn.earnShare,
-            program.router,
-            input,
-            zeroHash,
-            CALLBACK_GAS,
-            cardholder.address,
-            callbackData,
-            '0x',
-          ],
-        }),
-      },
-    ],
+      withdrawalFee,
+      t.endpoints ? true : 'legacy',
+    ),
     feeToken: pathUsd,
   })
   const zoneReceiptMs = since(requested)
@@ -784,13 +973,19 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
     request,
     fromBlock,
   )
-  const events = parseEventLogs({
-    abi: programAbi,
-    eventName: 'InputSpent',
-    args: { ref: spendRef },
-    logs: settlementLogs.filter((log) => isAddressEqual(log.address, program.program)),
-  })
-  assert(events.length === 1, 'one CardSpender InputSpent event for the Earn withdrawal')
+  const events = t.endpoints
+    ? parseEventLogs({
+        abi: bridgeCardEndpointAbi,
+        eventName: 'Settled',
+        logs: settlementLogs.filter((log) => isAddressEqual(log.address, t.endpoints!.card)),
+      }).filter((event) => event.args.ref === spendRef)
+    : parseEventLogs({
+        abi: programAbi,
+        eventName: 'InputSpent',
+        args: { ref: spendRef },
+        logs: settlementLogs.filter((log) => isAddressEqual(log.address, program.program)),
+      })
+  assert(events.length === 1, 'one input debit for the Earn withdrawal')
   assert(
     paid(settlementLogs, program.settlement, earn.asset),
     'the settlement wallet received the vault asset',
@@ -803,24 +998,29 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
       ),
     'no L1 log or input of the settlement, callback data included, names the cardholder',
   )
-  const settled = events[0]!.args as { inputConsumed: bigint; inputReturned: bigint }
+  const debit = events[0]!.args
+  const settled = {
+    inputConsumed: 'output' in debit ? debit.input - debit.output : debit.inputConsumed,
+  }
   assert(
     settled.inputConsumed <= maxShares,
     "the handler burned no more shares than Bridge's quote",
   )
-  const routed = routerSpent(settlementLogs, program.router)
+  const routed = t.endpoints
+    ? endpointPaid(settlementLogs, t.endpoints.card, program.clone)
+    : routerSpent(settlementLogs, cardGateway(t))
   assert(
-    isAddressEqual(routed.spender, program.program) &&
+    isAddressEqual(routed.spender, paymentTarget(t)) &&
       routed.used === settled.inputConsumed &&
       routed.change === input - settled.inputConsumed,
-    'the router used what the CardSpender consumed and returned the rest of the withdrawal',
+    'the router used what the program consumed and returned the rest of the withdrawal',
   )
-  const carded = cardSpent(settlementLogs, program.program, spendRef, program.clone)
+  const carded = privatePayment(t, settlementLogs, spendRef)
   assert(
     carded.isPrivate &&
-      isAddressEqual(carded.payer, program.router) &&
+      isAddressEqual(carded.payer, cardGateway(t)) &&
       carded.sharesUsed === settled.inputConsumed,
-    'the CardSpender recorded a private Earn spend paid by the router, with the shares it consumed',
+    'the program recorded a private Earn spend paid by the router, with the shares it consumed',
   )
   let callbackGas: bigint | undefined
   if (t.l1.tracesCalls) {
@@ -830,7 +1030,7 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
     } as never)) as CallFrame
     const callbackFrame = findCall(
       trace,
-      program.router,
+      cardGateway(t),
       toFunctionSelector('onWithdrawalReceived(uint32,address,bytes32,address,uint128,bytes)'),
     )
     assert(
@@ -856,7 +1056,143 @@ async function earnSpend(t: Prepared, run: string, earn: EarnTarget) {
     16,
     `Settlement wallet paid ${formatUnits(SPEND, 6)} in the vault asset, ${formatUnits(spent, 6)} EarnShare spent including fees, the rest back in the Zone, no L1 log names the cardholder`,
   )
-  return { callbackGas }
+  if (t.endpoints) {
+    const { extra, card } = t.endpoints
+    assert(extra && t.routerFlows, 'Missing local Earn and send targets')
+    const alternate = t.endpoints.peer
+    const base = {
+      token: earn.earnShare,
+      amount: 3_000_000n,
+      callbackGas: CALLBACK_GAS,
+      fallbackRecipient: cardholder.address,
+    }
+    const encrypted = await Actions.zone.encryptedDeposit.prepareRecipient(l1Public, {
+      recipient: alternate,
+      sender: extra.gateway,
+      portalAddress: t.zone.portal,
+      zoneId: t.zone.id,
+    })
+    // Well-formed: the Zone, not the endpoint, must refuse this redirect to another org.
+    const data = await t.endpoints.encode(
+      {
+        route: extra.redeem,
+        ref: keccak256(toHex(run)),
+        payment: 0n,
+        feeCap: depositFee,
+        minNet: 1n,
+      },
+      encrypted,
+    )
+    await requireWithdrawalDenial(bridgeZone, { ...base, to: extra.gateway, data }, withdrawalFee)
+    await requireWithdrawalDenial(
+      bridgeZone,
+      { ...base, to: t.routerFlows.router, data },
+      withdrawalFee,
+    )
+    await requireWithdrawalDenial(
+      bridgeZone,
+      { ...base, to: card, fallbackRecipient: alternate, data: '0x11223344' },
+      withdrawalFee,
+    )
+    assert((await shares()) === after, 'A refused withdrawal took shares')
+    await retireKey(userZoneReceipts, cardholder.address, bridgeKey.address)
+  }
+  return { callbackGas, key: bridgeKey.address }
+}
+
+/**
+ * Step 29: with endpoints, one private spend through the CardSpender and its own router, which a
+ * rollback would return to. The Zone still accepts the router's request, which discloses no org.
+ */
+async function rollbackSpend(t: Prepared, run: string) {
+  const { cardholder, endpoints, l1Public, program, refundRecipient } = t
+  assert(endpoints, 'Missing endpoints to roll back from')
+  const holder = await t.zoneClient(cardholder, true)
+  const balance = () =>
+    holder.readContract({
+      address: pathUsd,
+      abi: erc20Abi,
+      functionName: 'balanceOf',
+      args: [cardholder.address],
+    })
+  await endpoints.enableRouter()
+  const amount = 5_000_000n
+  const [depositFee, reserve, withdrawalFee, before, recipient, fromBlock] = await Promise.all([
+    l1Public.readContract({
+      address: t.zone.portal,
+      abi: portalAbi,
+      functionName: 'calculateDepositFee',
+    }),
+    bounceReserve(l1Public, t.zone.portal),
+    holder.readContract({
+      address: outbox,
+      abi: outboxAbi,
+      functionName: 'calculateWithdrawalFee',
+      args: [CALLBACK_GAS],
+    }),
+    balance(),
+    Actions.zone.encryptedDeposit.prepareRecipient(l1Public, {
+      recipient: cardholder.address,
+      sender: program.router,
+      portalAddress: t.zone.portal,
+      zoneId: t.zone.id,
+    }),
+    l1Public.getBlockNumber(),
+  ])
+  const change = depositFee + reserve + 1n
+  const spendRef = keccak256(toHex(`zone-e2e.${run}.rollback`))
+  const request = await holder.sendTransactionSync({
+    calls: withdrawalCalls(
+      {
+        token: pathUsd,
+        to: program.router,
+        amount: amount + change,
+        callbackGas: CALLBACK_GAS,
+        fallbackRecipient: cardholder.address,
+        data: spendCallback(
+          program,
+          {
+            program: program.program,
+            token: pathUsd,
+            amount,
+            destination: program.settlement,
+            destinationHint: 0n,
+            vault: zeroAddress,
+            fromVault: 0n,
+            maxShares: 0n,
+            ref: spendRef,
+          },
+          amount,
+          { recipient, refundRecipient, maxDepositFee: depositFee },
+        ),
+      },
+      withdrawalFee,
+      'legacy',
+    ),
+    feeToken: pathUsd,
+  })
+  assert(request.status === 'success', 'the Zone accepted the router request')
+  const { logs } = await withdrawalSettlement(l1Public, t.zone.portal, request, fromBlock)
+  const routed = routerSpent(logs, program.router)
+  const carded = cardSpent(logs, program.program, spendRef, program.clone)
+  assert(
+    routed.used === amount &&
+      routed.change === change &&
+      carded.amount === amount &&
+      carded.isPrivate &&
+      isAddressEqual(carded.payer, program.router),
+    'the CardSpender recorded a private spend paid by its own router',
+  )
+  const transactionFee = await zoneTransactionFeeFromChain(holder, request, cardholder.address)
+  await waitFor(
+    'the router change',
+    balance,
+    (v) => v === before - amount - withdrawalFee - transactionFee - depositFee,
+  )
+  step(
+    29,
+    `Rollback: the program's own router and CardSpender paid ${formatUnits(amount, 6)} on the same Portal, change back in the Zone`,
+  )
 }
 
 /** Room in the public key's pathUSD limit for the fees its spends pay in pathUSD. */
@@ -975,12 +1311,18 @@ async function main() {
     const privateResult = t.blocked.length === 0 ? await privateSpend(t, run) : undefined
     if (!privateResult)
       for (const reason of t.blocked) console.log(`BLOCKED private steps 5-16: ${reason}`)
+    if (privateResult && t.endpoints) await cardReturns(t, run)
     const earnResult = privateResult && t.earn ? await earnSpend(t, run, t.earn) : undefined
     if (privateResult && !t.earn)
       console.log('    no Earn vault on this target: Earn steps 13-16 skipped')
     const { publicMs, publicGas } = await publicSpend(t, run)
-    if (privateResult && t.earn && t.routerFlows) await routerFlows(t, run, t.routerFlows, t.earn)
-    else console.log('    no every-op router on this target: router flow steps 18-28 skipped')
+    const keys = [privateResult?.key, earnResult?.key].filter((k): k is Address => !!k)
+    if (privateResult && t.earn && t.routerFlows) {
+      if (t.endpoints) await t.endpoints.enableHolderFlows(await t.zoneClient(t.cardholder), keys)
+      await routerFlows(t, run, t.routerFlows, t.earn)
+    } else console.log('    no additional router flows on this target: steps 18-28 skipped')
+    if (t.endpoints) await rollbackSpend(t, run)
+    if (t.endpoints) await t.endpoints.releaseHolder(await t.zoneClient(t.cardholder), keys)
 
     mkdirSync(resolve(root, 'reports'), { recursive: true })
     const latency = {

@@ -48,8 +48,16 @@ jobs:
       # The download overlaps the rest of setup; the environment boot reuses the pulled layers.
       - name: Start pulling the pinned Tempo and Zone images
         if: ${{ steps.scope.outputs.run == 'true' }}
+        env:
+          # The shard that also runs the T15 lane.
+          T15: ${{ matrix.shard == '1/2' }}
         run: |
-          jq -r '.l1Image, .zoneImage' localnet/fixtures/runtime-lock.json |
+          {
+            jq -r '.l1Image, .zoneImage' localnet/fixtures/runtime-lock.json
+            if [[ "$T15" == 'true' ]]; then
+              jq -r '.l1.image, .zone.image' localnet/fixtures/t15-runtime.json
+            fi
+          } |
             nohup xargs -n 1 -P 2 docker pull --quiet > "$RUNNER_TEMP/image-pull.log" 2>&1 &
 
       - if: ${{ steps.scope.outputs.run == 'true' }}
@@ -61,6 +69,13 @@ jobs:
       - name: Run shared E2E cases on Prool
         if: ${{ steps.scope.outputs.run == 'true' }}
         run: pnpm e2e:local -- --variant ${{ matrix.variant }} --all --shard ${{ matrix.shard }}
+
+      # Keep the T14 shards. Once per engine, run the full suite with the T15 bindings.
+      - name: Run all cases with shared Zone endpoints
+        if: steps.scope.outputs.run == 'true' && matrix.shard == '1/2'
+        env:
+          LOCALNET_T15: '1'
+        run: pnpm e2e:local -- --variant ${{ matrix.variant }} --all
 
   warm-cache:
     name: Warm Forge cache

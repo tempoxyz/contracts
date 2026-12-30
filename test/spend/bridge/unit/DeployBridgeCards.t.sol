@@ -13,24 +13,29 @@ import { TempoEnv } from "../harness/TempoEnv.sol";
 ///         `CardFactory`, which it never creates.
 contract DeployBridgeCardsTest is TempoEnv {
     uint256 internal constant DEPLOYER_PK = uint256(keccak256("tempo.deployer"));
-    string internal constant OUTPUT = "reports/test-deploy-bridge-cards.json";
-
     DeployBridgeCardsScript internal script;
+    /// @dev Forge runs tests in parallel, so each test writes its own report.
+    string internal output;
 
     function setUp() public {
         _deployTempo();
         vm.setEnv("DEPLOYER_PRIVATE_KEY", vm.toString(DEPLOYER_PK));
         vm.createDir("reports", true);
-        vm.writeFile(OUTPUT, '{"latestOutputs":{}}');
         script = new DeployBridgeCardsScript();
     }
 
+    function _report(string memory name) internal {
+        output = string.concat("reports/test-deploy-bridge-cards-", name, ".json");
+        vm.writeFile(output, '{"latestOutputs":{}}');
+    }
+
     function test_providerAtItsReleaseAddressThenProgramThroughTheCardFactory() public {
+        _report("program");
         BridgeProvider created = script.provider(_providerInput());
         assertEq(address(created), script.bridgeProviderAddress(address(bridgeFactory), SPENDER_ID));
         assertEq(address(created.FACTORY()), address(bridgeFactory));
         assertEq(created.SPENDER_ID(), SPENDER_ID);
-        assertEq(vm.parseJsonAddress(vm.readFile(OUTPUT), ".latestOutputs.cardProvider"), address(created));
+        assertEq(vm.parseJsonAddress(vm.readFile(output), ".latestOutputs.cardProvider"), address(created));
         // An existing provider is reused.
         assertEq(address(script.provider(_providerInput())), address(created));
 
@@ -40,7 +45,7 @@ contract DeployBridgeCardsTest is TempoEnv {
         assertEq(address(deployed.PROVIDER()), address(created));
         assertEq(deployed.ROUTER_FACTORY(), address(routerFactory));
         assertEq(deployed.PAYOUT_TARGET(), spender);
-        string memory json = vm.readFile(OUTPUT);
+        string memory json = vm.readFile(output);
         assertEq(vm.parseJsonAddress(json, ".latestOutputs.cardProgram"), address(deployed));
         assertEq(vm.parseJsonAddress(json, ".latestOutputs.cardFactory"), address(cardFactory));
         assertEq(vm.parseJsonAddress(json, ".latestOutputs.cardRouterFactory"), address(routerFactory));
@@ -49,12 +54,14 @@ contract DeployBridgeCardsTest is TempoEnv {
     }
 
     function test_programRequiresItsProvider() public {
+        _report("no-provider");
         address missing = script.bridgeProviderAddress(address(bridgeFactory), SPENDER_ID);
         vm.expectRevert(abi.encodeWithSelector(DeployBridgeCardsScript.NoProvider.selector, missing));
         script.run(_programInput(cardFactory));
     }
 
     function test_programNeverCreatesTheCardFactory() public {
+        _report("no-card-factory");
         script.provider(_providerInput());
         CardFactory missing = CardFactory(makeAddr("no.card.factory"));
         vm.expectRevert(abi.encodeWithSelector(DeployBridgeCardsScript.NoCardFactory.selector, address(missing)));
@@ -62,6 +69,7 @@ contract DeployBridgeCardsTest is TempoEnv {
     }
 
     function test_refusesAnotherChain() public {
+        _report("other-chain");
         DeployBridgeCardsScript.ProviderInput memory input = _providerInput();
         input.expectedChainId = block.chainid + 1;
         vm.expectRevert(
@@ -75,7 +83,7 @@ contract DeployBridgeCardsTest is TempoEnv {
             expectedChainId: block.chainid,
             spenderFactory: IBridgeSpenderFactory(address(bridgeFactory)),
             spenderId: SPENDER_ID,
-            outputPath: OUTPUT
+            outputPath: output
         });
     }
 
@@ -85,7 +93,7 @@ contract DeployBridgeCardsTest is TempoEnv {
             cardFactory: factory,
             spenderFactory: IBridgeSpenderFactory(address(bridgeFactory)),
             spenderId: SPENDER_ID,
-            outputPath: OUTPUT
+            outputPath: output
         });
     }
 }

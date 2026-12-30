@@ -74,6 +74,11 @@ const routerContracts = ['ZoneRouter', 'ZoneRouterFactory', 'SendSpender'].map(
   (contract) => [`${camel(contract)}Abi`, `out/${contract}.sol/${contract}.json`] as const,
 )
 
+/** The shared withdrawal endpoints, whose routes and instructions TypeScript reads and encodes. */
+const endpointContracts = ['EarnEndpoint', 'BridgeCardEndpoint'].map(
+  (contract) => [`${camel(contract)}Abi`, `out/${contract}.sol/${contract}.json`] as const,
+)
+
 /** The card program contracts the deployment lifecycle reads, and Bridge's `SpenderFactory`. */
 const cardContracts = [
   ...['CardFactory', 'CardSpender', 'BridgeProvider'].map(
@@ -83,13 +88,15 @@ const cardContracts = [
 ]
 
 /**
- * Foundry scripts called with typed calldata; only their state-changing entry points are exported.
- * Every `<Name>.s.sol` deployment and fixture script, Earn's, the router's, then card spend's, exports
+ * Foundry scripts called with typed calldata; only their state-changing entry points, and the
+ * read-only `verify` of a script that has one, are exported.
+ * Every `<Name>.s.sol` deployment and fixture script, Earn's, the endpoints', the router's, then card spend's, exports
  * `<name>ScriptAbi`.
  */
 const scripts = [
   'script/earn/deploy/',
   'script/earn/local/',
+  'script/endpoints/',
   'script/zone/deploy/',
   'script/spend/bridge/lifecycle/',
 ].flatMap((directory) =>
@@ -164,10 +171,13 @@ const body = [
   ...contractAbis,
   ['earnEngineBindingAbi', engineBindingAbi] as const,
   ...routerContracts.map(([name, path]) => [name, readAbi(path)] as const),
+  ...endpointContracts.map(([name, path]) => [name, readAbi(path)] as const),
   ...cardContracts.map(([name, path]) => [name, readAbi(path)] as const),
   ...scripts.map(([name, path]) => {
     const entryPoints = readAbi(path).filter(
-      (item) => item.type === 'function' && item.stateMutability === 'nonpayable',
+      (item) =>
+        item.type === 'function' &&
+        (item.stateMutability === 'nonpayable' || item.name === 'verify'),
     )
     if (entryPoints.length === 0) throw new Error(`${path} has no entry point`)
     return [name, entryPoints] as const

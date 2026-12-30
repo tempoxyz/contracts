@@ -17,8 +17,9 @@ concurrency:
 # Card spend on Tempo: the provider-agnostic contracts (src/spend/) and each provider's (Bridge, Rain),
 # which import Earn and the Zone router from the same Foundry project. Its tests and scripts need
 # Tempo's precompiles, so they run under the spend profiles (hardfork tempo:T8); Verify owns the
-# project's format, lint, and build. The jobs run only when the contracts, the spend scripts, tests,
-# vendored code or docs, e2e/spend/, localnet/ (with its pinned images) or the shared build
+# project's format, lint, and build. The jobs run only when the contracts, the spend and Zone scripts,
+# tests, vendored code or docs, the Earn fixtures and helpers those tests use, e2e/spend/ and the e2e/
+# and deployments/ code it imports, localnet/ (with its pinned images) or the shared build
 # configuration change; Required / Spend reports on every pull request, passing when out of scope.
 jobs:
   scope:
@@ -65,6 +66,13 @@ jobs:
 
             const exactPaths = new Set([
               '.github/workflows/spend.yml',
+              // What the Bridge E2E uses of the deployment tooling; Local E2E covers the rest.
+              'deployments/core/bundle.ts',
+              'deployments/core/profile.ts',
+              'deployments/modules/signer.ts',
+              'deployments/node.ts',
+              'deployments/operations.ts',
+              'deployments/package.json',
               'e2e/package.json',
               'foundry.lock',
               'foundry.toml',
@@ -79,14 +87,23 @@ jobs:
             const pathPrefixes = [
               '.github/actions/setup/',
               '.github/actions/solar-cache/',
+              'deployments/abis/',
+              'deployments/chain/',
               'docs/spend/',
+              'e2e/endpoints/',
               'e2e/harness/',
+              'e2e/modules/zone/',
               'e2e/spend/',
               'localnet/',
+              'script/endpoints/',
               'script/spend/',
+              'script/zone/',
               'snapshots/',
               'src/',
+              'test/earn/fixtures/propamm/',
+              'test/earn/helpers/',
               'test/spend/',
+              'test/endpoints/',
               'vendor/',
             ]
             // A rename lists its old path in `previous_filename`; moving a file out of scope still counts.
@@ -192,9 +209,18 @@ jobs:
         run: pnpm e2e:cards -- --provider rain --earn
 
   # A private spend end to end, from pathUSD and from Earn shares, on a disposable Tempo L1 and Zone
-  # started by the shared localnet, from the images localnet/fixtures/runtime-lock.json pins.
+  # started by the shared localnet on both the original and org-aware runtime pins.
   bridge-zone-e2e:
-    name: Bridge Zone E2E
+    name: Bridge Zone E2E (${{ matrix.runtime }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: T14
+            foundry: v1.8.6
+          # The preflight forks the running chain; v1.8.6 cannot select tempo:T15.
+          - runtime: T15
+            foundry: v1.10.1
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
     runs-on: ubuntu-latest
@@ -220,7 +246,7 @@ jobs:
 
       - uses: tempoxyz/gh-actions/actions/setup-foundry@950044104088d130ec45d773d3fab41f9f0240b5 # 2026-12-24T10-00-34Z-95004410
         with:
-          version: v1.8.6
+          version: ${{ matrix.foundry }}
 
       - uses: $/.github/actions/setup
         with:
@@ -231,8 +257,29 @@ jobs:
           FOUNDRY_PROFILE: spend
         run: forge build
 
+      - name: Exercise private rails with T15 precompiles
+        if: matrix.runtime == 'T15'
+        env:
+          FOUNDRY_PROFILE: spend
+        run: >-
+          forge test --hardfork tempo:T15
+          --match-contract '^(Endpoint|Tempo)_Private(ClosedLoop)?_(Earn|Stablecoin)$'
+          --fuzz-runs 2048
+
+      # Selected by path, so a new endpoint suite runs here without being listed.
+      - name: Exercise endpoint contracts with T15 precompiles
+        if: matrix.runtime == 'T15'
+        env:
+          FOUNDRY_PROFILE: spend
+        run: >-
+          forge test --hardfork tempo:T15
+          --match-path 'test/endpoints/**'
+          --fuzz-runs 2048
+
       # --earn also deploys Tempo Earn's e2e-moderato stack locally, so the Earn spend steps run.
       - name: Run
+        env:
+          LOCALNET_T15: ${{ matrix.runtime == 'T15' && '1' || '0' }}
         run: pnpm e2e:bridge -- --earn
 
   # Public pulls and Bridge's access key on a disposable Tempo dev node. The script selects the spend

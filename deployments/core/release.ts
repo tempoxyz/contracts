@@ -27,6 +27,7 @@ import { Addresses } from 'viem/tempo'
 
 import {
   deployBridgeCardsScriptAbi,
+  deployEndpointReleaseScriptAbi,
   deployFactoryReleaseScriptAbi,
   deployRouterReleaseScriptAbi,
 } from '../abis/index.js'
@@ -50,20 +51,28 @@ import {
   positiveInteger,
   nonemptyString as string,
 } from './parse.js'
-import { bridgeSpenderFactories, releaseKeys, type ReleaseKey } from './releases.js'
+import {
+  bridgeSpenderFactories,
+  releaseKeys,
+  zoneEndpointOperators,
+  type ReleaseKey,
+} from './releases.js'
 import { verifyContractSource } from './verify.js'
 
 const releaseScript = 'script/earn/deploy/DeployFactoryRelease.s.sol:DeployFactoryReleaseScript'
 const routerReleaseScript = 'script/zone/deploy/DeployRouterRelease.s.sol:DeployRouterReleaseScript'
 const cardReleaseScript =
   'script/spend/bridge/lifecycle/DeployBridgeCards.s.sol:DeployBridgeCardsScript'
+const endpointReleaseScript =
+  'script/endpoints/DeployEndpointRelease.s.sol:DeployEndpointReleaseScript'
 
 /**
  * Every shared contract `pnpm release` deploys, in deploy order: the core release (EarnVault and
  * EarnFees implementations and the EarnFactory bound to them), the rewards factory, each engine
  * factory by its `releaseKey`, the ZoneRouterFactory, the SendSpender bound to it, the CardFactory
- * bound to it, and Bridge's "TS" handler. Each is ownerless and immutable, created at its CREATE2
- * release address, and recorded in the network's registry entry (`releases.ts`).
+ * bound to it, Bridge's "TS" handler, and the shared Zone endpoints. Each is immutable, created at its
+ * CREATE2 release address, and recorded in the network's registry entry (`releases.ts`). Only the
+ * endpoints have a role, held by the network's declared operator from construction.
  */
 export const releaseKinds = [
   'core',
@@ -73,6 +82,8 @@ export const releaseKinds = [
   'sendSpender',
   'cardFactory',
   'tempoSpend',
+  'zoneEarnEndpoint',
+  'zoneCardEndpoint',
 ] as const
 
 export type ReleaseKind = (typeof releaseKinds)[number]
@@ -85,7 +96,10 @@ const routerFactoryReleases: readonly ReleaseKind[] = [
 ]
 
 /** The card releases, deployed only where the network declares Bridge's SpenderFactory. */
-const cardReleaseKinds: readonly ReleaseKind[] = ['cardFactory', 'tempoSpend']
+const cardReleaseKinds: readonly ReleaseKind[] = ['cardFactory', 'tempoSpend', 'zoneCardEndpoint']
+
+/** The Zone endpoint releases, deployed only where the network declares their operator. */
+const endpointReleaseKinds: readonly ReleaseKind[] = ['zoneEarnEndpoint', 'zoneCardEndpoint']
 
 /**
  * The CREATE2 deployer every release contract is created through: forge-std's `CREATE2_FACTORY`, which
@@ -132,6 +146,34 @@ const zoneRouterFactoryContract = {
   contract: 'src/zone/ZoneRouterFactory.sol:ZoneRouterFactory',
 }
 const addressArgument = parseAbiParameters('address')
+
+/** The Bridge SpenderFactory declared for a chain, which its card releases bind. */
+const declaredSpenderFactory = (chainId: number) =>
+  declaredAddress(
+    chainId,
+    bridgeSpenderFactories,
+    'Bridge SpenderFactory',
+    'bridgeSpenderFactories',
+  )
+
+/** The operator declared for a chain's shared Zone endpoints. */
+const declaredEndpointOperator = (chainId: number) =>
+  declaredAddress(chainId, zoneEndpointOperators, 'Zone endpoint operator', 'zoneEndpointOperators')
+
+function declaredAddress(
+  chainId: number,
+  declarations: Readonly<Record<HostedEnvironmentId, Address | null>>,
+  label: string,
+  name: string,
+) {
+  const network = hostedEnvironment(chainId)
+  const declared = network ? declarations[network.id] : null
+  if (!declared)
+    throw new Error(
+      `No ${label} is declared for chain ${chainId} (${name} in deployments/core/releases.ts)`,
+    )
+  return declared
+}
 
 /** The release entry point and the contracts it creates for one release kind on one chain. */
 export function planRelease(kind: string, chainId: number): ReleasePlan {
@@ -256,12 +298,7 @@ export function planRelease(kind: string, chainId: number): ReleasePlan {
     }
   }
   if (kind === 'tempoSpend') {
-    const network = hostedEnvironment(chainId)
-    const spenderFactory = network ? bridgeSpenderFactories[network.id] : null
-    if (!spenderFactory)
-      throw new Error(
-        `No Bridge SpenderFactory is declared for chain ${chainId} (bridgeSpenderFactories in deployments/core/releases.ts)`,
-      )
+    const spenderFactory = declaredSpenderFactory(chainId)
     return {
       kind,
       script: cardReleaseScript,
@@ -279,6 +316,52 @@ export function planRelease(kind: string, chainId: number): ReleasePlan {
         },
       ],
       registryKey: 'tempoSpend',
+      forgeArguments: [],
+    }
+  }
+  if (kind === 'zoneEarnEndpoint') {
+    const operator = declaredEndpointOperator(chainId)
+    return {
+      kind,
+      script: endpointReleaseScript,
+      parameters: { operator },
+      calldata: encodeFunctionData({
+        abi: deployEndpointReleaseScriptAbi,
+        functionName: 'zoneEarnEndpoint',
+        args: [expectedChainId, operator],
+      }),
+      contracts: [
+        {
+          name: 'EarnEndpoint',
+          contract: 'src/endpoints/EarnEndpoint.sol:EarnEndpoint',
+          constructorArgs: () => encodeAbiParameters(addressArgument, [operator]),
+        },
+      ],
+      registryKey: 'zoneEarnEndpoint',
+      forgeArguments: [],
+    }
+  }
+  if (kind === 'zoneCardEndpoint') {
+    const operator = declaredEndpointOperator(chainId)
+    const spenderFactory = declaredSpenderFactory(chainId)
+    return {
+      kind,
+      script: endpointReleaseScript,
+      parameters: { operator, factory: spenderFactory },
+      calldata: encodeFunctionData({
+        abi: deployEndpointReleaseScriptAbi,
+        functionName: 'zoneCardEndpoint',
+        args: [expectedChainId, operator, spenderFactory],
+      }),
+      contracts: [
+        {
+          name: 'BridgeCardEndpoint',
+          contract: 'src/endpoints/BridgeCardEndpoint.sol:BridgeCardEndpoint',
+          constructorArgs: () =>
+            encodeAbiParameters(parseAbiParameters('address, address'), [operator, spenderFactory]),
+        },
+      ],
+      registryKey: 'zoneCardEndpoint',
       forgeArguments: [],
     }
   }
@@ -754,7 +837,8 @@ export async function deployRelease(
 
 /**
  * Every release a network takes, in deploy order: all of them, except the card releases where the
- * network declares no Bridge SpenderFactory, since no profile can declare a card program there.
+ * network declares no Bridge SpenderFactory, since no profile can declare a card program there, and
+ * the Zone endpoints where it declares no operator for them.
  */
 export function networkReleaseKinds(network: string): ReleaseKind[] {
   if (!Object.hasOwn(hostedEnvironments, network))
@@ -762,7 +846,12 @@ export function networkReleaseKinds(network: string): ReleaseKind[] {
       `Unknown hosted network ${network}; expected one of ${Object.keys(hostedEnvironments).join(', ')}`,
     )
   const cards = bridgeSpenderFactories[network as HostedEnvironmentId] !== null
-  return releaseKinds.filter((kind) => cards || !cardReleaseKinds.includes(kind))
+  const endpoints = zoneEndpointOperators[network as HostedEnvironmentId] !== null
+  return releaseKinds.filter(
+    (kind) =>
+      (cards || !cardReleaseKinds.includes(kind)) &&
+      (endpoints || !endpointReleaseKinds.includes(kind)),
+  )
 }
 
 /** One network's run of its releases, written after each release so a failure keeps the rest. */
@@ -1077,7 +1166,7 @@ const usage =
   'Usage: pnpm release <network> [--broadcast] [--resubmit-verification] [--output <file>]\n' +
   '       pnpm release registry <result.json>... [--body <file>]\n' +
   `  network: ${Object.keys(hostedEnvironments).join(' | ')}\n` +
-  `  deploys or reuses, in order: ${releaseKinds.join(', ')} (the card releases only where the network declares Bridge's SpenderFactory)`
+  `  deploys or reuses, in order: ${releaseKinds.join(', ')} (the card releases only where the network declares Bridge's SpenderFactory, the Zone endpoints only where it declares their operator)`
 
 /** Applies every verified release in the result files to releases.ts. */
 function registryMain(files: string[], body: string | undefined) {

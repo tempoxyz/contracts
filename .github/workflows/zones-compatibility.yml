@@ -3,7 +3,8 @@ name: Zones Compatibility
 on:
   workflow_dispatch:
   # Tempo builds this repository's contracts without tests or scripts (`forge build --skip test
-  # --skip script`), then runs its Earn Zone integration against the Earn and demo artifacts.
+  # --skip script`), then runs its Earn Zone integration against the Earn and demo artifacts. The Zone
+  # endpoints are built beside them and checked against the Portal Tempo builds from its main branch.
   push:
     branches: [main]
     paths:
@@ -12,6 +13,8 @@ on:
       - 'foundry.*'
       - 'solar*'
       - 'scripts/solidity-deps.sh'
+      - 'scripts/t15-runtime.sh'
+      - 'localnet/fixtures/t15-runtime.json'
       - '.github/workflows/zones-compatibility.yml'
       - '.github/actions/publish-remediation-event/**'
 
@@ -104,6 +107,31 @@ jobs:
           test -s crates/zones/contracts/out/DemoParPool.sol/DemoParPool.json
           test -s crates/zones/contracts/out/SingleZoneEarnRouter.sol/SingleZoneEarnRouter.json
 
+      # Tempo's script leaves src/endpoints out of its artifacts, so build the endpoints here.
+      - name: Build Zone endpoints and check their Portal calls
+        working-directory: contracts
+        env:
+          ENDPOINTS: ${{ runner.temp }}/zone-endpoints
+          PORTAL: ${{ github.workspace }}/tempo/crates/zones/contracts/out/ZonePortal.sol/ZonePortal.json
+        run: |
+          forge build --no-cache --no-lint --out "$ENDPOINTS" \
+            src/endpoints
+          test -s "$ENDPOINTS/EarnEndpoint.sol/EarnEndpoint.json"
+          test -s "$ENDPOINTS/BridgeCardEndpoint.sol/BridgeCardEndpoint.json"
+          # Compares inputs and outputs, since a selector leaves out the return types. returnToZone is the
+          # one call no Portal has yet; activateReturns probes for it.
+          missing=$(jq -rn --slurpfile endpoint "$ENDPOINTS/ZoneEndpoint.sol/IOrgPortal.json" \
+            --slurpfile portal "$PORTAL" '
+              def abiType: if .type | startswith("tuple")
+                then "(" + ([.components[] | abiType] | join(",")) + ")" + .type[5:] else .type end;
+              def calls: .abi | map(select(.type == "function")
+                | "\(.name)(\([.inputs[] | abiType] | join(","))) returns (\([.outputs[] | abiType] | join(",")))");
+              ($endpoint[0] | calls | map(select(startswith("returnToZone(") | not))) - ($portal[0] | calls) | .[]')
+          if [[ -n "$missing" ]]; then
+            echo "::error::Tempo's ZonePortal lacks or changed functions the Zone endpoints call: ${missing//$'\n'/, }"
+            exit 1
+          fi
+
       - name: Run Earn Zone integration
         id: integration
         working-directory: tempo
@@ -114,8 +142,32 @@ jobs:
             --test it \
             -E 'test(/^earn_zone_e2e::/)'
 
+  # The T15 E2E lanes run pinned images. Once a network activates T15, its Zone contracts are the
+  # released runtime, and the pins must match them. Live state repeats this check daily.
+  t15-runtime:
+    name: T15 runtime pins
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@950044104088d130ec45d773d3fab41f9f0240b5 # 2026-12-24T10-00-34Z-95004410
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            localnet/fixtures
+            scripts
+
+      - name: Compare the pinned runtimes with the released ones
+        run: scripts/t15-runtime.sh
+
   publish-remediation-event:
     name: Publish remediation event
+    # Not t15-runtime: a moved pin or an RPC outage is no incompatibility between the two repositories.
     needs: zones-compatibility
     # Only main has merged code to remediate; a dispatched branch run must not alert.
     if: ${{ failure() && github.ref == 'refs/heads/main' }}

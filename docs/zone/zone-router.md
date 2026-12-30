@@ -10,6 +10,9 @@ to a public address, and [card programs](../spend/design.md) through their provi
 production today. `ZoneRouter`'s Earn ops accept its callback data byte for byte and report the same
 views, so Earn clients can move to it.
 
+For the separate T15 design, where one operator registers immutable routes for many Zones and orgs on one
+L1 receiver per integration, see [Shared Zone endpoints](../endpoints/design.md).
+
 ## Modes
 
 The [profile parser and mode encoder](../../deployments/modules/zone-router/profile.ts) bind a Zone,
@@ -156,9 +159,3 @@ input. Its checks are in the [card spend design](../spend/design.md#what-the-pro
 The [router guard tests](../../test/zone/ZoneRouterGuards.t.sol), [Earn custody tests](../../test/zone/earn/ZoneRouterEarnCustody.t.sol)
 and [send spender guards](../../test/zone/SendSpenderGuards.t.sol) exercise the implementation. The
 [threat model](../threat-models/zone-router.md) records assumptions outside those tests.
-
-## Not built yet
-
-- **One shared router.** Once modes settle, each mode becomes an immutable route on one ownerless
-  router, and each Zone's Portal admin approves the routes it accepts. `routeId` adds 32 bytes per
-  callback (a `SendSpender` send becomes 800 bytes and a card spend 928).

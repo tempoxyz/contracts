@@ -190,8 +190,9 @@ jobs:
           echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
 
       # Every shared contract, at its release address: Earn's factories, the ZoneRouterFactory and
-      # SendSpender, and, on a network that declares Bridge's SpenderFactory
-      # (deployments/core/releases.ts), the CardFactory and Bridge's "TS" handler.
+      # SendSpender, on a network that declares Bridge's SpenderFactory (deployments/core/releases.ts)
+      # the CardFactory and Bridge's "TS" handler, and on one that declares their operator there the
+      # shared Zone endpoints, the card endpoint only with both.
       - name: Deploy the releases
         env:
           DEPLOYER_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}

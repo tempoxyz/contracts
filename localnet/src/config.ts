@@ -34,8 +34,18 @@ export const address = {
   zoneVerifier: getAddress('0x5A56000000000000000000000000000000000000'),
 }
 
-/** The pinned image pair; replace both by editing the runtime lock. */
-export const image = { l1: runtimeLock.l1Image, zone: runtimeLock.zoneImage }
+/** Separate pins for the opt-in org-aware E2E lane. The default runtime stays at T14. */
+export const t15 =
+  process.env.LOCALNET_T15 === '1'
+    ? (JSON.parse(
+        readFileSync(resolve(root, 'localnet/fixtures/t15-runtime.json'), 'utf8'),
+      ) as Record<'zone' | 'l1', { image: string; revision: string }> & {
+        sha256: Record<string, string>
+      })
+    : undefined
+export const image = t15
+  ? { l1: t15.l1.image, zone: t15.zone.image }
+  : { l1: runtimeLock.l1Image, zone: runtimeLock.zoneImage }
 
 export const history = {
   address: '0x0000f90827f1c53a10cb7a02335b175320002935',

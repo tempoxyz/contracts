@@ -8,6 +8,7 @@ import {
   deploymentIntentHash,
   parseEarnDeploymentProfile,
 } from '../../core/profile.js'
+import { bridgeSpenderFactories } from '../../core/releases.js'
 import { cardsProfile, declaredSpenderFactory, parseCards } from './profile.js'
 
 const address = (suffix: string) => getAddress(`0x${suffix.padStart(40, '0')}`) as Address
@@ -75,16 +76,25 @@ describe('cards profile', () => {
     expect(declaredSpenderFactory(42431)).toBe(
       getAddress('0x9fde22D142C556a7963b1bB0FF84bfA246CE2C1e'),
     )
-    expect(declaredSpenderFactory(4217)).toBeNull()
-    expect(declaredSpenderFactory(1337)).toBeNull()
-    expect(() =>
-      parseEarnDeploymentProfile(
-        { ...base, chainId: 4217, cards: { provider: 'bridge', spenderId } },
-        options,
-      ),
-    ).toThrow(
-      'profile.json.cards needs a Bridge SpenderFactory, and none is declared for this network',
+    expect(declaredSpenderFactory(4217)).toBe(
+      getAddress('0x6cc2f9039343f1f540fc97459568965cbfe24df3'),
     )
+    expect(declaredSpenderFactory(1337)).toBeNull()
+    const factories = bridgeSpenderFactories as Record<'mainnet' | 'moderato', Address | null>
+    const declared = factories.mainnet
+    factories.mainnet = null
+    try {
+      expect(() =>
+        parseEarnDeploymentProfile(
+          { ...base, chainId: 4217, cards: { provider: 'bridge', spenderId } },
+          options,
+        ),
+      ).toThrow(
+        'profile.json.cards needs a Bridge SpenderFactory, and none is declared for this network',
+      )
+    } finally {
+      factories.mainnet = declared
+    }
   })
 
   test('authors only the provider and program ID', () => {

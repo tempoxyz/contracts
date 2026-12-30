@@ -14,9 +14,9 @@ fs_permissions = [
     { access = "read-write", path = "./e2e/.local" },
     { access = "read-write", path = "./localnet/.local" },
 ]
-# Earn and Zone tests run on the plain EVM with mocked precompiles; spend tests need Tempo's real
-# precompiles, so they run only under the spend profile (FOUNDRY_PROFILE=spend forge test).
-no_match_path = "test/spend/**"
+# Earn and Zone tests run on the plain EVM with mocked precompiles; spend and endpoint tests need
+# Tempo's real precompiles, so they run only under the spend profile (FOUNDRY_PROFILE=spend forge test).
+no_match_path = "{test/spend/**,test/endpoints/**}"
 # Compiled with solar (https://github.com/paradigmxyz/solar) at the revision solar.lock pins, through
 # the solar-solc wrapper, which presents it to Forge as solc 0.8.38. Forge resolves this path from its
 # working directory, so run it from the repository root or set FOUNDRY_SOLC to the wrapper's absolute path.
@@ -45,15 +45,15 @@ remappings = [
     "tempo-zones/=vendor/tempo-zones/src/runtime/",
 ]
 
-# Spend tests on Tempo's real precompiles (TIP-20, AccountKeychain, TIP-403, ...), sharing the build.
+# Spend and endpoint tests on Tempo's real precompiles (TIP-20, AccountKeychain, TIP-403, ...), sharing the build.
 [profile.spend]
 hardfork = "tempo:T8"
-match_path = "test/spend/**"
+match_path = "{test/spend/**,test/endpoints/**}"
 no_match_path = "test/earn/**"
 
 [profile.spend-ci]
 hardfork = "tempo:T8"
-match_path = "test/spend/**"
+match_path = "{test/spend/**,test/endpoints/**}"
 no_match_path = "test/earn/**"
 fuzz = { runs = 512 }
 
@@ -85,9 +85,9 @@ out = "out/deploy"
 
 [lint]
 # `forge lint` runs as its own step in `pnpm verify` and CI.
-# Spend tests were never linted (that project linted only its sources), and vendored code is not ours.
+# Spend and endpoint tests were never linted (that project linted only its sources), and vendored code is not ours.
 lint_on_build = false
-ignore = ["test/spend/**", "script/spend/**", "vendor/**"]
+ignore = ["test/spend/**", "test/endpoints/**", "script/spend/**", "vendor/**"]
 # Every finding these produce on the audited contracts was triaged as a false positive or accepted:
 # - block-timestamp, unsafe-typecast: timestamps gate oracle staleness, timelocks, and reward windows,
 #   and `uint40(block.timestamp)` cannot truncate for tens of thousands of years.

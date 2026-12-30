@@ -5,6 +5,7 @@ import {
   encodeFunctionData,
   encodePacked,
   getAbiItem,
+  parseAbiItem,
   keccak256,
   zeroAddress,
   zeroHash,
@@ -16,7 +17,7 @@ import {
   type Log,
 } from 'viem'
 import { Abis, Addresses } from 'viem/tempo'
-import { recipientRefundAmount, recipientRefundBatch } from './refund-settlement.js'
+import { orgProcess, recipientRefundAmount, recipientRefundBatch } from './refund-settlement.js'
 import { zoneDepositAbi } from './delivery.js'
 
 // These are ABI evidence fixtures, not a simulated chain or a claim of live settlement.
@@ -294,6 +295,27 @@ describe('recipientRefundAmount', () => {
     ).toThrow('direct, single-call')
   })
 
+  it('decodes the T15 tuple but keeps zero-org bounces on the legacy hash chain', () => {
+    const batch = recipientRefundBatch(zoneLogs(), options)
+    const data = evidence()
+    const run = (org: bigint) => {
+      data.executions[0]!.transaction.input = encodeFunctionData({
+        abi: [orgProcess],
+        functionName: 'processWithdrawals',
+        args: [
+          [
+            { ...withdrawal, senderOrg: 0n },
+            { ...withdrawal, senderOrg: org },
+          ],
+          zeroHash,
+        ],
+      })
+      return recipientRefundAmount(batch, data)
+    }
+    expect(run(0n)).toBe(80n)
+    expect(() => run(1n)).toThrow('expected queue suffix')
+  })
+
   it('accepts a single-call Tempo envelope and rejects incomplete outcome logs', () => {
     const data = evidence()
     const batch = recipientRefundBatch(zoneLogs(), options)
@@ -389,6 +411,51 @@ describe('recipientRefundAmount', () => {
         executions: [completed],
       }),
     ).toBe(80n)
+
+    // T15 keeps the first two (refund) hashes, but commits to the regular withdrawal's org.
+    const disclosed = { ...regular, senderOrg: 7n }
+    const last = keccak256(
+      encodeAbiParameters(
+        [{ ...orgProcess.inputs[0], type: 'tuple' }, { type: 'bytes32' }],
+        [disclosed, zeroHash],
+      ),
+    )
+    const mixed = queueHash([withdrawal, withdrawal], last)
+    const orgEvent = parseAbiItem(
+      'event WithdrawalSenderOrg(uint64 indexed withdrawalIndex,uint64 senderOrg)',
+    )
+    const rows = (senderOrg: bigint) => [
+      ...logs.slice(0, 5),
+      log(
+        [orgEvent],
+        'WithdrawalSenderOrg',
+        { withdrawalIndex: 92n, senderOrg },
+        { ...logs[4]!, logIndex: 5 },
+      ),
+      log(
+        Abis.zoneOutbox,
+        'BatchFinalized',
+        { withdrawalQueueHash: mixed, withdrawalBatchIndex: 20n },
+        { ...logs[5]!, logIndex: 6 },
+      ),
+    ]
+    const submitted = {
+      ...evidence(),
+      logs: [submission(mixed)],
+      executions: [completed],
+    }
+    completed.transaction.input = encodeFunctionData({
+      abi: [orgProcess],
+      functionName: 'processWithdrawals',
+      args: [
+        [{ ...withdrawal, senderOrg: 0n }, { ...withdrawal, senderOrg: 0n }, disclosed],
+        zeroHash,
+      ],
+    })
+    expect(recipientRefundAmount(recipientRefundBatch(rows(7n), options), submitted)).toBe(80n)
+    expect(() => recipientRefundAmount(recipientRefundBatch(rows(8n), options), submitted)).toThrow(
+      'Withdrawal org does not match',
+    )
   })
 
   it('rejects a nonce-suffixed sender tag for a canonical zero-sender bounce', () => {
@@ -481,13 +548,13 @@ function hash(byte: number): Hex {
   return `0x${byte.toString(16).padStart(2, '0').repeat(32)}`
 }
 
-function queueHash(withdrawals: readonly Withdrawal[]) {
+function queueHash(withdrawals: readonly Withdrawal[], tailHash: Hex = zeroHash) {
   return [...withdrawals]
     .reverse()
     .reduce<Hex>(
       (tail, entry) =>
         keccak256(encodeAbiParameters([parameter, { type: 'bytes32' }], [entry, tail])),
-      zeroHash,
+      tailHash,
     )
 }
 
