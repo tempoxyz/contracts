@@ -220,7 +220,11 @@ describe('expectContractRevert', () => {
 
   it('rejects a different decoded Tempo error', async () => {
     const decoded = ExecutionError.from(
-      encodeErrorResult({ abi: Abis.tip20, errorName: 'InsufficientBalance' }),
+      encodeErrorResult({
+        abi: Abis.tip20,
+        errorName: 'InsufficientBalance',
+        args: [0n, 1n, '0x20c0000000000000000000000000000000000000'],
+      }),
     )
     if (decoded.errorName === 'unknown') throw new Error('fixture error did not decode')
     const error = new TempoExecutionError({
