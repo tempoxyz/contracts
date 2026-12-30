@@ -104,6 +104,7 @@ abstract contract EarnAccountingHandler is Test {
         uint256[3] remainders;
         uint256[3] claimable;
         uint256 totalClaimable;
+        bool baselinesPending;
     }
 
     constructor(EarnVault core_, IAccountingToken asset_, address fixedA, address fixedB, address excess) {
@@ -551,6 +552,13 @@ abstract contract EarnAccountingHandler is Test {
     ///      the fee EarnShare it minted.
     function _checkRewardCheckpoint(FeeState memory s) internal returns (uint256 feeEarnShares) {
         feeEarnShares = core.totalEarnShares() - s.supply;
+        // Baselines pending before the action are initialized by its checkpoint, which charges nothing.
+        if (s.baselinesPending) {
+            if (feeEarnShares != 0 || fees.totalClaimableEarnShares() != s.totalClaimable) {
+                _fail("baseline initialization charged fees");
+            }
+            return feeEarnShares;
+        }
         if (s.supply == 0 || !fees.feesActive() || fees.feeBaselinesPending() || !core.isFeeValuationFresh()) {
             return feeEarnShares;
         }
@@ -796,6 +804,7 @@ abstract contract EarnAccountingHandler is Test {
             s.claimable[i] = fees.claimableEarnShares(recipients[i]);
         }
         s.totalClaimable = fees.totalClaimableEarnShares();
+        s.baselinesPending = fees.feeBaselinesPending();
     }
 
     function _holdings(address actor) internal returns (Holdings memory h) {
