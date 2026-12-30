@@ -164,7 +164,10 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     /// @inheritdoc IZoneEndpoint
     function seed(address token) external nonReentrant {
         if (!StdPrecompiles.TIP20_FACTORY.isTIP20(token) || _balance(token) != 0) revert InvalidSeed();
+        // _busy is set for the whole call; the modifier clears it only on exit.
+        // forge-lint: disable-next-line(reentrancy-no-eth)
         StdPrecompiles.TIP403_REGISTRY.setReceivePolicy(1, 1, address(0));
+        // forge-lint: disable-next-line(reentrancy-no-eth)
         if (!ITIP20(token).transferFrom(msg.sender, address(this), 1) || _balance(token) != 1) revert InvalidSeed();
         _close();
     }
@@ -248,6 +251,7 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     }
 
     function _close() private {
+        // forge-lint: disable-next-line(reentrancy-no-eth)
         StdPrecompiles.TIP403_REGISTRY.setReceivePolicy(_messengerOnly, 1, address(0));
     }
 
