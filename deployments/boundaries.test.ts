@@ -92,12 +92,12 @@ function crossing(file: string, target: string): string | undefined {
     return 'the vault and router depend on engine interfaces, not venue implementations'
   if (
     /^src\/(earn|interfaces\/earn)\//.test(file) &&
-    /^src\/(zone|spend|interfaces\/(zone|spend))\//.test(target)
+    /^src\/(zone|spend|endpoints|interfaces\/(zone|spend|endpoints))\//.test(target)
   )
-    return 'Earn imports neither the Zone router nor card spend'
+    return 'Earn imports neither the Zone router, the endpoints nor card spend'
   if (
     /^src\/(zone|interfaces\/zone)\//.test(file) &&
-    /^src\/(earn|spend|interfaces\/spend)\//.test(target)
+    /^src\/(earn|spend|endpoints|interfaces\/(spend|endpoints))\//.test(target)
   )
     return 'the Zone router imports only Earn interfaces'
   if (
@@ -222,9 +222,28 @@ test('no contract names the Zone callback senderTag outside the external interfa
   expect(callbacks.filter((entry) => !entry.endsWith(': bytes32'))).toEqual([])
 })
 
-test('routers, spenders and card programs are immutable: no owner, setter, pause or upgrade', () => {
+/**
+ * The only administrative functions among the routers, spenders, endpoints and card programs. An
+ * endpoint has one operator, which adds routes and stops them. No entry may change a registered
+ * route's terms, choose a payee outside a route or move a balance.
+ */
+const reviewedAdministration: Record<string, string> = {
+  'src/endpoints/ZoneEndpoint.sol operator': 'names the operator',
+  'src/endpoints/ZoneEndpoint.sol pendingOperator': 'names the nominated operator',
+  'src/endpoints/ZoneEndpoint.sol transferOperator':
+    'nominates the next operator, which gains nothing until it accepts',
+  'src/endpoints/ZoneEndpoint.sol acceptOperator': 'only the nominated operator can call it',
+  'src/endpoints/ZoneEndpoint.sol unregister':
+    'deletes one route; its callbacks bounce, and registering it again restores only the same terms',
+  'src/endpoints/ZoneEndpoint.sol activateReturns':
+    "one-way, per Portal: returns go to the withdrawal's fallback recipient, and only a Portal with returnToZone passes",
+  'src/endpoints/ZoneEndpoint.sol register':
+    'adds a route under a new ID; an existing ID never changes, and a card route only pays a destination its program already authorizes',
+}
+
+test('routers, spenders, endpoints and card programs are immutable apart from the reviewed endpoint operator', () => {
   const administrative =
-    /^(owner|pendingOwner|transferOwnership|acceptOwnership|renounceOwnership|set[A-Z]\w*|pause|unpause|upgrade\w*|initialize|migrate\w*|grantRole|revokeRole)$/
+    /^(owner|pendingOwner|transferOwnership|acceptOwnership|renounceOwnership|operator|pendingOperator|transferOperator|acceptOperator|set[A-Z]\w*|(?:register|unregister|disable|enable|activate)(?:[A-Z]\w*)?|pause|unpause|upgrade\w*|initialize|migrate\w*|grantRole|revokeRole)$/
   const immutable: Record<string, Abi> = {
     zoneRouterAbi: generated.zoneRouterAbi,
     zoneRouterFactoryAbi: generated.zoneRouterFactoryAbi,
@@ -241,7 +260,12 @@ test('routers, spenders and card programs are immutable: no owner, setter, pause
   )
   expect(found).toEqual([])
   // The ABIs above miss contracts with no generated ABI, so also read every router and spend source.
-  const declared = tracked('src/zone/**.sol', 'src/spend/**.sol', 'src/earn/router/**.sol')
+  const declared = tracked(
+    'src/zone/**.sol',
+    'src/endpoints/**.sol',
+    'src/spend/**.sol',
+    'src/earn/router/**.sol',
+  )
     .filter((file) => !/\/I[A-Z]\w*\.sol$/.test(file))
     .flatMap((file) => {
       const source = withoutComments(read(file))
@@ -250,14 +274,22 @@ test('routers, spenders and card programs are immutable: no owner, setter, pause
       ]
         .filter(([, name]) => administrative.test(name!))
         .map(([, name]) => file + ' ' + name)
+      // A public state variable's getter is external too.
+      const getters = [
+        ...source.matchAll(
+          /\bpublic\s+(?:(?:constant|immutable|transient|override)\s+)*(\w+)\s*[;=]/g,
+        ),
+      ]
+        .filter(([, name]) => administrative.test(name!))
+        .map(([, name]) => file + ' ' + name)
       const bases = [...source.matchAll(/\b(?:abstract\s+)?contract\s+\w+\s+is\s+([^{]+)\{/g)]
         .filter(([, list]) =>
           /\b(Ownable|Pausable|UUPS|AccessControl|Initializable)\w*/.test(list!),
         )
         .map(([, list]) => file + ' is ' + list!.trim())
-      return [...functions, ...bases]
+      return [...functions, ...getters, ...bases]
     })
-  expect(declared).toEqual([])
+  expect([...declared].sort()).toEqual(Object.keys(reviewedAdministration).sort())
 })
 
 test('the EarnVault proxy implementation has no upgrade entrypoint', () => {
@@ -326,6 +358,8 @@ test('TypeScript imports this repository ABIs rather than hand-writing them', ()
       'allowance(address,address)',
       'previewRedeem(uint256)',
       'previewWithdraw(uint256)',
+      // An error several precompiles and Zone tokens also raise; it shares the function encoding.
+      'Unauthorized()',
     ].map((signature) => toFunctionSelector('function ' + signature)),
     ...[
       'Transfer(address indexed,address indexed,uint256)',

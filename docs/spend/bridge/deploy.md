@@ -253,6 +253,20 @@ step 6 is done, the settlement wallet's balance included: a callback that runs o
 after Bridge approved the card. Until then, and for a vault costlier than the OUSD vault, keep 3M or
 measure the program's own vault first.
 
+## Paying through a shared endpoint
+
+A program can also be paid by one [`BridgeCardEndpoint`](../../endpoints/design.md) shared by many Zones
+and orgs, instead of its own `CardSpender` and a router for each Zone. It needs steps
+[1](#1-deploy-the-handler-once) and [3](#3-turn-it-on-for-a-program), and an authorized settlement
+wallet, before its route can be registered; steps 2, 4, 5 and 6 do not apply. The endpoint is then the
+payer the clone sees, so Bridge must confirm off chain that it accepts that address: nothing in the
+factory records payers. [Endpoint deployment](../../endpoints/design.md#deployment) has the full checklist.
+
+Replacing the "TS" handler or the factory's delegator does not stop card endpoint routes or change their
+IDs. The next callback of every program on the factory pays through the new one, and bounces if it cannot
+settle the route. Tell the endpoint's operator first and follow the
+[upgrade steps](../../endpoints/design.md#upgrading-a-dependency).
+
 ## Deploying from a profile
 
 Tempo deploys the same contracts from `main` with the

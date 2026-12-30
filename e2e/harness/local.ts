@@ -14,6 +14,7 @@ import {
 import { environmentDefinitions, type E2eEnvironmentDefinition } from './environments.js'
 import type { LoadedProfile } from './profile.js'
 import { sha256, type SourceState } from './results.js'
+import { setupEarn } from '../endpoints/earn.js'
 import { validateDeployment } from './validate.js'
 
 const e2eRoot = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -78,6 +79,13 @@ export async function runOnStack<Result>(
       definition.provider === 'local' ? environment.zone.publicRpcUrl : undefined,
     engineFixtures: environment.deployment.engineFixtures,
   })
+  if (
+    definition.provider === 'local' &&
+    process.env.LOCALNET_T15 === '1' &&
+    deployment.capabilities.privateRouting
+  ) {
+    deployment.endpoints = await setupEarn(context, environment)
+  }
   const deploymentPath = resolve(
     localDirectory,
     `deployment-${definition.id}-${environment.deployment.earnProfile.id}.json`,

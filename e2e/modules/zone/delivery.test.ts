@@ -7,6 +7,7 @@ import {
   keccak256,
   parseAbiParameters,
   parseEventLogs,
+  toFunctionSelector,
   zeroHash,
   type Abi,
   type Address,
@@ -14,9 +15,14 @@ import {
   type Log,
 } from 'viem'
 import { Abis, Addresses } from 'viem/tempo'
+import { earnEndpointAbi } from '@tempoxyz/contracts/abis'
+import { bounceReserve } from '../../endpoints/interface.js'
 import {
+  indexedBounce,
   assertRouterReceipt,
   callbackBounce,
+  callbackOutput,
+  requireEndpointRefusal,
   portalDeposit,
   portalDepositAbi,
   zoneDepositAbi,
@@ -178,6 +184,58 @@ describe('callbackBounce', () => {
   })
 })
 
+describe('endpoint refusals', () => {
+  const receiver = recipient
+  const refused = toFunctionSelector('AlreadySettled()')
+  const other: Hex = `0x${'cd'.repeat(32)}`
+  const callback = (senderTag: Hex, output: string, to = receiver) => ({
+    to,
+    input: encodeFunctionData({
+      abi: earnEndpointAbi,
+      functionName: 'onWithdrawalReceived',
+      args: [1, portal, senderTag, token, 1n, '0x'],
+    }),
+    output,
+  })
+  const trace = { to: portal, calls: [callback(other, '0x'), { calls: [callback(hash, refused)] }] }
+  const client = { request: async () => trace }
+
+  it('reads only this withdrawal at this receiver, even beside another in the batch', () => {
+    expect(callbackOutput(trace, { receiver, senderTag: hash })).toBe(refused)
+    expect(callbackOutput(trace, { receiver, senderTag: other })).toBe('0x')
+    expect(callbackOutput(trace, { receiver: sender, senderTag: hash })).toBeUndefined()
+    expect(() => callbackOutput({ calls: [trace, trace] }, { receiver, senderTag: hash })).toThrow(
+      'twice',
+    )
+  })
+
+  it('requires the named error, not an empty revert or a callback that never ran', async () => {
+    const options = { hash, endpoint: receiver, senderTag: hash }
+    await requireEndpointRefusal(client, { ...options, error: 'AlreadySettled' })
+    await expect(
+      requireEndpointRefusal(client, { ...options, error: 'InvalidRoute' }),
+    ).rejects.toThrow(refused)
+    await expect(
+      requireEndpointRefusal(client, { ...options, senderTag: other, error: 'AlreadySettled' }),
+    ).rejects.toThrow('got 0x')
+    await expect(
+      requireEndpointRefusal(client, { ...options, endpoint: sender, error: 'AlreadySettled' }),
+    ).rejects.toThrow('no callback')
+  })
+})
+
+describe('bounceReserve', () => {
+  it('prices the bounce at a base fee above the latest block, not an eth_call at zero', async () => {
+    const client = (gas: bigint, baseFeePerGas: bigint) => ({
+      readContract: async () => gas,
+      getBlock: async () => ({ baseFeePerGas }),
+    })
+    expect(await bounceReserve(client(500_000n, 600_000_000n), portal)).toBe(3_000n)
+    expect(await bounceReserve(client(1n, 1n), portal)).toBe(1n)
+    expect(await bounceReserve(client(0n, 600_000_000n), portal)).toBe(0n)
+  })
+})
+
 describe('processedCallbackBounce', () => {
   const payload = parseAbiParameters('(address token, address to, uint128 amount)')
   const value = { token, to: '0x0000000000000000000000000000000000000008' as Address, amount: 100n }
@@ -214,6 +272,22 @@ describe('processedCallbackBounce', () => {
     expect(() => processedCallbackBounce({ ...options, recipient: sender })).toThrow(
       'different recipient',
     )
+  })
+  it('matches the indexed T15 bounce nonce against the authenticated payload', () => {
+    const processed = (fallbackNonce: bigint) =>
+      processedCallbackBounce({
+        ...options,
+        logs: [
+          event([indexedBounce], 'WithdrawalBounceBackProcessed', Addresses.zoneInbox, {
+            zoneFallbackRecipient: recipient,
+            token,
+            amount: 100n,
+            fallbackNonce,
+          }),
+        ],
+      })
+    expect(processed(8n)).toBe(true)
+    expect(() => processed(9n)).toThrow('different recipient')
   })
   it('keeps dynamic deposit offsets when a regular deposit precedes the callback bounce', () => {
     const regular = parseAbiParameters(

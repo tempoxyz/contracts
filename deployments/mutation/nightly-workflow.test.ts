@@ -81,7 +81,7 @@ describe('nightly workflow', () => {
     test('runs the spend scope on Tempo hardfork', () => {
       const run = step('Test under the audit profile', { SCOPE: 'spend', SEED: '7' }, { forge })
       expect(run.stdout).toContain(
-        'forge test --fuzz-seed 7 --hardfork tempo:T8 --match-path test/spend/** --no-match-path test/earn/**',
+        'forge test --fuzz-seed 7 --hardfork tempo:T8 --match-path {test/spend/**,test/endpoints/**} --no-match-path test/earn/**',
       )
     })
   })

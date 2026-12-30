@@ -43,12 +43,17 @@ export type Operator = (typeof operators)[number]
 export type Suite = { path: string; profile: 'default' | 'spend' }
 /**
  * The tests that can kill a mutant of each domain: its own, then those of the domains that import
- * it (spend imports Zone and Earn, Zone imports Earn).
+ * it (spend imports Zone and Earn, Zone and the endpoints import Earn, spend's rails import the endpoints).
  */
 export const suites: Record<string, readonly Suite[]> = {
   earn: [
     { path: 'test/earn/**', profile: 'default' },
     { path: 'test/zone/**', profile: 'default' },
+    { path: 'test/endpoints/**', profile: 'spend' },
+    { path: 'test/spend/**', profile: 'spend' },
+  ],
+  endpoints: [
+    { path: 'test/endpoints/**', profile: 'spend' },
     { path: 'test/spend/**', profile: 'spend' },
   ],
   spend: [{ path: 'test/spend/**', profile: 'spend' }],

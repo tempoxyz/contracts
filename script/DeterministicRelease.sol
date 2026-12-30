@@ -7,7 +7,8 @@ import { Script } from "forge-std/Script.sol";
 ///         through the CREATE2 deployer (forge-std's `CREATE2_FACTORY`, present on every Tempo
 ///         network) with one fixed salt, so identical creation code lands at the same address on every
 ///         network and a contract that already exists is reused instead of created again.
-/// @dev Release contracts are ownerless, so anyone creating one first at its address only pays its fee.
+/// @dev A release contract is ownerless or names its operator in its creation code, so anyone creating one
+///      first at its address only pays its fee.
 ///      Deployments tooling predicts the same addresses (`releaseSalt` in
 ///      deployments/core/release.ts).
 abstract contract DeterministicRelease is Script {

@@ -89,7 +89,7 @@ jobs:
           set -euo pipefail
           args=()
           if [[ "$SCOPE" == spend ]]; then
-            args=(--hardfork tempo:T8 --match-path 'test/spend/**' --no-match-path 'test/earn/**')
+            args=(--hardfork tempo:T8 --match-path '{test/spend/**,test/endpoints/**}' --no-match-path 'test/earn/**')
           fi
           echo "Reproduce with: FOUNDRY_PROFILE=audit forge test --fuzz-seed $SEED ${args[*]}" | tee -a "$GITHUB_STEP_SUMMARY"
           forge test --fuzz-seed "$SEED" "${args[@]}"

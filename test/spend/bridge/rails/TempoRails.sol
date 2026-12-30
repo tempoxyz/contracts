@@ -190,7 +190,7 @@ abstract contract TempoAccessKeyRail is TempoRailBase {
 abstract contract TempoPrivateRail is TempoRailBase {
     uint64 internal constant CALLBACK_GAS = 3_000_000;
 
-    ZoneRouter internal zoneRouter;
+    address internal gateway;
 
     function _closedLoop() internal pure virtual returns (bool);
 
@@ -198,7 +198,7 @@ abstract contract TempoPrivateRail is TempoRailBase {
         return "tempo.ts-private (zone)";
     }
 
-    function _railCaps() internal view override returns (RailCaps memory caps) {
+    function _railCaps() internal view virtual override returns (RailCaps memory caps) {
         caps.earn = _funding() == Funding.Earn;
         caps.privateBalances = true;
         caps.boundedShareCost = true;
@@ -208,6 +208,13 @@ abstract contract TempoPrivateRail is TempoRailBase {
 
     function _railSetUp() internal override {
         _deployZone(_closedLoop());
+        gateway = _deployGateway();
+        _zoneRegisterGateway(gateway);
+        _zoneAllowAccount(programRefundRecipient);
+        _zoneAllowAccount(programWallet);
+    }
+
+    function _deployGateway() internal virtual returns (address) {
         // Through the program's router factory (TempoEnv), from its artifact: inlining its creation code would
         // bloat every matrix suite, and puts the private ones at a size solc's via-IR assembler fails on.
         ZoneRouter.Mode memory mode;
@@ -215,12 +222,9 @@ abstract contract TempoPrivateRail is TempoRailBase {
         mode.enabledOps = uint8(1 << 2);
         mode.spenders = new address[](1);
         mode.spenders[0] = address(program);
-        zoneRouter = ZoneRouter(routerFactory.deploy(mode));
-        vm.label(address(zoneRouter), "ZoneRouter");
-        _zoneRegisterGateway(address(zoneRouter));
-        _zoneAllowAccount(programRefundRecipient);
-        // Refunds: the program wallet deposits into the Zone itself, as an admitted account.
-        _zoneAllowAccount(programWallet);
+        address router = routerFactory.deploy(mode);
+        vm.label(router, "ZoneRouter");
+        return router;
     }
 
     function _inputToken() internal view returns (address) {
@@ -255,8 +259,17 @@ abstract contract TempoPrivateRail is TempoRailBase {
         bool earn = _funding() == Funding.Earn;
         uint256 maxShares = earn ? _quoteShares(amount) : 0;
         uint256 input = (earn ? maxShares : amount) + change;
+        return _requestPrivateSpend(user, _inputToken(), input, _callback(user, amount, actionId, maxShares));
+    }
+
+    function _callback(address user, uint256 amount, bytes32 actionId, uint256 maxShares)
+        internal
+        virtual
+        returns (bytes memory)
+    {
+        bool earn = _funding() == Funding.Earn;
         CardSpend memory spend = _spend(amount, actionId, earn ? amount : 0, maxShares);
-        bytes memory callbackData = abi.encode(
+        return abi.encode(
             ZoneRouter.SpendData({
                 op: ZoneRouter.Op.Spend,
                 spender: address(program),
@@ -265,7 +278,6 @@ abstract contract TempoPrivateRail is TempoRailBase {
                 zoneReturn: _zoneReturnTo(user)
             })
         );
-        return _requestPrivateSpend(user, _inputToken(), input, callbackData);
     }
 
     function _requestPrivateSpend(address user, address inputToken, uint256 input, bytes memory callbackData)
@@ -276,13 +288,16 @@ abstract contract TempoPrivateRail is TempoRailBase {
         (bool accepted, bytes memory reason) = _execAsAccessKeyWithError(user, calls);
         lastPullError = reason;
         if (!accepted) return PullOutcome.Rejected;
+        _afterRequest(input, callbackData);
         // Bridge approves the card once the Zone accepted the request; Tempo settles next batch.
         _zoneSettle();
         lastPullError = lastCallbackErrors[0];
         return lastCallbackResults[0] ? PullOutcome.Settled : PullOutcome.FailedAfterApproval;
     }
 
-    function _railDeclineError(Decline reason) internal pure override returns (bytes4) {
+    function _afterRequest(uint256, bytes memory) internal virtual { }
+
+    function _railDeclineError(Decline reason) internal pure virtual override returns (bytes4) {
         if (reason == Decline.InsufficientFunds) return ITIP20.InsufficientBalance.selector;
         return _tempoDeclineError(reason);
     }
@@ -318,7 +333,7 @@ abstract contract TempoPrivateRail is TempoRailBase {
             0,
             abi.encodeCall(
                 IZoneOutbox.requestWithdrawal,
-                (inputToken, address(zoneRouter), uint128(input), bytes32(0), CALLBACK_GAS, user, callbackData, "")
+                (inputToken, gateway, uint128(input), bytes32(0), CALLBACK_GAS, user, callbackData, "")
             )
         );
     }
@@ -326,8 +341,12 @@ abstract contract TempoPrivateRail is TempoRailBase {
     /// @notice Change a pull carries whenever something comes back: on a closed-loop Zone, which
     ///         requires every callback to deposit back, and on every Earn spend, which returns its
     ///         unused shares. It covers the portal's deposit and bounce-back fees plus one unit.
-    function _returnChange() internal view returns (uint256) {
+    function _returnChange() internal view virtual returns (uint256) {
         if (!zoneClosedLoop && _funding() != Funding.Earn) return 0;
+        return _changeReserve();
+    }
+
+    function _changeReserve() internal view returns (uint256) {
         return uint256(portal.calculateDepositFee()) + portal.calculateBouncebackFee() + 1;
     }
 

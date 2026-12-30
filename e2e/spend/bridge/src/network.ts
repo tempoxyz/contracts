@@ -23,10 +23,16 @@ export async function startL1(zoneFactoryOwner: Address) {
 
 export type L1 = Awaited<ReturnType<typeof startL1>>
 
-export async function startZone(options: { l1: L1; initialToken: Address; privateKey: Hex }) {
+export async function startZone(options: {
+  l1: L1
+  initialToken: Address
+  privateKey: Hex
+  /** Distinguishes the container of another Zone on the same L1. */
+  suffix?: string
+}) {
   const zone = await Localnet.startZone({
     client: options.l1.client,
-    containers,
+    containers: options.suffix ? { name: `${containers.name}.${options.suffix}` } : containers,
     initialToken: options.initialToken,
     l1Port: options.l1.port,
     privateKey: options.privateKey,

@@ -319,6 +319,9 @@ for a stablecoin spend and 0.55M for an Earn spend, 4 per batch each. While the 
 the same vault it clears the clone's vault approval, about 250k more, so request 0.8M for Earn then
 (3 per batch). A settlement wallet with no balance needs about 250k more.
 
+A payment through the shared [card endpoint](../../endpoints/design.md#callback-gas) uses about 0.94 to
+2.15M, because an endpoint cannot be prepared this way. Request the limits listed there.
+
 A public spend from stablecoin, approving the program, spending and clearing the approval in one
 transaction, used 135,854 gas on a local L1 signed by the cardholder's own key and 153,007 signed by an
 access key (`e2e/spend/bridge`), about 34k more than the same batch calling the clone directly,
@@ -328,7 +331,8 @@ since the program pulls the stablecoin before the clone pays it out.
 
 An audit of a Bridge program covers `SpenderTempoSpend` (the "TS" handler, with the vendored
 `SpenderBase`, `ISpenderHandler` and `IFactory` it compiles in), `BridgeProvider`, `CardSpender`,
-`CardFactory`, `ZoneRouter` and `ZoneRouterFactory`. The [audits page](../../audits.md#coverage)
+`CardFactory`, `ZoneRouter` and `ZoneRouterFactory`. A program paid through the shared endpoint needs
+`BridgeCardEndpoint` too, with the `ZoneEndpoint` it compiles in. The [audits page](../../audits.md#coverage)
 owns each contract's audit status. Out of scope are the rest of Bridge's
 vendored contracts and the Zones contracts, at the commits in
 [`VENDORED.md`](../../../vendor/VENDORED.md), Tempo Earn ([`src/earn/`](../../../src/earn/)), and tests,

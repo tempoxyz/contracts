@@ -264,7 +264,7 @@ describe('deploy record', () => {
       )
       edit(
         networks[1]!,
-        /(mainnet: \{[\s\S]*? {4}tempoSpend: )null/,
+        /(mainnet: \{[\s\S]*? {4}zoneCardEndpoint: )null/,
         `$1getAddress('${'0x'.padEnd(42, 'b')}')`,
       )
       for (const [index, dir] of networks.entries())
@@ -272,7 +272,7 @@ describe('deploy record', () => {
       for (const index of [0, 1]) apply(record, join(root, `changes-${index}.patch`))
       const recorded = readFileSync(join(record, 'deployments/core/releases.ts'), 'utf8')
       expect(recorded).toContain(`earn: getAddress('${'0x'.padEnd(42, 'a')}')`)
-      expect(recorded).toContain(`tempoSpend: getAddress('${'0x'.padEnd(42, 'b')}')`)
+      expect(recorded).toContain(`zoneCardEndpoint: getAddress('${'0x'.padEnd(42, 'b')}')`)
     })
   })
 
