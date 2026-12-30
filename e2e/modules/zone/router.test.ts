@@ -11,6 +11,7 @@ const earnVault: Address = '0x0000000000000000000000000000000000000005'
 const portal: Address = '0x0000000000000000000000000000000000000006'
 const pool: Address = '0x0000000000000000000000000000000000000007'
 const oracle: Address = '0x0000000000000000000000000000000000000008'
+const endpoint: Address = '0x0000000000000000000000000000000000000009'
 
 const temporaryAllowances = [
   ['vault asset to EarnVault', asset, earnVault],
@@ -152,6 +153,25 @@ describe('routerIntegrity', () => {
     },
   )
 
+  it.each(temporaryAllowances)(
+    'accepts the shared endpoint standing unit: %s',
+    async (_label, token, spender) => {
+      const { context, allowances } = routerFixture()
+      context.deployment.endpoints = { address: endpoint } as E2eStack['endpoints']
+      allowances.set(allowanceKey(token, spender, endpoint), 1n)
+      await expect(routerIntegrity(context)).resolves.toBeDefined()
+    },
+  )
+
+  it.each([2n, maxUint256])('rejects any other shared endpoint allowance: %s', async (amount) => {
+    const { context, allowances } = routerFixture()
+    context.deployment.endpoints = { address: endpoint } as E2eStack['endpoints']
+    allowances.set(allowanceKey(asset, earnVault, endpoint), amount)
+    await expect(routerIntegrity(context)).rejects.toThrow(
+      'EarnRouter retains an allowance at rest: vault asset to EarnVault',
+    )
+  })
+
   it('uses the vault asset as the private balance for same-asset routes', async () => {
     const { context, allowanceReads } = routerFixture({ sameAsset: true })
     const snapshot = await routerIntegrity(context)
@@ -184,8 +204,9 @@ describe('routerIntegrity', () => {
   })
 })
 
-function allowanceKey(token: Address, spender: Address) {
-  return `${getAddress(token)}:${getAddress(spender)}`
+function allowanceKey(token: Address, spender: Address, owner: Address = router) {
+  const key = `${getAddress(token)}:${getAddress(spender)}`
+  return owner === router ? key : `${getAddress(owner)}:${key}`
 }
 
 /** Deterministic contract reads only; no RPC connection, signing, or transaction submission. */
@@ -236,15 +257,18 @@ function routerFixture(options: { sameAsset?: boolean } = {}) {
         case 'latestPrice':
           return [1_000_000n, 1000n]
         case 'balanceOf': {
+          // The shared endpoint must hold nothing at rest.
+          if (call.args?.[0] === endpoint) return 0n
           if (call.args?.[0] !== router) throw new Error('Unexpected balance owner')
           const balance = balances.get(getAddress(call.address))
           if (balance === undefined) throw new Error('Unexpected balance token')
           return balance
         }
         case 'allowance': {
-          if (call.args?.[0] !== router) throw new Error('Unexpected allowance owner')
-          const key = allowanceKey(call.address, call.args[1] as Address)
-          allowanceReads.push(key)
+          const owner = call.args?.[0] as Address
+          if (owner !== router && owner !== endpoint) throw new Error('Unexpected allowance owner')
+          const key = allowanceKey(call.address, call.args?.[1] as Address, owner)
+          if (owner === router) allowanceReads.push(key)
           return allowances.get(key) ?? 0n
         }
         default:

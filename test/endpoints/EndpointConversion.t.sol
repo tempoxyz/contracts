@@ -127,8 +127,8 @@ contract EndpointConversionTest is DirectPoolFixture {
             bound(yieldBps, 0, 2_000),
             bound(feeBps, 0, 2_000)
         );
-        assertEq(usd.allowance(address(earn), address(pool)), 0);
-        assertEq(unit.allowance(address(earn), address(pool)), 0);
+        assertLe(usd.allowance(address(earn), address(pool)), 1);
+        assertLe(unit.allowance(address(earn), address(pool)), 1);
     }
 
     function _pool() private returns (IPropAMMVenue pool) {
@@ -151,8 +151,8 @@ contract EndpointConversionTest is DirectPoolFixture {
         assertEq(first.net(), assets - FEE);
         assertEq(unit.balanceOf(address(first)), 100e6 - AMOUNT + assets - FEE);
         assertEq(usd.balanceOf(address(earn)), 0);
-        assertEq(usd.allowance(address(earn), address(pool)), 0);
-        assertEq(unit.allowance(address(earn), address(pool)), 0);
+        assertLe(usd.allowance(address(earn), address(pool)), 1);
+        assertLe(unit.allowance(address(earn), address(pool)), 1);
     }
 
     function test_earnEventsReportBothSidesOfEachRoute() public {
@@ -205,23 +205,24 @@ contract EndpointConversionTest is DirectPoolFixture {
         private
     {
         bytes memory query = abi.encodeCall(ITIP20.allowance, (endpoint, approved));
-        vm.mockCall(token, query, abi.encode(uint256(1)));
+        // One unit stays standing, so a second one left over means the spender did not take its amount.
+        vm.mockCall(token, query, abi.encode(uint256(2)));
         _expectReceiverError(endpoint, input, AMOUNT, _data(ins), ZoneEndpoint.UnexpectedAllowance.selector);
-        vm.mockCall(token, query, abi.encode(uint256(0)));
+        vm.mockCall(token, query, abi.encode(uint256(1)));
     }
 
     function test_convertedCardPaysCashAndReturnsShares() public {
         IPropAMMVenue pool = _pool();
         Instruction memory ins = _instruction(_convertedProgram(pool, 0), PAYMENT);
         uint256 cost = earnVault.previewWithdraw(PAYMENT);
-        vm.expectCall(address(earnShare), abi.encodeCall(ITIP20.approve, (address(earnVault), 0)), 0);
+        vm.expectCall(address(earnShare), abi.encodeCall(ITIP20.approve, (address(earnVault), 1)), 0);
         _deliver(first, address(cards), address(earnShare), AMOUNT, ins);
         assertEq(unit.balanceOf(settlement), PAYMENT);
         assertEq(usd.balanceOf(settlement), 0);
         assertEq(first.net(), AMOUNT - cost - FEE);
-        assertEq(unit.allowance(address(cards), spender), 0);
-        assertEq(usd.allowance(address(cards), address(pool)), 0);
-        assertEq(earnShare.allowance(address(cards), address(earnVault)), 0);
+        assertLe(unit.allowance(address(cards), spender), 1);
+        assertLe(usd.allowance(address(cards), address(pool)), 1);
+        assertLe(earnShare.allowance(address(cards), address(earnVault)), 1);
         assertEq(
             usd.balanceOf(address(cards)) + unit.balanceOf(address(cards)) + earnShare.balanceOf(address(cards)), 0
         );
@@ -233,7 +234,7 @@ contract EndpointConversionTest is DirectPoolFixture {
         vm.mockCall(address(earnVault), abi.encodeCall(earnVault.previewWithdraw, (PAYMENT)), abi.encode(cost + 1));
         _deliver(first, address(cards), address(earnShare), AMOUNT, ins);
         assertEq(first.net(), AMOUNT - cost - FEE);
-        assertEq(earnShare.allowance(address(cards), address(earnVault)), 0);
+        assertLe(earnShare.allowance(address(cards), address(earnVault)), 1);
     }
 
     function test_convertedPaymentCannotLeaveASurplusInTheOtherCurrency() public {

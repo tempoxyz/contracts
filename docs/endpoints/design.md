@@ -147,47 +147,56 @@ endpoint's `Settled` with the expected route ID and reference, together with the
 ### Callback gas
 
 Request `gasLimit` for the flow. A callback that runs out of gas bounces after the card was approved,
-and the withdrawal fee is charged on the gas requested. Gas used on the local T15 chain, and a limit
-with margin:
+and the withdrawal fee is charged on the gas requested. Gas used by a repeat callback on
+[seeded](#after-the-script) endpoints in the T15 benchmark
+([EndpointTip20Gas](../../test/spend/gas/EndpointTip20Gas.t.sol)), and a limit with margin:
 
-| Flow                       | Used         | Request | Fit in a 10M batch |
-| -------------------------- | ------------ | ------- | ------------------ |
-| Card, stablecoin           | 0.94 – 1.20M | 1.5M    | 2                  |
-| Card, from Earn            | 1.31 – 1.58M | 2.1M    | 2                  |
-| Card, from Earn converted  | 2.16M        | 2.9M    | 2                  |
-| Earn deposit, converted    | 2.08M        | 2.8M    | 2                  |
-| Earn redemption, converted | 1.82M        | 2.4M    | 2                  |
+| Flow                       | Used  | Request | Fit in a 10M batch |
+| -------------------------- | ----- | ------- | ------------------ |
+| Card, stablecoin           | 0.47M | 1.0M    | 3                  |
+| Card, from Earn            | 0.85M | 1.4M    | 3                  |
+| Card, from Earn converted  | 0.68M | 1.2M    | 3                  |
+| Earn deposit, converted    | 0.84M | 1.4M    | 3                  |
+| Earn redemption, converted | 0.58M | 1.1M    | 3                  |
 
 The last column follows the [batch packing](../spend/bridge/design.md#callback-gas) of the Zone
 sequencer: 0.5M per transaction, then 1.75M plus the requested gas per callback. Above 3M only one
 callback fits, so requesting the outbox's maximum delays every withdrawal behind it. Without
-conversion both Earn flows use about 0.6M less.
+conversion both Earn flows use about 0.08M less.
 
-Each request leaves room for a deposit-queue checkpoint (TIP-1171). The Portal writes one every 230
-entries, so any return can be the one that pays for it: about 260k when the Portal has no storage
-credits. This is why the stablecoin card requests 1.5M, although 1.4M would fit three in a batch. The
-first entry after the Portal upgrade that adds checkpoints creates up to three slots, which these
+Each request leaves room for a deposit-queue checkpoint (TIP-1171) and for one balance slot created
+again. The Portal writes a checkpoint every 230 entries, so any return can be the one that pays for it:
+about 260k when the Portal has no storage credits. A slot costs about 250k: a settlement account that
+holds none of the payment token, or an endpoint whose seed a dependency took. The first entry after the Portal upgrade that adds checkpoints creates up to three slots, which these
 limits do not cover, so make that entry an ordinary deposit, not an endpoint callback.
 
-These figures are several times a [prepared router's](../spend/bridge/deploy.md#6-prepare-the-program-for-low-callback-gas)
-and cannot be prepared down: each callback writes a new reference slot and creates its balance and
-allowance slots again, and the closed receive policy refuses the seed units a router keeps. The
-settlement account must already hold the payment token, or its first payment creates that balance
-too (about 250k). Vault and pool gas varies by venue: measure each route on its own vault before
+A seeded callback keeps its balance slots and its standing allowance units, and creates only its
+reference slot (about 250k), so these figures stay about 0.3M above a
+[prepared router's](../spend/bridge/deploy.md#6-prepare-the-program-for-low-callback-gas). An
+unseeded endpoint creates each balance slot it empties again on every callback, about 250k each:
+roughly 0.5M more for a converted Earn flow. Vault and pool gas varies by venue: measure each route on its own vault before
 launch, and again after an upgrade.
+
+Seeding creates no allowance. The first callback that approves a new token and spender pair creates
+that pair's standing unit, about 250k each, and every callback approves its output to the Portal. A
+first converted card payment can create four (share to vault, asset to pool, token to clone, output to
+Portal) and a first converted Earn flow three. **Request 1.0M more for the first callback on each new
+route**, for example the small test payment, then use the limits above.
 
 ## Delivery and trust
 
 [ZoneEndpoint](../../src/endpoints/ZoneEndpoint.sol) authenticates the Messenger, Factory
 registration, current identity enforcement, nonzero disclosed org and input token. It consumes the
-reference, approves at most the amount quoted, clears any remainder and checks balance changes. Only
-the Messenger is admitted at rest; the receive policy opens only while the product runs, and exact
-balance checks decide what counts. An existing balance cannot stand in for the output. The operator
+reference, approves the amount quoted plus one standing unit, cuts any remainder back to that unit and
+checks balance changes. Only the Messenger is admitted at rest, apart from a one-unit `seed` of a token
+the endpoint holds none of; the receive policy opens only while the product runs, and exact balance
+checks decide what counts. An existing balance cannot stand in for the output. The operator
 controls new routes and availability, not a sweep or an update to an existing ID. Trust the approved
 dependencies and their administrators, who can replace an engine, oracle, handler or implementation under
 a live route. Each callback checks exact balances in the route's tokens, the program's clone and its
 authorizations, not the code behind them or the vault's and pool's own reports. Vault, pool, clone and Portal calls can pull only what was
-approved. Approve those implementations and their upgrade governance for the entire shared address,
+approved. Outside its own call a dependency can take only its standing unit: a seed, or a unit in
+flight, which fails that callback's balance checks. Approve those implementations and their upgrade governance for the entire shared address,
 not just for the org requesting a route.
 
 **Accepted risk: the return recipient is not authenticated.** L1 sees the org, instruction,
@@ -393,22 +402,29 @@ its own `outputPath`.
    `verify` passes only for the block it reads, and does not repeat `plan`'s readbacks of the
    [admissions](#admissions).
 
-3. **Recovery.** Confirm the recovery account can call `claimRefund(token)` on the Portal for each
+3. **Seed.** Call `seed(token)` on each endpoint for every token its routes move: each route's input and
+   output, the pool's other token for a converted route, and the vault's asset for a card route funded from
+   Earn. Anyone can do it, once per token while the endpoint holds none, after approving the endpoint for one
+   unit; the unit stays for good. The [callback gas](#callback-gas) limits assume it. Check that
+   `balanceOf(endpoint)` is 1 for each.
+4. **Recovery.** Confirm the recovery account can call `claimRefund(token)` on the Portal for each
    output token, and who reconciles `refunds(token, recovery)` to holders. Registration does not check
    this. A vault, engine, program clone or the other endpoint can never make that call.
-4. **Program acceptance, off chain.** Bridge confirms that it accepts the card endpoint's address as
+5. **Program acceptance, off chain.** Bridge confirms that it accepts the card endpoint's address as
    the program's payer, with the payment currency and reporting of each route. No contract records
    this: `publicCall` takes any payer, so a payment that settles on chain does not prove that Bridge
    credits it. Keep the confirmation with the deployment record.
-5. **Try each route.** Run one small Earn deposit, redemption and card payment per route. Reconcile
+6. **Try each route.** Run one small Earn deposit, redemption and card payment per route. Reconcile
    each by `Settled` as in [Settlement and cutover](#settlement-and-cutover), confirm the private
    credit, and have Bridge confirm that it credited the card payment.
 
 ### Adding a later route
 
 A later route on the same endpoints follows the same order: its prerequisites and admissions, `plan`,
-the multisig's registration, `verify`, then a small payment. Do not use `run`, which deploys a
-new pair.
+the multisig's registration, `verify`, [seed](#after-the-script) each token the endpoints do not
+hold yet, then a small payment with the [first-callback](#callback-gas) margin. `verify` does not
+read seeds, so check `balanceOf(endpoint)` is 1 for each token before routing traffic. Do not use
+`run`, which deploys a new pair.
 
 Run [`plan`](#plan-the-routes) first, with an input that lists only the routes to add and the existing
 endpoints. A route still registered under the same ID reverts, so leave those out. One that was unregistered

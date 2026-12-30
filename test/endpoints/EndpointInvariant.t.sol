@@ -156,6 +156,27 @@ contract EndpointHandler is Test {
         if (token.balanceOf(endpoint) != donated[endpoint][address(token)]) _fail("accepted a direct transfer");
     }
 
+    /// @dev Anyone may seed one unit of a token an endpoint holds none of. It neither funds nor blocks a delivery.
+    function seed(uint256 seed_) external {
+        (address endpoint, ITIP20Token token) = _target(seed_);
+        if (token == w.share) {
+            vm.prank(address(w.portals[0]));
+            token.transfer(address(this), 1);
+            escrow[address(w.portals[0])][address(token)] -= 1;
+        } else {
+            token.mint(address(this), 1);
+        }
+        token.approve(endpoint, 1);
+        bool empty = token.balanceOf(endpoint) == 0;
+        try IZoneEndpoint(endpoint).seed(address(token)) {
+            if (!empty) _fail("seeded a token it already held");
+            donated[endpoint][address(token)] += 1;
+        } catch {
+            if (empty) _fail("refused a seed");
+            token.approve(endpoint, 0);
+        }
+    }
+
     /// @dev Balances that did get in, as through the Messenger, must neither fund nor block a later delivery.
     function strand(uint256 seed, uint256 amount) external {
         (address endpoint, ITIP20Token token) = _target(seed);
@@ -377,7 +398,7 @@ contract EndpointInvariantTest is DirectPoolFixture {
         cards.transferOperator(address(handler));
         handler.start();
 
-        bytes4[] memory selectors = new bytes4[](10);
+        bytes4[] memory selectors = new bytes4[](11);
         // Four calls in ten are deliveries.
         for (uint256 i; i < 4; ++i) {
             selectors[i] = EndpointHandler.deliver.selector;
@@ -388,6 +409,7 @@ contract EndpointInvariantTest is DirectPoolFixture {
         selectors[7] = EndpointHandler.setFees.selector;
         selectors[8] = EndpointHandler.activateReturns.selector;
         selectors[9] = EndpointHandler.accrue.selector;
+        selectors[10] = EndpointHandler.seed.selector;
         targetContract(address(handler));
         targetSelector(FuzzSelector({ addr: address(handler), selectors: selectors }));
     }
@@ -397,7 +419,9 @@ contract EndpointInvariantTest is DirectPoolFixture {
         assertEq(handler.fault(), "");
     }
 
-    function invariant_endpointsKeepNoBalanceOrAllowance() public view {
+    /// @dev An endpoint holds only what the Messenger stranded and the seeds, and at most one standing unit of
+    ///      allowance per spender.
+    function invariant_endpointsKeepOnlyWhatWasSentAndStandingUnits() public view {
         address[2] memory endpoints = handler.endpoints();
         ITIP20Token[3] memory tokens = handler.tokens();
         address[5] memory spenders = [address(earnVault), address(pool), spender, address(first), address(second)];
@@ -405,7 +429,7 @@ contract EndpointInvariantTest is DirectPoolFixture {
             for (uint256 t; t < tokens.length; ++t) {
                 assertEq(tokens[t].balanceOf(endpoints[e]), handler.donated(endpoints[e], address(tokens[t])));
                 for (uint256 s; s < spenders.length; ++s) {
-                    assertEq(tokens[t].allowance(endpoints[e], spenders[s]), 0);
+                    assertLe(tokens[t].allowance(endpoints[e], spenders[s]), 1);
                 }
             }
         }
@@ -447,6 +471,7 @@ contract EndpointInvariantTest is DirectPoolFixture {
             if (i % 30 == 0) handler.strand(seed[0], seed[1]);
             if (i % 20 == 0) handler.donate(seed[0], seed[1]);
             if (i % 60 == 0) handler.accrue(seed[0]);
+            if (i % 15 == 0) handler.seed(seed[0]);
             if (i > 200 && i % 25 == 0) handler.activateReturns(seed[0]);
         }
         for (uint256 kind; kind < 7; ++kind) {
@@ -456,7 +481,7 @@ contract EndpointInvariantTest is DirectPoolFixture {
         assertGt(handler.reused(), 0);
         assertGt(handler.returnedToSender(), 0);
         invariant_deliveriesMatchTheModel();
-        invariant_endpointsKeepNoBalanceOrAllowance();
+        invariant_endpointsKeepOnlyWhatWasSentAndStandingUnits();
         invariant_paymentsAndEscrowMatchTheReceipts();
         invariant_onlyTheMessengerIsAdmittedAtRest();
     }
