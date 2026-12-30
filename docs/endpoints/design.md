@@ -178,9 +178,10 @@ roughly 0.5M more for a converted Earn flow. Vault and pool gas varies by venue:
 launch, and again after an upgrade.
 
 Seeding creates no allowance. The first callback that approves a new token and spender pair creates
-that pair's standing unit, about 250k, and a converted flow can create two. **Request 0.5M more for
-the first callback on each new route, program or vault**, for example a small test payment, then use
-the limits above.
+that pair's standing unit, about 250k each, and every callback approves its output to the Portal. A
+first converted card payment can create four (share to vault, asset to pool, token to clone, output to
+Portal) and a first converted Earn flow three. **Request 1.0M more for the first callback on each new
+route**, for example the small test payment, then use the limits above.
 
 ## Delivery and trust
 
@@ -420,8 +421,10 @@ its own `outputPath`.
 ### Adding a later route
 
 A later route on the same endpoints follows the same order: its prerequisites and admissions, `plan`,
-the multisig's registration, `verify`, then a small payment. Do not use `run`, which deploys a
-new pair.
+the multisig's registration, `verify`, [seed](#after-the-script) each token the endpoints do not
+hold yet, then a small payment with the [first-callback](#callback-gas) margin. `verify` does not
+read seeds, so check `balanceOf(endpoint)` is 1 for each token before routing traffic. Do not use
+`run`, which deploys a new pair.
 
 Run [`plan`](#plan-the-routes) first, with an input that lists only the routes to add and the existing
 endpoints. A route still registered under the same ID reverts, so leave those out. One that was unregistered
