@@ -183,6 +183,7 @@ contract BridgeCardEndpoint is ZoneEndpoint {
         private
     {
         _approve(share, address(p.vault), cost);
+        // A debit below the quote leaves more than the standing unit, which this cuts back to it.
         if (p.vault.withdrawExact(i.payment, address(this), cost) < cost) _approve(share, address(p.vault), 0);
         _spent(share, address(p.vault));
         _swap(p.pool, p.asset, i.payment, i.route, i.ref);

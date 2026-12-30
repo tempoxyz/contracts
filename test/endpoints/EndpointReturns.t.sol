@@ -159,7 +159,7 @@ contract EndpointReturnsTest is DirectPoolFixture, IExactInputMarket {
         assertGt(first.net(), 0);
         assertTrue(earn.isSettled(entry, REF));
         assertEq(earnShare.balanceOf(address(earn)), 0);
-        assertEq(earnShare.allowance(address(earn), address(first)), 0);
+        assertLe(earnShare.allowance(address(earn), address(first)), 1);
     }
 
     function test_cardChangeUsesTheActivatedPortal() public {
@@ -169,7 +169,7 @@ contract EndpointReturnsTest is DirectPoolFixture, IExactInputMarket {
         assertTrue(first.returned());
         assertEq(usd.balanceOf(settlement), PAYMENT);
         assertEq(first.net(), AMOUNT - PAYMENT - FEE);
-        assertEq(usd.allowance(address(cards), address(first)), 0);
+        assertLe(usd.allowance(address(cards), address(first)), 1);
     }
 
     function test_onlyARegisteredPortalWithTheExactErrorActivates() public {

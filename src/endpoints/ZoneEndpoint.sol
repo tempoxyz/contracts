@@ -57,6 +57,7 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
     error IncorrectAmount();
     error UnexpectedAllowance();
     error ReturnsUnavailable();
+    error InvalidSeed();
 
     constructor(address operator_) {
         if (operator_ == address(0)) revert Unauthorized();
@@ -160,6 +161,14 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         emit ReturnsActivated(portal);
     }
 
+    /// @inheritdoc IZoneEndpoint
+    function seed(address token) external nonReentrant {
+        if (!StdPrecompiles.TIP20_FACTORY.isTIP20(token) || _balance(token) != 0) revert InvalidSeed();
+        StdPrecompiles.TIP403_REGISTRY.setReceivePolicy(1, 1, address(0));
+        if (!ITIP20(token).transferFrom(msg.sender, address(this), 1) || _balance(token) != 1) revert InvalidSeed();
+        _close();
+    }
+
     /// @inheritdoc IWithdrawalReceiver
     function onWithdrawalReceived(
         uint32 zoneId,
@@ -246,12 +255,16 @@ abstract contract ZoneEndpoint is IZoneEndpoint {
         return ITIP20(token).balanceOf(address(this));
     }
 
+    /// @dev Approves amount and one standing unit, which keeps the allowance slot live: refilling it costs far
+    ///      less than creating it again (about 250k). The unit is all a dependency can take outside its own call,
+    ///      and a callback it takes it from fails the balance checks.
     function _approve(address token, address spender, uint256 amount) internal {
-        if (!ITIP20(token).approve(spender, amount)) revert UnexpectedAllowance();
+        if (!ITIP20(token).approve(spender, amount + 1)) revert UnexpectedAllowance();
     }
 
+    /// @dev The spender took everything approved but the standing unit.
     function _spent(address token, address spender) internal view {
-        if (ITIP20(token).allowance(address(this), spender) != 0) revert UnexpectedAllowance();
+        if (ITIP20(token).allowance(address(this), spender) != 1) revert UnexpectedAllowance();
     }
 
     function _scope(bytes32 id) internal view virtual returns (bytes32) {

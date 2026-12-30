@@ -386,7 +386,7 @@ abstract contract EndpointFixture is TempoEnv {
         for (uint256 i; i < tokens.length; ++i) {
             assertEq(tokens[i].balanceOf(endpoint), 0);
             for (uint256 j; j < spenders.length; ++j) {
-                assertEq(tokens[i].allowance(endpoint, spenders[j]), 0);
+                assertLe(tokens[i].allowance(endpoint, spenders[j]), 1);
             }
         }
     }

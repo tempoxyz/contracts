@@ -89,4 +89,7 @@ interface IZoneEndpoint is IWithdrawalReceiver {
     function acceptOperator() external;
     /// @notice The operator switches a Portal to returnToZone once it supports TIP-1167. One-way.
     function activateReturns(address portal) external;
+    /// @notice Pulls one unit of a TIP-20 the endpoint holds none of from the caller, so callbacks reuse its
+    ///         balance slot instead of creating it each time (about 250k gas). Anyone may call it. The unit stays.
+    function seed(address token) external;
 }

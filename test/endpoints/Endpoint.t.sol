@@ -101,7 +101,7 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         assertEq(usd.balanceOf(address(this)), before + AMOUNT);
         assertEq(first.net(), AMOUNT - FEE);
         assertEq(transport.route(buy).portal, address(first));
-        assertEq(usd.allowance(address(transport), address(this)), 0);
+        assertLe(usd.allowance(address(transport), address(this)), 1);
         // Outside the callback the nominee can accept.
         assertEq(transport.pendingOperator(), NOMINEE);
         vm.prank(NOMINEE);
@@ -178,10 +178,10 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         assertEq(second.net(), minted);
         assertEq(usd.balanceOf(address(earn)), 0);
         assertEq(earnShare.balanceOf(address(earn)), 0);
-        assertEq(usd.allowance(address(earn), address(earnVault)), 0);
-        assertEq(earnShare.allowance(address(earn), address(earnVault)), 0);
-        assertEq(usd.allowance(address(earn), address(first)), 0);
-        assertEq(earnShare.allowance(address(earn), address(second)), 0);
+        assertLe(usd.allowance(address(earn), address(earnVault)), 1);
+        assertLe(earnShare.allowance(address(earn), address(earnVault)), 1);
+        assertLe(usd.allowance(address(earn), address(first)), 1);
+        assertLe(earnShare.allowance(address(earn), address(second)), 1);
     }
 
     function test_authenticateMessengerPortalOrgAndToken() public {
@@ -369,8 +369,8 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         assertEq(first.net(), ins.minNet);
         assertEq(usd.balanceOf(address(market)), AMOUNT);
         assertEq(unit.balanceOf(address(first)), ins.minNet);
-        assertEq(usd.allowance(address(transport), address(market)), 0);
-        assertEq(unit.allowance(address(transport), address(first)), 0);
+        assertLe(usd.allowance(address(transport), address(market)), 1);
+        assertLe(unit.allowance(address(transport), address(first)), 1);
         assertEq(usd.balanceOf(address(transport)), 0);
         assertEq(unit.balanceOf(address(transport)), 0);
         _expectReceiverError(address(transport), address(usd), AMOUNT, _data(ins), ZoneEndpoint.AlreadySettled.selector);
@@ -441,6 +441,56 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         _deliver(first, address(transport), address(usd), AMOUNT, _instruction(id, 0));
         assertEq(unit.balanceOf(address(transport)), 1e6);
         assertEq(usd.balanceOf(address(first)), beforeAmount);
-        assertEq(usd.allowance(address(transport), address(venue_)), 0);
+        assertLe(usd.allowance(address(transport), address(venue_)), 1);
+    }
+
+    /// @dev Anyone seeds one unit of a TIP-20 the endpoint holds none of, once, and the endpoint stays closed.
+    function test_seedLeavesOneUnitOnceAndKeepsTheEndpointClosed() public {
+        _mintUsd(stray, 3);
+        vm.startPrank(stray);
+        usd.approve(address(earn), 3);
+        earn.seed(address(usd));
+        vm.expectRevert(ZoneEndpoint.InvalidSeed.selector);
+        earn.seed(address(usd));
+        vm.expectRevert(ZoneEndpoint.InvalidSeed.selector);
+        earn.seed(address(earnVault));
+        // A closed endpoint's receive policy diverts a direct transfer instead of crediting it.
+        usd.transfer(address(earn), 1);
+        vm.stopPrank();
+        assertEq(usd.balanceOf(address(earn)), 1);
+        (bool admitted,) = StdPrecompiles.TIP403_REGISTRY.validateReceivePolicy(address(usd), stray, address(earn));
+        assertFalse(admitted);
+    }
+
+    /// @dev Seeded endpoints settle every flow as before, keep their seeds and leave one standing unit per spender.
+    function test_seededEndpointsSettleAndKeepTheirSeeds() public {
+        _seed(address(earn), usd);
+        _seed(address(earn), earnShare);
+        _seed(address(cards), usd);
+        _deliver(first, address(earn), address(usd), AMOUNT, _instruction(entry, 0));
+        uint128 minted = first.net();
+        assertEq(first.credited(address(earnShare), address(this)), minted);
+        _deliver(first, address(earn), address(earnShare), minted, _instruction(exit, 0));
+        assertGt(first.credited(address(usd), address(this)), 0);
+        uint256 paid = usd.balanceOf(settlement);
+        _deliver(first, address(cards), address(usd), AMOUNT, _instruction(stable, PAYMENT));
+        assertEq(usd.balanceOf(settlement), paid + PAYMENT);
+        assertEq(usd.balanceOf(address(earn)), 1);
+        assertEq(earnShare.balanceOf(address(earn)), 1);
+        assertEq(usd.balanceOf(address(cards)), 1);
+        assertEq(usd.allowance(address(earn), address(earnVault)), 1);
+        assertEq(earnShare.allowance(address(earn), address(earnVault)), 1);
+        assertEq(usd.allowance(address(cards), spender), 1);
+    }
+
+    function _seed(address endpoint, ITIP20Token token) private {
+        if (token == earnShare) {
+            vm.prank(address(second));
+            require(token.transfer(address(this), 1));
+        } else {
+            token.mint(address(this), 1);
+        }
+        token.approve(endpoint, 1);
+        IZoneEndpoint(endpoint).seed(address(token));
     }
 }

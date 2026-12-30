@@ -140,8 +140,8 @@ contract BridgeCardEndpointTest is EndpointFixture {
         _expectReceiverError(address(cards), address(usd), AMOUNT, data, ZoneEndpoint.AlreadySettled.selector);
         assertEq(usd.balanceOf(settlement), PAYMENT);
         assertEq(first.net(), AMOUNT - PAYMENT - FEE);
-        assertEq(usd.allowance(address(cards), spender), 0);
-        assertEq(usd.allowance(address(cards), address(first)), 0);
+        assertLe(usd.allowance(address(cards), spender), 1);
+        assertLe(usd.allowance(address(cards), address(first)), 1);
     }
 
     function test_referenceStaysSpentAcrossPortalsRoutesAndFundingModes() public {
@@ -157,7 +157,7 @@ contract BridgeCardEndpointTest is EndpointFixture {
         ins.ref = "another authorization";
         _deliver(second, address(cards), address(earnShare), AMOUNT, ins);
         assertEq(usd.balanceOf(settlement), 2 * PAYMENT);
-        assertEq(earnShare.allowance(address(cards), spender), 0);
+        assertLe(earnShare.allowance(address(cards), spender), 1);
         assertEq(earnShare.balanceOf(address(cards)), 0);
         assertEq(earnShare.balanceOf(spender), 0);
     }
@@ -326,6 +326,6 @@ contract BridgeCardEndpointTest is EndpointFixture {
         assertFalse(cards.isSettled(stable, REF));
         assertEq(usd.balanceOf(address(first)), beforeFunds);
         assertEq(usd.balanceOf(settlement), 0);
-        assertEq(usd.allowance(address(cards), spender), 0);
+        assertLe(usd.allowance(address(cards), spender), 1);
     }
 }
