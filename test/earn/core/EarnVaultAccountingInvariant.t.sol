@@ -849,6 +849,18 @@ contract VedaEngineAccountingInvariantTest is EarnAccountingInvariantBase {
         _target(vedaHandler, true, extra);
     }
 
+    /// @dev A round trip that leaves a worthless EarnShare defers the baselines, and the contribution's own checkpoint
+    ///      initializes them without a fee, which the handler models from the state before the contribution.
+    function testContributionInitializingPendingBaselinesIsChecked() public {
+        vedaHandler.lose(3330);
+        vedaHandler.roundTripWithdraw(151e18, 0, 2739);
+        assertTrue(fees.feeBaselinesPending());
+        vedaHandler.contribute(105781608601039242097552185, 0);
+        assertEq(handler.violation(), "");
+        assertFalse(fees.feeBaselinesPending());
+        assertEq(fees.totalClaimableEarnShares(), 0);
+    }
+
     /// @dev Open requests stay backed: the queue holds exactly the venue shares they queued.
     function invariant_queueHoldsOpenRequestShares() public view {
         assertEq(venue.balanceOf(address(queue)), vedaHandler.queuedVenueShares());
