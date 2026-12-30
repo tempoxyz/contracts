@@ -109,6 +109,8 @@ export async function routerIntegrity(context: E2eContext) {
  * Checks every approval used by deposit, redemption, conversion, and return to the source Portal. The
  * immutable EarnVault and pool may hold a standing maximum (Tempo charges each zero-to-nonzero allowance
  * as a new slot), and so may the source Portal, drawn down by each return; any other amount is a leftover.
+ * The shared endpoint instead keeps exactly one standing unit per token and spender once used, so it
+ * holds either nothing or that unit.
  */
 async function routerAllowances(
   client: DeploymentPublicClient,
@@ -182,8 +184,11 @@ async function routerAllowances(
         getAddress(spender) === getAddress(portal)
           ? allowance > maxUint128
           : allowance === maxUint256
+      const isEndpoint =
+        deployment.endpoints !== undefined &&
+        getAddress(router) === getAddress(deployment.endpoints.address)
       assert(
-        allowance === 0n || (router !== deployment.endpoints?.address && standing && isStanding),
+        allowance === 0n || (isEndpoint ? allowance === 1n : standing && isStanding),
         `EarnRouter retains an allowance at rest: ${label}`,
       )
       // A standing allowance is set by the first operation, so its value is no baseline to compare.

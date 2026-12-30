@@ -177,6 +177,11 @@ unseeded endpoint creates each balance slot it empties again on every callback, 
 roughly 0.5M more for a converted Earn flow. Vault and pool gas varies by venue: measure each route on its own vault before
 launch, and again after an upgrade.
 
+Seeding creates no allowance. The first callback that approves a new token and spender pair creates
+that pair's standing unit, about 250k, and a converted flow can create two. **Request 0.5M more for
+the first callback on each new route, program or vault**, for example a small test payment, then use
+the limits above.
+
 ## Delivery and trust
 
 [ZoneEndpoint](../../src/endpoints/ZoneEndpoint.sol) authenticates the Messenger, Factory
