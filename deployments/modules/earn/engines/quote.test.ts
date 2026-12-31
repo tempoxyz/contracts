@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { EarnShares } from 'viem/tempo'
 
-import { quoteEarnDeposit } from './index.js'
+import { quoteEarnDeposit, quoteEarnDepositRange } from './index.js'
 
 const address = `0x${'1'.repeat(40)}` as const
 const stack = {
@@ -70,6 +70,14 @@ describe('quoteEarnDeposit', () => {
         22n,
       ),
     ).toBe(21n)
+    // The range's top bounds what the deposit can mint.
+    expect(
+      await quoteEarnDepositRange(
+        quoteClient({ ...noFees, ...atPar, engineShares: 100_000_000n }),
+        upshift,
+        22n,
+      ),
+    ).toEqual({ least: 21n, most: 22n })
     // A deposit that may mint nothing is refused: the engine reverts on a zero mint.
     const thin = { ...noFees, ...atPar, totalEarnShares: 3n, engineShares: 2n, totalAssets: 2n }
     await expect(quoteEarnDeposit(quoteClient(thin), upshift, 1n)).rejects.toThrow(
@@ -89,6 +97,20 @@ describe('quoteEarnDeposit', () => {
     expect(await quoteEarnDeposit(quoteClient(wide), upshift, 6_000_000n)).toBe(
       (least * 100_000_000n) / (100n * 10n ** 18n),
     )
+    // A small first deposit spans billions of receipt amounts within a few EarnShare outputs, so the
+    // check walks outputs, not amounts.
+    const first = {
+      ...noFees,
+      vault: address,
+      shareScale: 10n ** 18n,
+      previewRedemption: [1_250_000n, 1_250_000n],
+      totalEarnShares: 0n,
+    }
+    const range = await quoteEarnDepositRange(quoteClient(first), upshift, 12_001n)
+    expect(range).toEqual({
+      least: (12_001n * 10n ** 18n) / 1_250_001n / 10n ** 12n,
+      most: (12_001n * 10n ** 18n) / 1_250_000n / 10n ** 12n,
+    })
   })
   test('rejects an engine migration between stack inspection and snapshot', async () => {
     await expect(

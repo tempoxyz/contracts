@@ -2,7 +2,12 @@
  * Browser-safe deployment data, hosted network facts, and the stack, engine, and router binding
  * inspectors. Node tooling imports them from here too; no other entry re-exports them.
  */
-export { engineDefinitions, engineKinds, quoteEarnDeposit } from './modules/earn/engines/index.js'
+export {
+  engineDefinitions,
+  engineKinds,
+  quoteEarnDeposit,
+  quoteEarnDepositRange,
+} from './modules/earn/engines/index.js'
 export { inspectPropAMMEngine, quotePropAMMRoute } from './modules/earn/engines/propamm.js'
 export { vedaPeriphery } from './modules/earn/engines/veda.js'
 export { inspectVedaEngine, inspectVedaPeriphery } from './modules/earn/engines/veda-inspection.js'
