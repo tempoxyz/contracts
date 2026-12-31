@@ -158,12 +158,15 @@ export async function quoteEarnDepositRange(
     const earnShareScale = 10n ** BigInt(decimals)
     const earnShares = acceptableEarnShares(minted, engineScale, earnShareScale)
     // The vault admits a restart only when the stranded position and the unbacked supply's dilution are
-    // each within one basis point of the entry, here the smallest one the deposit can mint.
-    const entry = minted.least
+    // each within one basis point of the entry, for every entry the deposit can mint. The allowance is
+    // least at the smallest entry. More EarnShare only shrinks dilution, so the largest entry at the
+    // smallest entry's EarnShare bounds the loss of every entry in the range.
+    const allowance = minted.least / 10_000n
     if (
       restarts &&
-      (held > entry / 10_000n ||
-        entry - (entry * earnShares.least) / (earnShares.least + projectedSupply) > entry / 10_000n)
+      (held > allowance ||
+        minted.most - (minted.most * earnShares.least) / (earnShares.least + projectedSupply) >
+          allowance)
     )
       throw new Error('EarnVault has active supply without managed backing')
     return earnShares

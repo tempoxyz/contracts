@@ -171,6 +171,15 @@ describe('quoteEarnDeposit', () => {
         10_000_000n,
       ),
     ).rejects.toThrow('without managed backing')
+    // Dilution must stay within one basis point of every entry an inexact quote can mint, not only the
+    // smallest: of the 99,990,000 to 99,990,099 receipt units this deposit can mint, the smallest loses
+    // 9,999 against its 9,999 allowance, but the largest loses 10,000.
+    const upshift = { ...stack, engineKind: 'upshift' } as const
+    const nav = { vault: address, previewRedemption: [999_999n, 999_999n] }
+    const supply = { ...unbacked, totalEarnShares: 10_000n, engineShares: 0n, ...nav }
+    await expect(quoteEarnDeposit(quoteClient(supply), upshift, 99_990_000n)).rejects.toThrow(
+      'without managed backing',
+    )
   })
 })
 
