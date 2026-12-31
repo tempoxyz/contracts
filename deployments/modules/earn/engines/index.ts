@@ -161,9 +161,10 @@ export async function quoteEarnDepositRange(
     // each within one basis point of the entry, for every entry the deposit can mint. The stranded
     // allowance is least at the smallest entry.
     if (!restarts) return earnShares
-    const dilution = dilutesNegligibly(minted, engineScale, earnShareScale, projectedSupply)
-    if (held > minted.least / 10_000n || dilution === false)
+    if (held > minted.least / 10_000n)
       throw new Error('EarnVault has active supply without managed backing')
+    const dilution = dilutesNegligibly(minted, engineScale, earnShareScale, projectedSupply)
+    if (dilution === false) throw new Error('EarnVault has active supply without managed backing')
     if (dilution === undefined)
       throw new Error('Could not confirm the restart dilution for this amount; try another amount')
     return earnShares
