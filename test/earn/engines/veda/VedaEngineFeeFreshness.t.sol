@@ -120,6 +120,35 @@ contract VedaEngineFeeFreshnessTest is VedaEngineTestBase {
         assertEq(earnFees.claimableEarnShares(FEE_RECIPIENT), feeEarnShares);
     }
 
+    /// @notice A fresh cancellation into an empty pool settles the baselines an earlier stale one left pending, so
+    ///         the next checkpoint charges the growth since the cancellation.
+    function testEmptyPoolFreshCancellationSettlesPendingBaselines() public {
+        accountant.setRate(1_100_000);
+        vm.warp(block.timestamp + MAX_RATE_AGE + 1);
+
+        // A stale cancellation defers the baselines, and a stale request empties the pool again.
+        vm.startPrank(USER);
+        bytes32 requestId = earnVault.requestRedeem(100 * ONE, _requestData());
+        earnVault.cancelRedeem(requestId, 100 * ONE);
+        assertTrue(earnFees.feeBaselinesPending());
+        requestId = earnVault.requestRedeem(100 * ONE, _requestData());
+        vm.stopPrank();
+        assertEq(earnVault.totalEarnShares(), 0);
+
+        // The fresh cancellation sets both baselines at the re-entry's value, so none are pending.
+        accountant.setRate(1_100_000);
+        vm.prank(USER);
+        earnVault.cancelRedeem(requestId, 100 * ONE);
+        assertEq(earnFees.highWaterMark(), 1_100_000 * 1e18);
+        assertFalse(earnFees.feeBaselinesPending());
+
+        accountant.setRate(1_210_000);
+        (uint256 feeAssets, uint256 feeEarnShares) = earnVault.accrueFees();
+        assertEq(feeAssets, 1_100_000);
+        assertGt(feeEarnShares, 0);
+        assertEq(earnFees.claimableEarnShares(FEE_RECIPIENT), feeEarnShares);
+    }
+
     function testFeeConfigurationCannotChangeAgainstStaleValuation() public {
         vm.warp(block.timestamp + MAX_RATE_AGE + 1);
 

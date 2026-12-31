@@ -410,6 +410,8 @@ contract EarnFees is IEarnFees {
 
         if (_configHasFees(config)) {
             if (!wasActive || reactivated) {
+                // Set again below only if the pool still has no value to start from.
+                feeBaselinesPending = false;
                 uint256 earnShareSupply = _activeSupply();
                 _initializeFeeBaselines(earnShareSupply, earnShareSupply == 0 ? 0 : _activeAssets());
             } else if (config.excess.enabled) {
@@ -570,7 +572,8 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures activeSupply != 0 ==> highWaterMark() >= old(highWaterMark())
     /// @custom:ensures (activeSupply != 0 && highWaterMark() != old(highWaterMark())) ==> old(_specChargesPending(requestId)) && old(_specFeesActive())
     /// @custom:ensures (activeSupply != 0 && highWaterMark() != old(highWaterMark())) ==> _specCoversReentry(old(highWaterMark()), activeSupply, returnedValue, totalReentryEarnShares)
-    /// @custom:ensures feeBaselinesPending != old(feeBaselinesPending) ==> feeBaselinesPending
+    /// @custom:ensures !old(_specFeesActive()) ==> feeBaselinesPending == old(feeBaselinesPending)
+    /// @custom:ensures (activeSupply == 0 && old(_specFeesActive()) && feeBaselinesPending) ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))
     /// @dev A charged cancellation into a live pool raises the high-water mark to cover the returned value
     ///      ({_coverChargedReentry}), so the queued growth it charged is never charged again.
     /// Not proved: the verifier does not finish this function within its time limit.
@@ -609,11 +612,11 @@ contract EarnFees is IEarnFees {
         }
 
         if (activeSupply == 0 && feesActive_) {
-            if (!valuationFresh) {
-                feeBaselinesPending = true;
-            } else if (chargePending) {
+            // A fresh re-entry sets the baselines itself, so none stay pending from an earlier stale one.
+            feeBaselinesPending = !valuationFresh;
+            if (chargePending) {
                 _restoreReopenedBaselines(pending, burnedEarnShares, totalReentryEarnShares);
-            } else {
+            } else if (valuationFresh) {
                 _initializeReopenedBaselines(totalReentryEarnShares);
             }
         }
@@ -683,10 +686,11 @@ contract EarnFees is IEarnFees {
     ///      than one asset unit and three value units per EarnShare below it (`_specLemmaCadence`).
     ///      The fee EarnShare minted are worth the fee assets within one EarnShare's value; a fee that would take
     ///      every active asset mints none, since no finite mint represents all of the backing.
-    ///      Not proved: the fee assets of consecutive checkpoints are at most those of one checkpoint over both
+    ///      Not proved: the fixed fee assets of consecutive checkpoints are at most those of one checkpoint over both
     ///      periods plus one unit per configured fee. It needs each slot's carried remainder,
     ///      `feeAssets * BPS_DENOMINATOR + remainder == accrual * rateBps + previous remainder`, from
-    ///      `EarnFeeMath.preview`, whose contract does not state it.
+    ///      `EarnFeeMath.preview`, whose contract does not state it. The excess fee has no such bound: each
+    ///      checkpoint charges it against the target grown to that moment (fees.md, "High-water mark and target").
     ///      Not proved: with fees active, valuation fresh, nonzero supply and value per EarnShare above the
     ///      high-water mark, `totalFeeAssets` is at least the smaller of `positiveAccrualAssets` and the sum of
     ///      each fixed rate's floor of `positiveAccrualAssets`, plus the excess rate's floor of its base;
@@ -704,7 +708,10 @@ contract EarnFees is IEarnFees {
         if (feeBaselinesPending) {
             feeBaselinesPending = false;
             _initializeFeeBaselines(earnShareSupply, activeAssets);
-            return (result, 0, 0);
+            if (activeAssets == 0) return (result, 0, 0);
+            // The checkpoint valued the pool, so a principal entry after it still ratchets the new baselines: a small
+            // pool's value rounds down, and pooling recovers it. An enabled target is at the mark.
+            return (result, _entryFloor(highWaterMark(), 0, false), _valueScale());
         }
 
         /// @custom:ghost checkpointSupply = earnShareSupply
