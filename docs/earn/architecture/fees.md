@@ -48,7 +48,7 @@ but permanently waives unsettled fees, including snapshots from the same second 
 
 ## Queued withdrawals
 
-A redemption request burns the shares and reserves the claim outside the active pool. Finalization pays the stored receiver without calculating another fee. Cancellation returns the position to the pool and can charge queued growth under the request’s snapshotted terms, not the current fee configuration. A stale cancellation waives that fee; it is not collected when the valuation becomes fresh. Compare the [request and settlement tests](../../../test/earn/core/EarnVaultAsync.t.sol)
+A redemption request burns the shares and reserves the claim outside the active pool. Finalization pays the stored receiver without calculating another fee. Cancellation returns the position to the pool and can charge queued growth under the request’s snapshotted terms, not the current fee configuration. A stale cancellation waives that fee; it is not collected when the valuation becomes fresh. A request filed while the pool has no value to start fee baselines from takes no snapshot, so its cancellation charges nothing, as the pool's own recovery from zero is not charged either. Compare the [request and settlement tests](../../../test/earn/core/EarnVaultAsync.t.sol)
 and [fee tests](../../../test/earn/core/EarnVaultFees.t.sol) with the [receiver flow](flows.md#async-redemption).
 
 ## Privacy
