@@ -612,11 +612,15 @@ contract EarnFees is IEarnFees {
         }
 
         if (activeSupply == 0 && feesActive_) {
-            // A fresh re-entry sets the baselines itself, so none stay pending from an earlier stale one.
-            feeBaselinesPending = !valuationFresh;
+            // A re-entry that sets the baselines itself leaves none pending from an earlier stale one. One with no
+            // fresh value to start from defers them to the next checkpoint that finds value.
             if (chargePending) {
+                feeBaselinesPending = false;
                 _restoreReopenedBaselines(pending, burnedEarnShares, totalReentryEarnShares);
-            } else if (valuationFresh) {
+            } else if (!valuationFresh || _activeAssets() == 0) {
+                feeBaselinesPending = true;
+            } else {
+                feeBaselinesPending = false;
                 _initializeReopenedBaselines(totalReentryEarnShares);
             }
         }

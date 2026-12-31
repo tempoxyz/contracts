@@ -1263,6 +1263,53 @@ contract EarnVaultAsyncTest is Test {
         assertTrue(feeCore.isAccountingAligned());
     }
 
+    /// @notice A fresh cancellation into an empty pool that has no value keeps the baselines pending, so the
+    ///         recovered value is where they start rather than growth above a zero mark.
+    function testEmptyPoolCancellationWithoutValueKeepsBaselinesPending() public {
+        address feeRecipient = address(0xFEE);
+        FeeConfig memory config;
+        config.fixedFeeCount = 1;
+        config.fixedFees[0] = FixedFeeRecipient(feeRecipient, 1_000);
+        CoreMockToken feeAsset = new CoreMockToken("Fee Asset", "FAST", 18);
+        CoreMockToken feeShare = new CoreMockToken("Fee Share", "FSH", 18);
+        StaleAsyncEngine staleEngine = new StaleAsyncEngine(feeAsset);
+        EarnVault feeCore = EarnVaultTestDeployer.deploy(address(staleEngine), address(feeShare), operator, config);
+        staleEngine.setCore(feeCore);
+        feeAsset.mint(user, 200 ether);
+        IEarnFees feeModule = IEarnFees(feeCore.earnFees());
+
+        _depositInto(feeCore, 10 ether);
+        vm.prank(user);
+        bytes32 requestId = feeCore.requestRedeem(10 ether, "", receiver);
+
+        // A stale cancellation into the empty pool defers the baselines, and a stale request empties it again.
+        staleEngine.setFresh(false);
+        vm.prank(user);
+        feeCore.cancelRedeem(requestId, 10 ether);
+        assertTrue(feeModule.feeBaselinesPending());
+        vm.prank(receiver);
+        feeShare.approve(address(feeCore), type(uint256).max);
+        vm.prank(receiver);
+        requestId = feeCore.requestRedeem(10 ether, "", receiver);
+        assertEq(feeCore.totalEarnShares(), 0);
+        uint256 mark = feeModule.highWaterMark();
+
+        // Fresh, but the pool is worth nothing: the baselines stay pending and unchanged.
+        staleEngine.setFresh(true);
+        staleEngine.setRate(0);
+        vm.prank(receiver);
+        feeCore.cancelRedeem(requestId, 10 ether);
+        assertTrue(feeModule.feeBaselinesPending());
+        assertEq(feeModule.highWaterMark(), mark);
+
+        // The value recovers. The next checkpoint starts the baselines there and charges nothing.
+        staleEngine.setRate(1 ether);
+        (uint256 feeAssets, uint256 feeEarnShares) = feeCore.accrueFees();
+        assertEq(feeAssets, 0);
+        assertEq(feeEarnShares, 0);
+        assertFalse(feeModule.feeBaselinesPending());
+    }
+
     function testRequestWorthMoreThanTheSnapshotBoundReverts() public {
         address feeRecipient = address(0xFEE);
         (CoreMockToken feeAsset,, CoreMockAsyncEngine feeEngine, EarnVault feeCore) = _newFeeAsync(feeRecipient);
