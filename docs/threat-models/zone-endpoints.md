@@ -264,8 +264,9 @@ The design accepts these risks. They are decisions, not gaps.
 - **Spenders keep a standing unit.** Every vault, pool, clone and Portal an endpoint has paid keeps a
   one-unit allowance, and the endpoint keeps one unit of each token it moves, so callbacks reuse those slots
   (`src/endpoints/ZoneEndpoint.sol`: `_approve`, `_spent`, `seed`). Unregistering a route does not revoke
-  its spenders' units, and there is no revoke call. A spender can take its token's seed at rest, which only
-  makes later callbacks pay to create the balance slot again until someone seeds it. A clone that also has a
+  its spenders' units, and there is no revoke call. A spender can take its token's seed at rest. That spends its
+  own unit, which `seed` does not restore, so its next approval and the balance slot cost extra gas until
+  someone seeds the token and a callback restores the unit. A clone that also has a
   share route can take one share during a converted payment on the same program when the vault debits less
   than quoted, because that payment checks the share debit only against the quote
   (`src/endpoints/BridgeCardEndpoint.sol`: `_execute`). Each case costs at most one unit and needs a
