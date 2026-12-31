@@ -266,9 +266,10 @@ The design accepts these risks. They are decisions, not gaps.
   (`src/endpoints/ZoneEndpoint.sol`: `_approve`, `_spent`, `seed`). Unregistering a route does not revoke
   its spenders' units, and there is no revoke call. A spender can take its token's seed at rest. That spends its
   own unit, which `seed` does not restore, so its next approval and the balance slot cost extra gas until
-  someone seeds the token and a callback restores the unit. A clone that also has a
-  share route can take one share during a converted payment on the same program when the vault debits less
-  than quoted, because that payment checks the share debit only against the quote
+  someone seeds the token and a callback restores the unit. A clone that still holds an
+  EarnShare unit from this endpoint, left by any route that paid it in EarnShare, including a direct EarnShare
+  route and one since unregistered, can take one share during a converted payment on the same program
+  when the vault debits less than quoted, because that payment checks the share debit only against the quote
   (`src/endpoints/BridgeCardEndpoint.sol`: `_execute`). Each case costs at most one unit and needs a
   dependency the route already trusts to misbehave.
 - **Callbacks cost more than a prepared router's**, and one that runs out of gas bounces after the card was
