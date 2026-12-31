@@ -5,7 +5,7 @@ import { expect, test, vi } from 'vitest'
 import { inspectZone } from '../../../chain/zone.js'
 import { loadEarnProfileForRead } from '../../../core/bundle.js'
 import { discoverOutputs, verifyEarnProfile } from '../../../core/deploy.js'
-import { zoneRpcConfiguration } from './outputs.js'
+import { isZoneMetadataOutput, zoneRpcConfiguration } from './outputs.js'
 
 vi.mock(import('../../../chain/zone.js'), async (original) => ({
   ...(await original()),
@@ -17,6 +17,7 @@ vi.mock(import('../../../chain/zone.js'), async (original) => ({
     sequencers: [`0x${'3'.repeat(40)}` as const],
     encryptionKeyCount: 1n,
   })),
+  zoneFeeRecipient: vi.fn(async () => `0x${'4'.repeat(40)}` as const),
 }))
 
 const repositoryRoot = resolve(fileURLToPath(new URL('../../../..', import.meta.url)))
@@ -42,6 +43,8 @@ test('Zone verification without a Zone RPC names the variable and what it checks
 test('--skip-zone discovers the Zone from L1 alone', async () => {
   const outputs = await discoverOutputs({ environment: {}, profile, rpcUrl, skipLive: ['zone'] })
   expect(outputs.zonePortal).toBe(`0x${'1'.repeat(40)}`)
+  expect(outputs.zoneFeeRecipient).toBe(`0x${'4'.repeat(40)}`)
+  expect(isZoneMetadataOutput('zoneFeeRecipient')).toBe(true)
   expect(vi.mocked(inspectZone).mock.calls[0]![0].zoneClient).toBeUndefined()
 })
 

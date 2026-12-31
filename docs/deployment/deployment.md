@@ -107,6 +107,7 @@ A record without a core-creation receipt requires archive access to establish th
 
 [Recovery and publication tests](../../deployments/core/deploy.test.ts) exercise adopt, resume, refusal and retry against the deployment lifecycle.
 [Receipt and archive verification](../../deployments/core/provenance.ts) determines how far back the claim scan must start.
+It takes receipt blocks from the RPC it is given: before removing an access member, recheck a new record with `pnpm earn verify` through an independent RPC.
 
 ### Gas residue after deployment
 
@@ -247,7 +248,8 @@ state, and never rebroadcasts. When an optional component changes, an outage als
 record published and allows activation. Unchanged contracts retain their admitted source identities
 in that pending record when their creating step's intent, action, and output address are unchanged;
 a changed consumer does not discard its factory's identity. Completion rechecks retained identities
-rather than replacing them with the current checkout.
+rather than replacing them with the current checkout. Each retained source records the `commit` it was
+admitted from; a source without one was admitted from the record's `source.commit`.
 Any other failure, such as a new source that differs from the checkout,
 a wrong contract name or creation transaction, or a verifier refusal, fails the command with a
 nonzero exit; the record stays `pending`, and rerunning after the fix resumes the same way.
@@ -311,7 +313,7 @@ pnpm e2e:profile profiles/<profile-id>/profile.json --validate-only
 ```
 
 `verify` checks the record's target, addresses, provenance, and recorded source verification, and
-reports engine and capability readiness, such as router conversion inventory or a card program's
+reports the readiness of the vault's current engine and of each capability, such as router conversion inventory or a card program's
 Bridge activation ([card programs](#card-programs)). For a Zone profile it
 also requires `TEMPO_API_KEY` or `ZONE_RPC_URL` to confirm the live Zone; `--skip-zone` checks
 everything else and reports the Zone as not verified. `--validate-only` fails on what `verify` only

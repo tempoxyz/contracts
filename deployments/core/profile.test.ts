@@ -180,6 +180,7 @@ describe('Earn deployment profile', () => {
       zoneSequencer0: address('13'),
       zoneSequencer1: address('15'),
       zoneOutbox: address('14'),
+      zoneFeeRecipient: address('17'),
     })
     expect(members).toEqual(
       expect.arrayContaining([
@@ -194,6 +195,7 @@ describe('Earn deployment profile', () => {
         address('15'),
         address('14'),
         address('16'),
+        address('17'),
       ]),
     )
     expect(members).not.toContain(address('3'))

@@ -111,6 +111,8 @@ match the current locally compiled factory, including the embedded router creati
 factory built under another Foundry profile or with other remappings is accepted. Every executable
 byte, compiler version, metadata header and length remains checked; old factories and contracts
 that merely imitate the interface are refused. The same check applies to step 2 and reused programs.
+It compares runtime code, not how the factory was created, so take `ROUTER_FACTORY` from the
+[release registry](../../../deployments/core/releases.ts).
 On refusal, preserve the old deployment records and immutable programs. Use the original tooling to
 inspect an old deployment, or separately review a new compatible factory, program and router,
 including updated Zone admissions and caller configuration. These scripts neither migrate old

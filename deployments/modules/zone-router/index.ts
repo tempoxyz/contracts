@@ -8,6 +8,7 @@ import {
   missingZoneTokens,
   registeredZone,
   zoneCallbackGatewayRegistered,
+  zoneFeeRecipient,
   zoneGatewayDepositsAdmitted,
 } from '../../chain/zone.js'
 import type { EarnDeploymentProfile } from '../../core/profile.js'
@@ -61,7 +62,10 @@ export const zoneRouterModeModule: CapabilityModule = {
     const zone = await registeredZone(client, profile.zoneRouter.zoneId)
     // Discovery only names the factory; preflight refuses spenders it cannot resolve, so verifying a
     // recorded router never depends on today's CardFactory.
-    const bound = await spenderBoundFactory(client, profile).catch(() => undefined)
+    const [bound, feeRecipient] = await Promise.all([
+      spenderBoundFactory(client, profile).catch(() => undefined),
+      zoneFeeRecipient(client, zone.portal),
+    ])
     return {
       ...(bound ? { zoneRouterFactory: bound } : {}),
       zoneRouterPortal: zone.portal,
@@ -69,11 +73,13 @@ export const zoneRouterModeModule: CapabilityModule = {
       ...Object.fromEntries(
         zone.sequencers.map((sequencer, index) => [`zoneRouterSequencer${index}`, sequencer]),
       ),
+      ...(feeRecipient ? { zoneRouterFeeRecipient: feeRecipient } : {}),
     }
   },
   metadataOutput: isZoneRouterMetadataOutput,
-  // The Portal, Messenger, Outbox and sequencers move EarnShare in and out of the router's Zone, and
-  // the mode's spenders receive it from the router when the Portal enables it.
+  // The Portal, Messenger, Outbox and sequencers move EarnShare in and out of the router's Zone, the
+  // Portal pays any deposit fee in it, and the mode's spenders receive it from the router when the
+  // Portal enables it.
   accessPrincipals: (profile, outputs) =>
     profile.zoneRouter
       ? Object.entries(outputs)
@@ -92,6 +98,7 @@ export const zoneRouterModeModule: CapabilityModule = {
       client.readContract({ address: router, abi: zoneRouterAbi, functionName: 'enabledOps' }),
     ])
     const zone = await registeredZone(client, Number(zoneId))
+    const feeRecipient = await zoneFeeRecipient(client, zone.portal)
     // Protect intended EarnShare routes during onboarding, without pinning unrelated Spend-only modes.
     const needsSpenders =
       spenders.length !== 0 &&
@@ -103,6 +110,7 @@ export const zoneRouterModeModule: CapabilityModule = {
       zone.portal,
       zone.messenger,
       ...zone.sequencers,
+      ...(feeRecipient ? [feeRecipient] : []),
       getAddress(Addresses.zoneOutbox),
       ...(needsSpenders ? spenders : []),
     ]
@@ -226,7 +234,7 @@ export const zoneRouterModeModule: CapabilityModule = {
 
 /** Discovered Zone principals of the router's Zone, kept out of the deployment record. */
 function isZoneRouterMetadataOutput(key: string) {
-  return key === 'zoneRouterMessenger' || /^zoneRouterSequencer\d+$/.test(key)
+  return /^zoneRouter(Messenger|FeeRecipient|Sequencer\d+)$/.test(key)
 }
 
 /**

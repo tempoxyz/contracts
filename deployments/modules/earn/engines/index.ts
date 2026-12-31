@@ -137,7 +137,9 @@ export async function quoteEarnDeposit(
     })
     if (engineScale <= 0n || decimals > 77)
       throw new Error('Earn engine or share has an invalid scale')
-    const earnShares = (engineShares * 10n ** BigInt(decimals)) / engineScale
+    const earnShareScale = 10n ** BigInt(decimals)
+    const earnShares = (engineShares * earnShareScale) / engineScale
+    requireAcceptableConversion(engineShares, earnShares, engineScale, earnShareScale)
     // The vault admits a restart only when the stranded position and the unbacked supply's dilution are
     // each within one basis point of the entry.
     if (
@@ -152,7 +154,23 @@ export async function quoteEarnDeposit(
 
   if (held === 0n) throw new Error('EarnVault has active supply without managed backing')
   // Deposit accrues fee shares and reanchors to managed custody before converting venue output.
-  return (engineShares * projectedSupply) / held
+  const earnShares = (engineShares * projectedSupply) / held
+  requireAcceptableConversion(engineShares, earnShares, held, projectedSupply)
+  return earnShares
+}
+
+/** The vault refuses an entry whose floor-rounded EarnShare is worth over one basis point less at its rate. */
+function requireAcceptableConversion(
+  engineShares: bigint,
+  earnShares: bigint,
+  rateEngineShares: bigint,
+  rateEarnShares: bigint,
+) {
+  const represented = (earnShares * rateEngineShares) / rateEarnShares
+  if (engineShares - represented > engineShares / 10_000n)
+    throw new Error(
+      'Deposit is too small: rounding to whole EarnShare units would lose over one basis point',
+    )
 }
 
 /** Resolves a migrated engine's supported adapter; ambiguous or unknown interfaces fail closed. */

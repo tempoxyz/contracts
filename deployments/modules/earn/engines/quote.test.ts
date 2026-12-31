@@ -25,6 +25,33 @@ describe('quoteEarnDeposit', () => {
       await quoteEarnDeposit(quoteClient({ engineShares: 50_000_000n }), stack, 10_000_000n),
     ).toBe(22_000_000n)
   })
+  test('refuses an entry the vault rejects for rounding away over one basis point', async () => {
+    // One EarnShare unit is worth 1.05 engine shares: 5,000 mint 4,761 units worth 4,999.
+    const rate = {
+      totalEarnShares: 1_000_000_000n,
+      engineShares: 1_050_000_000n,
+      previewAccruedFees: { totalFeeEarnShares: 0n },
+    }
+    await expect(
+      quoteEarnDeposit(quoteClient({ ...rate, previewDeposit: 5_000n }), stack, 5_000n),
+    ).rejects.toThrow('Deposit is too small')
+    // 10,000 mint 9,523 units worth 9,999, exactly one basis point less.
+    expect(
+      await quoteEarnDeposit(quoteClient({ ...rate, previewDeposit: 10_000n }), stack, 10_000n),
+    ).toBe(9_523n)
+    // An empty pool rounds at its own rate: an 8-decimal engine share into 6-decimal EarnShare.
+    const empty = {
+      totalEarnShares: 0n,
+      previewAccruedFees: { totalFeeEarnShares: 0n },
+      shareScale: 100_000_000n,
+    }
+    await expect(
+      quoteEarnDeposit(quoteClient({ ...empty, previewDeposit: 5_050n }), stack, 5_050n),
+    ).rejects.toThrow('Deposit is too small')
+    expect(
+      await quoteEarnDeposit(quoteClient({ ...empty, previewDeposit: 5_000n }), stack, 5_000n),
+    ).toBe(50n)
+  })
   test('rejects an engine migration between stack inspection and snapshot', async () => {
     await expect(
       quoteEarnDeposit(quoteClient({ engine: `0x${'2'.repeat(40)}` }), stack, 10_000_000n),
