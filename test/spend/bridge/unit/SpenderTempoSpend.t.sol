@@ -26,7 +26,10 @@ import {
 } from "../harness/Mocks.sol";
 import { isStandingOrNone } from "../harness/StandingApproval.sol";
 import { TempoEnv } from "../harness/TempoEnv.sol";
-import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../../../src/interfaces/zone/IAddressRegistry.sol";
+import {
+    ADDRESS_REGISTRY_ADDRESS,
+    IAddressRegistry
+} from "../../../../src/interfaces/external/tempo/IAddressRegistry.sol";
 
 /// @notice The "TS" handler: `publicCall "PS"` through the program's Bridge clone.
 contract SpenderTempoSpendTest is TempoEnv {

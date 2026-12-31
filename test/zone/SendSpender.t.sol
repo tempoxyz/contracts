@@ -6,7 +6,7 @@ pragma solidity ^0.8.36;
 
 import { ZoneRouter } from "../../src/zone/ZoneRouter.sol";
 import { ZoneRouterFactory } from "../../src/zone/ZoneRouterFactory.sol";
-import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../src/interfaces/zone/IAddressRegistry.sol";
+import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../src/interfaces/external/tempo/IAddressRegistry.sol";
 import { SendSpender } from "../../src/zone/spenders/SendSpender.sol";
 import { ZoneRouterMockPortal } from "./helpers/ZoneRouterMockPortal.sol";
 import { EarnRouterTestBase, IRouterPropAMMPool } from "../earn/helpers/EarnRouterTestBase.sol";

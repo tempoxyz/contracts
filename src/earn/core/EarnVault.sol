@@ -28,7 +28,7 @@ import {
     ITIP403Registry,
     TIP403_REGISTRY_ADDRESS
 } from "../../interfaces/external/tempo/ITIP403Registry.sol";
-import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../interfaces/zone/IAddressRegistry.sol";
+import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../interfaces/external/tempo/IAddressRegistry.sol";
 import { IAsyncRedeemReceiver } from "../../interfaces/earn/IAsyncRedeemReceiver.sol";
 import { IEarnVaultWithdrawCallback, IEarnWithdrawCallback } from "../../interfaces/earn/IEarnWithdrawCallback.sol";
 import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";

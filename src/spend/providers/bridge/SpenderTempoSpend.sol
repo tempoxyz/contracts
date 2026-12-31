@@ -8,7 +8,7 @@ import { IERC20 } from "openzeppelin-contracts/token/ERC20/IERC20.sol";
 import { LibClone } from "solady/utils/LibClone.sol";
 import { SafeTransferLib } from "solady/utils/SafeTransferLib.sol";
 import { StdPrecompiles } from "tempo-std/StdPrecompiles.sol";
-import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../../interfaces/zone/IAddressRegistry.sol";
+import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../../interfaces/external/tempo/IAddressRegistry.sol";
 
 import { ITempoEarnVault } from "../../../interfaces/spend/ITempoEarnVault.sol";
 import { IBridgeSpenderFactory } from "./interfaces/IBridgeSpenderFactory.sol";

@@ -5,7 +5,7 @@ import { ERC165Checker } from "@openzeppelin/contracts/utils/introspection/ERC16
 import { SafeTransferLib } from "solady/utils/SafeTransferLib.sol";
 import { IERC20Like } from "../interfaces/external/IERC20Like.sol";
 import { StdPrecompiles } from "tempo-std/StdPrecompiles.sol";
-import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../interfaces/zone/IAddressRegistry.sol";
+import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../interfaces/external/tempo/IAddressRegistry.sol";
 import { IERC20Allowance } from "../interfaces/external/IERC20Allowance.sol";
 import { ISpender } from "../interfaces/zone/ISpender.sol";
 import { SpenderAuth } from "../zone/spenders/SpenderAuth.sol";

@@ -6,7 +6,7 @@ pragma solidity ^0.8.36;
 
 import { ZoneRouter } from "../../src/zone/ZoneRouter.sol";
 import { ZoneRouterFactory } from "../../src/zone/ZoneRouterFactory.sol";
-import { ADDRESS_REGISTRY_ADDRESS } from "../../src/interfaces/zone/IAddressRegistry.sol";
+import { ADDRESS_REGISTRY_ADDRESS } from "../../src/interfaces/external/tempo/IAddressRegistry.sol";
 import { SendSpender } from "../../src/zone/spenders/SendSpender.sol";
 import { IEarnVault } from "../../src/interfaces/earn/IEarnVault.sol";
 import { IEarnVaultWithdrawCallback } from "../../src/interfaces/earn/IEarnWithdrawCallback.sol";

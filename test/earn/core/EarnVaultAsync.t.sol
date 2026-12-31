@@ -14,7 +14,10 @@ import {
     ITIP403Registry,
     TIP403_REGISTRY_ADDRESS
 } from "../../../src/interfaces/external/tempo/ITIP403Registry.sol";
-import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../../src/interfaces/zone/IAddressRegistry.sol";
+import {
+    ADDRESS_REGISTRY_ADDRESS,
+    IAddressRegistry
+} from "../../../src/interfaces/external/tempo/IAddressRegistry.sol";
 import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import {
