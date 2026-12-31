@@ -52,23 +52,42 @@ describe('quoteEarnDeposit', () => {
       await quoteEarnDeposit(quoteClient({ ...empty, previewDeposit: 5_000n }), stack, 5_000n),
     ).toBe(50n)
   })
-  test('refuses an overstated quote only when the mint it may actually be is refused too', async () => {
-    // At 1.05 engine shares per EarnShare unit, 22 lose a unit to rounding but 21 convert exactly.
-    const rate = {
-      totalEarnShares: 1_000_000_000n,
-      engineShares: 1_050_000_000n,
-      previewAccruedFees: { totalFeeEarnShares: 0n },
-    }
-    await expect(
-      quoteEarnDeposit(quoteClient({ ...rate, previewDeposit: 22n }), stack, 22n),
-    ).rejects.toThrow('Deposit is too small')
-    // Upshift's NAV inversion may quote one receipt unit above the 21 the deposit mints.
+  test('holds an inexact quote to every amount the engine can mint', async () => {
     const upshift = { ...stack, engineKind: 'upshift' } as const
-    const quoted = { ...rate, vault: address, previewRedemption: [1_000_000n, 1_000_000n] }
-    expect(await quoteEarnDeposit(quoteClient(quoted), upshift, 22n)).toBe(20n)
-    // 23 and 22 both lose a unit, so the deposit is refused whichever the vault mints.
-    await expect(quoteEarnDeposit(quoteClient(quoted), upshift, 23n)).rejects.toThrow(
+    const atPar = { vault: address, previewRedemption: [1_000_000n, 1_000_000n] }
+    const noFees = { previewAccruedFees: { totalFeeEarnShares: 0n } }
+    // Upshift's NAV inversion brackets the mint: 22 assets mint 21 or 22 receipt units.
+    // At 1.05 engine shares per EarnShare unit 21 convert exactly, but 22 lose a unit to rounding.
+    const rate = { ...noFees, totalEarnShares: 1_000_000_000n, engineShares: 1_050_000_000n }
+    await expect(
+      quoteEarnDeposit(quoteClient({ ...rate, ...atPar }), upshift, 22n),
+    ).rejects.toThrow('Deposit is too small')
+    // When every amount converts, the quote is the output of the smallest, so the minimum holds.
+    expect(
+      await quoteEarnDeposit(
+        quoteClient({ ...noFees, ...atPar, engineShares: 100_000_000n }),
+        upshift,
+        22n,
+      ),
+    ).toBe(21n)
+    // A deposit that may mint nothing is refused: the engine reverts on a zero mint.
+    const thin = { ...noFees, ...atPar, totalEarnShares: 3n, engineShares: 2n, totalAssets: 2n }
+    await expect(quoteEarnDeposit(quoteClient(thin), upshift, 1n)).rejects.toThrow(
       'Deposit is too small',
+    )
+    // An 18-decimal receipt for a 6-decimal asset widens the bracket with the deposit; large mints
+    // round within one basis point at any amount in it.
+    const wide = {
+      ...noFees,
+      vault: address,
+      shareScale: 10n ** 18n,
+      previewRedemption: [1_000_000n, 1_000_000n],
+      totalEarnShares: 100_000_000n,
+      engineShares: 100n * 10n ** 18n,
+    }
+    const least = (6_000_000n * 10n ** 18n) / 1_000_001n
+    expect(await quoteEarnDeposit(quoteClient(wide), upshift, 6_000_000n)).toBe(
+      (least * 100_000_000n) / (100n * 10n ** 18n),
     )
   })
   test('rejects an engine migration between stack inspection and snapshot', async () => {

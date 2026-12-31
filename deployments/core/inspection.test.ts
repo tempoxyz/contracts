@@ -182,6 +182,16 @@ test('rejects a record that substitutes a different creation engine', async () =
   ).rejects.toThrow('does not match configured engine')
 })
 
+test('rejects inspecting an engine other than the one the caller reports on', async () => {
+  await expect(
+    inspectEarnDeployment(client() as never, profile, outputs, undefined, address('1')),
+  ).resolves.toBeDefined()
+  // A migration away and back between the caller's reads must not pass off this engine's checks.
+  await expect(
+    inspectEarnDeployment(client() as never, profile, outputs, undefined, address('99')),
+  ).rejects.toThrow('engine changed during verification')
+})
+
 test('inspects current custody after migration while retaining creation-engine predictions', async () => {
   const migrated = address('99')
   const overrides = {

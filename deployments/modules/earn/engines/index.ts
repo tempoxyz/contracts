@@ -107,8 +107,14 @@ export async function quoteEarnDeposit(
     readContract: (parameters) => client.readContract({ ...parameters, blockNumber } as never),
   }
   const vault = { address: stack.contracts.earnVault, abi: earnVaultAbi } as const
-  const [engineShares, supply, held, earnFees, currentEngine] = await Promise.all([
-    engineDefinitions[stack.engineKind].quoteDeposit(snapshot, stack.contracts, assets),
+  const definition = engineDefinitions[stack.engineKind]
+  const [minted, supply, held, earnFees, currentEngine] = await Promise.all([
+    definition.quoteDepositRange
+      ? definition.quoteDepositRange(snapshot, stack.contracts, assets)
+      : definition.quoteDeposit(snapshot, stack.contracts, assets).then((shares) => ({
+          least: shares,
+          most: shares,
+        })),
     snapshot.readContract({ ...vault, functionName: 'totalEarnShares' }),
     snapshot.readContract({ ...vault, functionName: 'engineShares' }),
     snapshot.readContract({ ...vault, functionName: 'earnFees' }),
@@ -116,7 +122,6 @@ export async function quoteEarnDeposit(
   ])
   if (getAddress(currentEngine) !== getAddress(stack.contracts.engine))
     throw new Error('EarnVault engine changed before the deposit quote; reload the stack')
-  const overstatement = engineDefinitions[stack.engineKind].quoteOverstatement ?? 0n
   const fees = await snapshot.readContract({
     address: earnFees,
     abi: earnFeesAbi,
@@ -139,15 +144,14 @@ export async function quoteEarnDeposit(
     if (engineScale <= 0n || decimals > 77)
       throw new Error('Earn engine or share has an invalid scale')
     const earnShareScale = 10n ** BigInt(decimals)
-    const earnShares = (engineShares * earnShareScale) / engineScale
-    requireAcceptableConversion(engineShares, overstatement, engineScale, earnShareScale)
+    const earnShares = acceptableEarnShares(minted, engineScale, earnShareScale)
     // The vault admits a restart only when the stranded position and the unbacked supply's dilution are
-    // each within one basis point of the entry.
+    // each within one basis point of the entry, here the smallest one the deposit can mint.
+    const entry = minted.least
     if (
       restarts &&
-      (held > engineShares / 10_000n ||
-        engineShares - (engineShares * earnShares) / (earnShares + projectedSupply) >
-          engineShares / 10_000n)
+      (held > entry / 10_000n ||
+        entry - (entry * earnShares) / (earnShares + projectedSupply) > entry / 10_000n)
     )
       throw new Error('EarnVault has active supply without managed backing')
     return earnShares
@@ -155,34 +159,33 @@ export async function quoteEarnDeposit(
 
   if (held === 0n) throw new Error('EarnVault has active supply without managed backing')
   // Deposit accrues fee shares and reanchors to managed custody before converting venue output.
-  const earnShares = (engineShares * projectedSupply) / held
-  requireAcceptableConversion(engineShares, overstatement, held, projectedSupply)
-  return earnShares
+  return acceptableEarnShares(minted, held, projectedSupply)
 }
 
 /**
- * The vault refuses an entry whose floor-rounded EarnShare is worth over one basis point less at its
- * rate. The loss is not monotone in the minted amount, so an engine whose quote may overstate the mint
- * is refused only when every amount it could actually mint would be.
+ * The EarnShare a deposit is sure to receive. The vault refuses a zero mint, and an entry whose
+ * floor-rounded EarnShare is worth over one basis point less at its rate. The quote must hold for
+ * every amount the engine can mint, so any refused amount in the range refuses the deposit, and the
+ * result is the output of the smallest.
  */
-function requireAcceptableConversion(
-  engineShares: bigint,
-  overstatement: bigint,
+function acceptableEarnShares(
+  minted: { least: bigint; most: bigint },
   rateEngineShares: bigint,
   rateEarnShares: bigint,
 ) {
-  for (
-    let minted = engineShares;
-    minted >= 0n && engineShares - minted <= overstatement;
-    minted--
-  ) {
-    const represented =
-      (((minted * rateEarnShares) / rateEngineShares) * rateEngineShares) / rateEarnShares
-    if (minted - represented <= minted / 10_000n) return
-  }
-  throw new Error(
+  const tooSmall = new Error(
     'Deposit is too small: rounding to whole EarnShare units would lose over one basis point',
   )
+  const earnShares = (minted.least * rateEarnShares) / rateEngineShares
+  if (earnShares === 0n) throw tooSmall
+  // Rounding loses at most ceil((rateEngineShares - 1) / rateEarnShares), so larger mints all pass.
+  const maxLoss = (rateEngineShares - 1n + rateEarnShares - 1n) / rateEarnShares
+  for (let amount = minted.least; amount <= minted.most && amount / 10_000n < maxLoss; amount++) {
+    const represented =
+      (((amount * rateEarnShares) / rateEngineShares) * rateEngineShares) / rateEarnShares
+    if (amount - represented > amount / 10_000n) throw tooSmall
+  }
+  return earnShares
 }
 
 /** Resolves a migrated engine's supported adapter; ambiguous or unknown interfaces fail closed. */

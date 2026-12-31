@@ -129,7 +129,8 @@ binding inspection checks that the engine's vault reports its asset and receipt 
 deposits blocked while the vault's NAV report is older than `maxNavAge`. The lifecycle sends the
 engine one base unit, which keeps its base-asset balance slot nonzero as deposits pass through; no
 engine read counts it. Deposit quotes invert the vault's redemption value before fees, since the
-vault exposes no deposit preview.
+vault exposes no deposit preview. That value rounds down, so the quote brackets the mint and holds
+only if every amount in the bracket converts; it reports the smallest amount's EarnShare.
 
 [Local fixture](../../../script/earn/local/contracts/LocalUpshift.sol) · [Queued exit scenario](../../../e2e/modules/upshift/module.ts).
 

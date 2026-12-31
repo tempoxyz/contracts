@@ -686,6 +686,8 @@ export async function verifyEarnProfile(
     options.rpcUrl,
     outputs,
     record.source.factoryDeploymentId,
+    undefined,
+    inspectedEngine,
   )
   await verifyDeploymentProvenance(client, record)
   await verifyRecordedDeploymentSources({ ...options, client, profile, record })

@@ -98,8 +98,15 @@ export type Engine = {
   ): Promise<EngineReadiness | undefined>
   /** Engine shares a deposit of `assets` mints at the current state; EarnVault converts them. */
   quoteDeposit(client: ReadClient, stack: EngineStack, assets: bigint): Promise<bigint>
-  /** Engine-share units by which `quoteDeposit` may exceed what the deposit actually mints. */
-  quoteOverstatement?: bigint
+  /**
+   * The fewest and most engine shares a deposit of `assets` can mint, for an engine whose venue has no
+   * exact deposit preview. Without it, `quoteDeposit` is taken as exact.
+   */
+  quoteDepositRange?(
+    client: ReadClient,
+    stack: EngineStack,
+    assets: bigint,
+  ): Promise<{ least: bigint; most: bigint }>
 }
 
 /** The shared factory that provisions one engine kind from a venue. */
