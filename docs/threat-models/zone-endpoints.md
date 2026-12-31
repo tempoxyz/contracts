@@ -232,7 +232,7 @@ The design accepts these risks. They are decisions, not gaps.
 - **Dependency owners can change live routes.** The Earn vault's owner can replace its engine, the pool's
   owner its oracle, and Bridge its "TS" handler or clone implementation. Nothing is registered again, and
   callbacks already queued run the new code. A proxy can change the same way at its own address. Each
-  callback bounds this: it approves at most the amount quoted, measures balances exactly, converts only at
+  callback bounds this: it approves at most the amount quoted plus one standing unit, measures balances exactly, converts only at
   par, applies the signed minimum, and checks the factory, clone, destination and vault
   (`src/endpoints/EarnEndpoint.sol`: `_execute`, `_swap`, `src/endpoints/BridgeCardEndpoint.sol`:
   `_checkProgram`, `_execute`). Those checks do not show that a new engine keeps a vault's assets safe. An
@@ -261,6 +261,17 @@ The design accepts these risks. They are decisions, not gaps.
 - **Activation is one-way, and its probe is narrow.** It proves that `returnToZone` exists, not that its fee
   or result matches the settlement check. A mismatch bounces every callback on that Portal. The
   [canary](../endpoints/design.md#activating-returns) covers this before production.
+- **Spenders keep a standing unit.** Every vault, pool, clone and Portal an endpoint has paid keeps a
+  one-unit allowance, and the endpoint keeps one unit of each token it moves, so callbacks reuse those slots
+  (`src/endpoints/ZoneEndpoint.sol`: `_approve`, `_spent`, `seed`). Unregistering a route does not revoke
+  its spenders' units, and there is no revoke call. A spender can take its token's seed at rest. That spends its
+  own unit, which `seed` does not restore, so its next approval and the balance slot cost extra gas until
+  someone seeds the token and a callback restores the unit. A clone that still holds an
+  EarnShare unit from this endpoint, left by any route that paid it in EarnShare, including a direct EarnShare
+  route and one since unregistered, can take one share during a converted payment on the same program
+  when the vault debits less than quoted, because that payment checks the share debit only against the quote
+  (`src/endpoints/BridgeCardEndpoint.sol`: `_execute`). Each case costs at most one unit and needs a
+  dependency the route already trusts to misbehave.
 - **Callbacks cost more than a prepared router's**, and one that runs out of gas bounces after the card was
   approved ([callback gas](../endpoints/design.md#callback-gas)).
 
