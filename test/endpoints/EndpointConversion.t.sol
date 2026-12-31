@@ -320,6 +320,25 @@ contract EndpointConversionTest is DirectPoolFixture {
         }
     }
 
+    /// @dev A pool that moves the right amount but reports another is refused too.
+    function test_badFillsCannotSettleAnEarnRoute() public {
+        IPropAMMVenue pool = _pool();
+        bytes32[2] memory ids = [_convertedPosition(pool, true, 0), _convertedPosition(pool, false, 0)];
+        for (uint256 n; n < ids.length; ++n) {
+            address input = earn.route(ids[n]).input;
+            uint256 balance = ITIP20(input).balanceOf(address(first));
+            for (uint8 fault = 1; fault <= uint8(type(ParityPool.Fault).max); ++fault) {
+                ParityPool(address(pool)).change(ParityPool.Fault(fault));
+                _rejected();
+                _deliver(first, address(earn), input, AMOUNT, _instruction(ids[n], 0));
+                assertEq(ITIP20(input).balanceOf(address(first)), balance);
+            }
+            ParityPool(address(pool)).change(ParityPool.Fault.None);
+            _deliver(first, address(earn), input, AMOUNT, _instruction(ids[n], 0));
+            assertTrue(earn.isSettled(ids[n], REF));
+        }
+    }
+
     /// @dev The pool keeps rounding credit per customer, and a route belongs to one org on one Portal.
     function test_eachRouteIsItsOwnPoolCustomer() public {
         ParityPool pool = ParityPool(address(_pool()));
@@ -395,6 +414,36 @@ contract EndpointConversionTest is DirectPoolFixture {
             vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
             _convertedProgram(pool, 0);
         }
+    }
+
+    /// @dev The pool trades the vault's asset for the route's other token, so only the asset itself is wrong.
+    function test_convertedRoutesNeedATip20AssetOtherThanTheShare() public {
+        bytes memory query = abi.encodeCall(earnVault.asset, ());
+        address[2] memory invalid = [address(earnShare), stray];
+        for (uint256 n; n < invalid.length; ++n) {
+            IPropAMMVenue pool = IPropAMMVenue(address(new ParityPool(invalid[n], address(unit))));
+            vm.mockCall(address(earnVault), query, abi.encode(invalid[n]));
+            vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+            _convertedPosition(pool, true, 0);
+            vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+            _convertedPosition(pool, false, 0);
+            vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+            _convertedProgram(pool, 0);
+        }
+    }
+
+    /// @dev Either order of the pair works. One token of it is not enough, on either side.
+    function test_thePoolMayListTheRoutePairInEitherOrder() public {
+        address[2][4] memory partials =
+            [[address(usd), stray], [stray, address(usd)], [address(unit), stray], [stray, address(unit)]];
+        for (uint256 n; n < partials.length; ++n) {
+            IPropAMMVenue pool = IPropAMMVenue(address(new ParityPool(partials[n][0], partials[n][1])));
+            vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+            _convertedPosition(pool, true, 0);
+        }
+        IPropAMMVenue reversed = IPropAMMVenue(address(new ParityPool(address(unit), address(usd))));
+        assertNotEq(_convertedPosition(reversed, true, 0), 0);
+        assertNotEq(_convertedPosition(reversed, false, 0), 0);
     }
 
     function test_thePoolMustTradeExactlyTheRoutePair() public {

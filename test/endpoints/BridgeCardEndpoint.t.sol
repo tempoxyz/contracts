@@ -114,7 +114,8 @@ contract BridgeCardEndpointTest is EndpointFixture {
     }
 
     function test_noHandlerBuiltForAnotherFactory() public {
-        Route memory r = _route(first, address(usd), address(usd));
+        // The fixture registered the unsalted route, which would be refused whatever the handler says.
+        Route memory r = _salted(_route(first, address(usd), address(usd)), "v2");
         IEarnVault none = IEarnVault(address(0));
         IPropAMMVenue noPool = IPropAMMVenue(address(0));
         SpenderTempoSpend other = new SpenderTempoSpend(IFactory(makeAddr("other factory")));
@@ -128,6 +129,38 @@ contract BridgeCardEndpointTest is EndpointFixture {
         bridgeFactory.setSpenderHandler(PREFIX_TEMPO_SPEND, ISpenderHandler(noGetter));
         vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
         cards.register(r, abi.encode(CardTerms(SPENDER_ID, settlement, address(none), address(noPool))));
+    }
+
+    /// @dev The right factory counts only as a successful call's single, clean address word.
+    function test_handlerMustReturnItsFactoryAsOneAddress() public {
+        address handler = address(bridgeFactory.getSpenderHandlerWithCheckedPermissions(PREFIX_TEMPO_SPEND, spender));
+        bytes memory query = abi.encodeWithSignature("FACTORY()");
+        bytes memory valid = abi.encode(address(bridgeFactory));
+        bytes[4] memory invalid = [
+            bytes(""),
+            abi.encodePacked(address(bridgeFactory)),
+            bytes.concat(valid, bytes32(0)),
+            abi.encode(uint256(uint160(address(bridgeFactory))) | 1 << 160)
+        ];
+        for (uint256 i; i < invalid.length; ++i) {
+            vm.mockCall(handler, query, invalid[i]);
+            vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+            _program(first, false, "v2");
+        }
+        vm.mockCallRevert(handler, query, valid);
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        _program(first, false, "v2");
+        vm.mockCall(handler, query, valid);
+        assertNotEq(_program(first, false, "v2"), 0);
+    }
+
+    function test_theProgramCloneMustBeDeployed() public {
+        bytes memory code = spender.code;
+        vm.etch(spender, "");
+        vm.expectRevert(ZoneEndpoint.InvalidRoute.selector);
+        _program(first, false, "v2");
+        vm.etch(spender, code);
+        assertNotEq(_program(first, false, "v2"), 0);
     }
 
     function test_routeMustMatchTheInputAndTheReferenceIsUsedOnce() public {

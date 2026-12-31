@@ -198,7 +198,8 @@ contract EndpointConfigTest is EndpointFixture {
 
     function test_vaultMustHaveATip20AssetAndAnEngine() public {
         IEarnVault v = IEarnVault(address(earnVault));
-        Route memory r = _route(first, address(usd), address(earnShare));
+        // The fixture registered the unsalted route, which would be refused whatever the vault says.
+        Route memory r = _salted(_route(first, address(usd), address(earnShare)), "v2");
         IPropAMMVenue none = IPropAMMVenue(address(0));
         vm.mockCall(address(v), abi.encodeCall(v.asset, ()), abi.encode(stray));
         _invalidVault(r, none, "invalid asset");
@@ -233,7 +234,9 @@ contract EndpointConfigTest is EndpointFixture {
         _invalidProgram(_route(first, address(unit), address(unit)), vault, none, "neither");
         // Even the right vault must have current program admission at installation.
         _bridgeGovernorCall(abi.encodePacked("TSUV", uint8(0), address(earnVault)));
-        _invalidProgram(_route(first, address(earnShare), address(earnShare)), vault, none, "not admitted");
+        // Salted, since the fixture registered the unsalted route. The same route registers once admitted.
+        Route memory r = _salted(_route(first, address(earnShare), address(earnShare)), "admitted");
+        _invalidProgram(r, vault, none, "not admitted");
         _bridgeGovernorCall(abi.encodePacked("TSUV", uint8(1), address(earnVault)));
         assertNotEq(_program(first, true, "admitted"), 0);
     }
