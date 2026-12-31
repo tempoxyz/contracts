@@ -148,4 +148,5 @@ export const upshift = defineEngine({
     if (navPerShare === 0n) throw new Error('Upshift vault quoted a zero NAV per receipt token')
     return (assets * shareScale) / navPerShare
   },
+  quoteOverstatement: 1n,
 })

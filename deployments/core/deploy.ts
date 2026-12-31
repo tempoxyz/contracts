@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { erc20Abi, getAddress, isHex, type Address, type Hex, type PublicClient } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 
+import { earnVaultAbi } from '../abis/index.js'
 import { engineDefinitions, inspectEngineBindings } from '../modules/earn/engines/index.js'
 import {
   capabilityModules,
@@ -674,6 +675,12 @@ export async function verifyEarnProfile(
     }
   }
   const outputs = { ...record.addresses, ...discovered }
+  const earnVault = requiredOutput(outputs, 'earnVault')
+  const inspectedEngine = await client.readContract({
+    address: earnVault,
+    abi: earnVaultAbi,
+    functionName: 'engine',
+  })
   const inspection = await verifyEarnDeploymentState(
     profile,
     options.rpcUrl,
@@ -687,8 +694,11 @@ export async function verifyEarnProfile(
     creationEngine: engineAddress(profile, outputs),
     engineKind: profile.engine.kind,
     asset: requiredOutput(outputs, 'asset'),
-    earnVault: requiredOutput(outputs, 'earnVault'),
+    earnVault,
   })
+  // Readiness is reported only for the engine whose owner the inspection above accepted.
+  if (engine !== getAddress(inspectedEngine))
+    throw new Error('EarnVault engine changed during verification; rerun verify')
   return {
     profile,
     deploymentIntentHash: deploymentIntentHash(profile),

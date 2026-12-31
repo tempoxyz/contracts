@@ -116,6 +116,7 @@ export async function quoteEarnDeposit(
   ])
   if (getAddress(currentEngine) !== getAddress(stack.contracts.engine))
     throw new Error('EarnVault engine changed before the deposit quote; reload the stack')
+  const overstatement = engineDefinitions[stack.engineKind].quoteOverstatement ?? 0n
   const fees = await snapshot.readContract({
     address: earnFees,
     abi: earnFeesAbi,
@@ -139,7 +140,7 @@ export async function quoteEarnDeposit(
       throw new Error('Earn engine or share has an invalid scale')
     const earnShareScale = 10n ** BigInt(decimals)
     const earnShares = (engineShares * earnShareScale) / engineScale
-    requireAcceptableConversion(engineShares, earnShares, engineScale, earnShareScale)
+    requireAcceptableConversion(engineShares, overstatement, engineScale, earnShareScale)
     // The vault admits a restart only when the stranded position and the unbacked supply's dilution are
     // each within one basis point of the entry.
     if (
@@ -155,22 +156,33 @@ export async function quoteEarnDeposit(
   if (held === 0n) throw new Error('EarnVault has active supply without managed backing')
   // Deposit accrues fee shares and reanchors to managed custody before converting venue output.
   const earnShares = (engineShares * projectedSupply) / held
-  requireAcceptableConversion(engineShares, earnShares, held, projectedSupply)
+  requireAcceptableConversion(engineShares, overstatement, held, projectedSupply)
   return earnShares
 }
 
-/** The vault refuses an entry whose floor-rounded EarnShare is worth over one basis point less at its rate. */
+/**
+ * The vault refuses an entry whose floor-rounded EarnShare is worth over one basis point less at its
+ * rate. The loss is not monotone in the minted amount, so an engine whose quote may overstate the mint
+ * is refused only when every amount it could actually mint would be.
+ */
 function requireAcceptableConversion(
   engineShares: bigint,
-  earnShares: bigint,
+  overstatement: bigint,
   rateEngineShares: bigint,
   rateEarnShares: bigint,
 ) {
-  const represented = (earnShares * rateEngineShares) / rateEarnShares
-  if (engineShares - represented > engineShares / 10_000n)
-    throw new Error(
-      'Deposit is too small: rounding to whole EarnShare units would lose over one basis point',
-    )
+  for (
+    let minted = engineShares;
+    minted >= 0n && engineShares - minted <= overstatement;
+    minted--
+  ) {
+    const represented =
+      (((minted * rateEarnShares) / rateEngineShares) * rateEngineShares) / rateEarnShares
+    if (minted - represented <= minted / 10_000n) return
+  }
+  throw new Error(
+    'Deposit is too small: rounding to whole EarnShare units would lose over one basis point',
+  )
 }
 
 /** Resolves a migrated engine's supported adapter; ambiguous or unknown interfaces fail closed. */

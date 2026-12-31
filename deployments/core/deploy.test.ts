@@ -382,6 +382,22 @@ describe('verifyEarnProfile engine readiness', () => {
         rpcUrl: 'https://chain.test',
       })
       expect(readiness).toMatchObject({ status: 'blocked' })
+
+      // A migration after inspection accepted the engine's owner is not reported as that engine.
+      vi.spyOn(Reconcile, 'verifyEarnDeploymentState').mockImplementation(async () => {
+        reads[at(10)] = upshift(true)
+        reads[earnVault]!.engine = at(10)
+        return {}
+      })
+      reads[earnVault]!.engine = current
+      await expect(
+        verifyEarnProfile({
+          environment: {},
+          profilePath: 'profile.json',
+          root,
+          rpcUrl: 'https://chain.test',
+        }),
+      ).rejects.toThrow('engine changed during verification')
     } finally {
       vi.restoreAllMocks()
     }

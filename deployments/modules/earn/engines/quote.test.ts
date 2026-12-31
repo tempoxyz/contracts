@@ -52,6 +52,25 @@ describe('quoteEarnDeposit', () => {
       await quoteEarnDeposit(quoteClient({ ...empty, previewDeposit: 5_000n }), stack, 5_000n),
     ).toBe(50n)
   })
+  test('refuses an overstated quote only when the mint it may actually be is refused too', async () => {
+    // At 1.05 engine shares per EarnShare unit, 22 lose a unit to rounding but 21 convert exactly.
+    const rate = {
+      totalEarnShares: 1_000_000_000n,
+      engineShares: 1_050_000_000n,
+      previewAccruedFees: { totalFeeEarnShares: 0n },
+    }
+    await expect(
+      quoteEarnDeposit(quoteClient({ ...rate, previewDeposit: 22n }), stack, 22n),
+    ).rejects.toThrow('Deposit is too small')
+    // Upshift's NAV inversion may quote one receipt unit above the 21 the deposit mints.
+    const upshift = { ...stack, engineKind: 'upshift' } as const
+    const quoted = { ...rate, vault: address, previewRedemption: [1_000_000n, 1_000_000n] }
+    expect(await quoteEarnDeposit(quoteClient(quoted), upshift, 22n)).toBe(20n)
+    // 23 and 22 both lose a unit, so the deposit is refused whichever the vault mints.
+    await expect(quoteEarnDeposit(quoteClient(quoted), upshift, 23n)).rejects.toThrow(
+      'Deposit is too small',
+    )
+  })
   test('rejects an engine migration between stack inspection and snapshot', async () => {
     await expect(
       quoteEarnDeposit(quoteClient({ engine: `0x${'2'.repeat(40)}` }), stack, 10_000_000n),
