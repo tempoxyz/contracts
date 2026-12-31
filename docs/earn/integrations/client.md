@@ -230,7 +230,7 @@ the original error for logs.
 
 | Response                  | Errors                                                                                                                      | Client behavior                                                                                        |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Fix the request           | `ZeroAmount`, `ZeroAddress`, `ZeroMinimumAssets`, `ZeroMinimumEarnShares`                                                   | Correct locally before requesting another signature.                                                   |
+| Fix the request           | `ZeroAmount`, `ZeroAddress`, `InvalidReceiver`, `ZeroMinimumAssets`, `ZeroMinimumEarnShares`                                | Correct locally before requesting another signature.                                                   |
 | Get fresh authorization   | `MinimumEarnSharesNotMet`, `MinimumAssetsNotMet`, `ExceedsMaxEarnShares`                                                    | Requote, recompute the bound, and have the user approve the new terms.                                 |
 | Wait for availability     | `DepositsPaused`, `MaxManagedAssetsExceeded`, Veda `StaleAccountantRate`, PropAMM `InvalidOracle`, Upshift `StaleNav`       | Surface the unavailable path. A `depositsPaused()` pre-check is optional; simulation is authoritative. |
 | Offer another exit        | `EngineCapabilityUnsupported`, Veda `QueueUnavailable`, Upshift `CancelUnsupported`, immediate venue-liquidity failures     | Fall back to another advertised immediate or queued path.                                              |
@@ -266,8 +266,11 @@ The revert table above sets the client response; these notes add only action-spe
   and `UnexpectedVenueSharesBurned` mean incompatible token or venue behavior.
 - `requestRedeem(earnShares, receiver, engineData)`: the EarnShare is burned when the request is
   created, so a successful receipt means the user holds a claim rather than a position; if the
-  engine's request fails, the burn and approval roll back with it. `engineData` is interpreted by
-  the engine; Veda's encoding, payout floor, and errors are in
+  engine's request fails, the burn and approval roll back with it. `InvalidReceiver(receiver)` means
+  the request cannot pay that receiver: it is the EarnVault, its engine or a TIP-20 token
+  address, the base asset's transfer policy does not allow it as a recipient, or it is a virtual
+  address without a registered master. A paused base asset does not block requests. `engineData` is
+  interpreted by the engine; Veda's encoding, payout floor, and errors are in
   [Veda](../modules/veda.md#build-a-queued-request). The returned `requestId` (`bytes32`, also in
   the `RedeemRequested` event) identifies the claim.
 - `cancelRedeem(requestId, minReceiverEarnShares)` remints EarnShare to the stored receiver at the

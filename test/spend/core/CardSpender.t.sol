@@ -14,7 +14,10 @@ import { IEarnWithdrawCallback } from "../../../src/interfaces/earn/IEarnWithdra
 import { ICardProvider } from "../../../src/interfaces/spend/ICardProvider.sol";
 import { ITempoEarnVault } from "../../../src/interfaces/spend/ITempoEarnVault.sol";
 import { CoreEnv } from "./harness/CoreEnv.sol";
-import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../../src/interfaces/zone/IAddressRegistry.sol";
+import {
+    ADDRESS_REGISTRY_ADDRESS,
+    IAddressRegistry
+} from "../../../src/interfaces/external/tempo/IAddressRegistry.sol";
 
 import {
     CallbackReceiverVault,

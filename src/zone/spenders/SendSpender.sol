@@ -3,7 +3,7 @@ pragma solidity ^0.8.36;
 
 import { IERC20Metadata } from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 
-import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../interfaces/zone/IAddressRegistry.sol";
+import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../interfaces/external/tempo/IAddressRegistry.sol";
 import { IERC20Allowance } from "../../interfaces/external/IERC20Allowance.sol";
 import { ISpender } from "../../interfaces/zone/ISpender.sol";
 import { SpenderAuth } from "./SpenderAuth.sol";

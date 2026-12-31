@@ -9,6 +9,15 @@ import { IEarnFees } from "../../../src/interfaces/earn/IEarnFees.sol";
 import { IEarnEngine } from "../../../src/interfaces/earn/engines/IEarnEngine.sol";
 import { IEarnEngineAsyncRedeem } from "../../../src/interfaces/earn/engines/IEarnEngineAsyncRedeem.sol";
 import { IEarnEngineFeeValuation } from "../../../src/interfaces/earn/engines/IEarnEngineFeeValuation.sol";
+import {
+    ITIP20PolicyAccess,
+    ITIP403Registry,
+    TIP403_REGISTRY_ADDRESS
+} from "../../../src/interfaces/external/tempo/ITIP403Registry.sol";
+import {
+    ADDRESS_REGISTRY_ADDRESS,
+    IAddressRegistry
+} from "../../../src/interfaces/external/tempo/IAddressRegistry.sol";
 import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import {
@@ -321,6 +330,94 @@ contract EarnVaultAsyncTest is Test {
         assertEq(core.pendingRedeem(id).receiver, nearPrefix);
         assertEq(core.openRedeemRequestCount(), 1);
         assertEq(share.balanceOf(user), 6 ether);
+    }
+
+    /// @dev The registries are mocked here; test/spend/core/EarnRequestReceiver.t.sol runs on the real ones.
+    function testRequestRejectsReceiversATip20AssetRefuses() public {
+        uint64 policy = 7;
+        address master = address(0xAA57E2);
+        address forbidden = address(0xF0);
+        address virtualReceiver = address(0x1111);
+        address unregistered = address(0x2222);
+        address tip20 = address((uint160(0x20C000000000000000000000) << 64) | 1);
+        deployCodeTo("EarnVaultMocks.sol:CoreMockToken", abi.encode("Asset", "AST", 18), tip20);
+        asset = CoreMockToken(tip20);
+        share = new CoreMockToken("Share", "SH", 18);
+        engine = new CoreMockAsyncEngine(asset);
+        core = EarnVaultTestDeployer.deploy(address(engine), address(share), operator, earnVaultTestNoFees());
+        engine.setCore(core);
+        asset.mint(user, 100 ether);
+        _deposit(10 ether);
+
+        vm.mockCall(tip20, abi.encodeCall(ITIP20PolicyAccess.transferPolicyId, ()), abi.encode(policy));
+        _mockPayee(receiver, receiver);
+        _mockPayee(forbidden, forbidden);
+        _mockPayee(virtualReceiver, master);
+        vm.mockCallRevert(
+            ADDRESS_REGISTRY_ADDRESS, abi.encodeCall(IAddressRegistry.resolveRecipient, (unregistered)), "UNREGISTERED"
+        );
+        _mockRecipient(policy, receiver, true);
+        _mockRecipient(policy, forbidden, false);
+        _mockRecipient(policy, master, true);
+
+        vm.startPrank(user);
+        share.approve(address(core), type(uint256).max);
+        vm.expectRevert(abi.encodeWithSelector(EarnVault.InvalidReceiver.selector, forbidden));
+        core.requestRedeem(2 ether, "", forbidden);
+        vm.expectRevert(abi.encodeWithSelector(EarnVault.InvalidReceiver.selector, unregistered));
+        core.requestRedeem(2 ether, "", unregistered);
+        assertEq(core.openRedeemRequestCount(), 0);
+        assertEq(share.balanceOf(user), 10 ether);
+
+        // The policy is asked about the master a virtual address credits; the request keeps the address it named.
+        core.requestRedeem(2 ether, "", receiver);
+        bytes32 id = core.requestRedeem(2 ether, "", virtualReceiver);
+        assertEq(core.pendingRedeem(id).receiver, virtualReceiver);
+
+        _mockRecipient(policy, master, false);
+        vm.expectRevert(abi.encodeWithSelector(EarnVault.InvalidReceiver.selector, virtualReceiver));
+        core.requestRedeem(2 ether, "", virtualReceiver);
+        vm.stopPrank();
+        assertEq(core.openRedeemRequestCount(), 2);
+    }
+
+    /// @dev Without the TIP-1022 registry a receiver credits itself, so the request still queues.
+    function testRequestQueuesWithoutTheAddressRegistry() public {
+        uint64 policy = 7;
+        address tip20 = address((uint160(0x20C000000000000000000000) << 64) | 1);
+        deployCodeTo("EarnVaultMocks.sol:CoreMockToken", abi.encode("Asset", "AST", 18), tip20);
+        asset = CoreMockToken(tip20);
+        share = new CoreMockToken("Share", "SH", 18);
+        engine = new CoreMockAsyncEngine(asset);
+        core = EarnVaultTestDeployer.deploy(address(engine), address(share), operator, earnVaultTestNoFees());
+        engine.setCore(core);
+        asset.mint(user, 100 ether);
+        _deposit(10 ether);
+
+        vm.etch(ADDRESS_REGISTRY_ADDRESS, "");
+        vm.mockCall(tip20, abi.encodeCall(ITIP20PolicyAccess.transferPolicyId, ()), abi.encode(policy));
+        _mockRecipient(policy, receiver, true);
+
+        vm.startPrank(user);
+        share.approve(address(core), type(uint256).max);
+        bytes32 id = core.requestRedeem(2 ether, "", receiver);
+        vm.stopPrank();
+        assertEq(core.pendingRedeem(id).receiver, receiver);
+        assertEq(core.openRedeemRequestCount(), 1);
+    }
+
+    function _mockPayee(address to, address payee) internal {
+        vm.mockCall(
+            ADDRESS_REGISTRY_ADDRESS, abi.encodeCall(IAddressRegistry.resolveRecipient, (to)), abi.encode(payee)
+        );
+    }
+
+    function _mockRecipient(uint64 policy, address account, bool allowed) internal {
+        vm.mockCall(
+            TIP403_REGISTRY_ADDRESS,
+            abi.encodeCall(ITIP403Registry.isAuthorizedRecipient, (policy, account)),
+            abi.encode(allowed)
+        );
     }
 
     function testCancellationRequiresAndEnforcesReceiverMinimum() public {

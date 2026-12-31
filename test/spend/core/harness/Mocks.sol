@@ -4,7 +4,10 @@ pragma solidity ^0.8.36;
 import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import { SafeTransferLib } from "solady/utils/SafeTransferLib.sol";
-import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../../../src/interfaces/zone/IAddressRegistry.sol";
+import {
+    ADDRESS_REGISTRY_ADDRESS,
+    IAddressRegistry
+} from "../../../../src/interfaces/external/tempo/IAddressRegistry.sol";
 
 import { CardSpend } from "../../../../src/spend/CardSpend.sol";
 import { CardSpender } from "../../../../src/spend/CardSpender.sol";

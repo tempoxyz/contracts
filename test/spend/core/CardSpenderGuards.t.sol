@@ -7,7 +7,10 @@ import { CardSpend } from "../../../src/spend/CardSpend.sol";
 import { CardSpender } from "../../../src/spend/CardSpender.sol";
 import { ICardProvider } from "../../../src/interfaces/spend/ICardProvider.sol";
 import { IEarnVaultWithdrawCallback } from "../../../src/interfaces/earn/IEarnWithdrawCallback.sol";
-import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../../src/interfaces/zone/IAddressRegistry.sol";
+import {
+    ADDRESS_REGISTRY_ADDRESS,
+    IAddressRegistry
+} from "../../../src/interfaces/external/tempo/IAddressRegistry.sol";
 import { CoreEnv } from "./harness/CoreEnv.sol";
 import {
     CallbackReceiverVault,
