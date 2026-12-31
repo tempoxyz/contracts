@@ -470,13 +470,22 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures msg.sender == earnVault
     /// @custom:ensures earnVault == old(earnVault) && earnShare == old(earnShare) && _valueScale() == old(_valueScale())
     /// @custom:ensures _currentFeeConfigId == old(_currentFeeConfigId) && totalClaimableEarnShares() == old(totalClaimableEarnShares())
-    /// @custom:ensures highWaterMark() >= old(highWaterMark())
-    /// @custom:ensures targetBase() != old(targetBase()) ==> targetBase() > old(_specTargetNow()) && targetStartedAt == uint40(block.timestamp)
+    /// @custom:ensures !old(feeBaselinesPending) ==> highWaterMark() >= old(highWaterMark())
+    /// @custom:ensures (!old(feeBaselinesPending) && targetBase() != old(targetBase())) ==> targetBase() > old(_specTargetNow()) && targetStartedAt == uint40(block.timestamp)
     /// @custom:ensures !old(_specFeesActive()) ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))
-    /// @custom:ensures !_feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == old(targetBase()) && targetStartedAt == old(targetStartedAt)
+    /// @custom:ensures (!old(feeBaselinesPending) && !_feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetBase() == old(targetBase()) && targetStartedAt == old(targetStartedAt)
+    /// @custom:ensures feeBaselinesPending ==> old(feeBaselinesPending)
+    /// @custom:ensures (old(_specFeesActive()) && old(feeBaselinesPending) && !feeBaselinesPending) ==> highWaterMark() == EarnFeeMath.ceilDiv(activeAssets * _valueScale(), activeSupply)
+    /// @custom:ensures (old(feeBaselinesPending) && feeBaselinesPending) ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))
     /// @dev The vault passes its active EarnShare supply and active assets after the entry, as for `accrueFees`.
+    ///      Pending baselines have no mark to ratchet, so an entry the valuation prices sets them at its value, as the
+    ///      next checkpoint would; otherwise growth until that checkpoint would be absorbed into its new mark.
     function initializeBaselines(uint256 activeSupply, uint256 activeAssets) external onlyEarnVault {
-        if (_feesActive()) _updateBaselinesAfterPrincipalEntry(activeSupply, activeAssets);
+        if (!_feesActive()) return;
+        if (!feeBaselinesPending) return _updateBaselinesAfterPrincipalEntry(activeSupply, activeAssets);
+        if (activeSupply == 0 || activeAssets == 0 || !_feeValuationFresh()) return;
+        feeBaselinesPending = false;
+        _initializeFeeBaselines(activeSupply, activeAssets);
     }
 
     /// @notice Restarts fee baselines at the value of a principal entry that reopened an empty pool.
@@ -514,7 +523,8 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures _pendingFeeSnapshots[requestId].feeConfigId != old(_pendingFeeSnapshots[requestId].feeConfigId) ==> _specRecorded(requestId, burnedEarnShares)
     /// @custom:ensures _pendingFeeSnapshots[requestId].feeConfigId != old(_pendingFeeSnapshots[requestId].feeConfigId) ==> _feeConfigs[_currentFeeConfigId].excess.openRequests == old(_feeConfigs[_currentFeeConfigId].excess.openRequests) + 1
     function recordRedeemRequest(bytes32 requestId, uint256 burnedEarnShares) external onlyEarnVault {
-        if (!_feesActive()) return;
+        // Pending baselines are no measure of this request's value: they belong to an earlier pool.
+        if (!_feesActive() || feeBaselinesPending) return;
         StoredFeeSnapshot storage pending = _pendingFeeSnapshots[requestId];
         if (pending.feeConfigId != 0) revert InvalidFeeConfiguration();
 
