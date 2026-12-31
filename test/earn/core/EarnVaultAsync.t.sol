@@ -323,6 +323,18 @@ contract EarnVaultAsyncTest is Test {
         assertEq(share.balanceOf(user), 6 ether);
     }
 
+    function testRequestRejectsReceiverTheAssetRefuses() public {
+        _deposit(10 ether);
+        vm.mockCallRevert(address(asset), abi.encodeCall(asset.transfer, (receiver, 0)), "REFUSED");
+        vm.startPrank(user);
+        share.approve(address(core), type(uint256).max);
+        vm.expectRevert(EarnVault.TokenCallFailed.selector);
+        core.requestRedeem(4 ether, "", receiver);
+        vm.stopPrank();
+        assertEq(core.openRedeemRequestCount(), 0);
+        assertEq(share.balanceOf(user), 10 ether);
+    }
+
     function testCancellationRequiresAndEnforcesReceiverMinimum() public {
         _deposit(10 ether);
         vm.startPrank(user);

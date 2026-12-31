@@ -266,7 +266,8 @@ The revert table above sets the client response; these notes add only action-spe
   and `UnexpectedVenueSharesBurned` mean incompatible token or venue behavior.
 - `requestRedeem(earnShares, receiver, engineData)`: the EarnShare is burned when the request is
   created, so a successful receipt means the user holds a claim rather than a position; if the
-  engine's request fails, the burn and approval roll back with it. `engineData` is interpreted by
+  engine's request fails, the burn and approval roll back with it. A receiver the base asset refuses
+  now, by its transfer policy or as an unregistered virtual address, reverts `TokenCallFailed`. `engineData` is interpreted by
   the engine; Veda's encoding, payout floor, and errors are in
   [Veda](../modules/veda.md#build-a-queued-request). The returned `requestId` (`bytes32`, also in
   the `RedeemRequested` event) identifies the claim.

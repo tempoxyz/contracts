@@ -1177,6 +1177,9 @@ contract EarnVault is IEarnVault {
         if (receiver == address(this) || receiver == engine_ || _isTip20Address(receiver)) {
             revert InvalidReceiver(receiver);
         }
+        // A receiver the asset refuses would leave the request open for good, which blocks {migrateEngine}. A
+        // zero transfer asks the token itself: its transfer policy, and a virtual address without a master.
+        _safeTransfer(asset, receiver, 0);
         // Async redemption stays a live check, as an engine may add or remove its queue. Installing the engine
         // proved it answers ERC-165 ({initialize}, {migrateEngine}), so only the interface itself is queried.
         if (!ERC165Checker.supportsERC165InterfaceUnchecked(engine_, type(IEarnEngineAsyncRedeem).interfaceId)) {

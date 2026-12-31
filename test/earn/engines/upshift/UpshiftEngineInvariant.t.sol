@@ -18,7 +18,7 @@ contract UpshiftEngineHandler is RevertRecordingHandler {
     uint256 private constant MAX_REQUESTS = 32;
     /// @dev Error(string), which the mock vault and token use for idle-cash shortfalls and blocked receivers.
     bytes4 private constant ERROR_STRING = 0x08c379a0;
-    /// @dev The EarnVault's failed token call, when it cannot pay a blocked stored receiver.
+    /// @dev The EarnVault's failed token call, when it cannot pay a blocked receiver.
     bytes4 private constant TOKEN_CALL_FAILED = bytes4(keccak256("TokenCallFailed()"));
 
     FaultyMockToken public immutable asset;
@@ -132,6 +132,8 @@ contract UpshiftEngineHandler is RevertRecordingHandler {
             requestIds.push(id);
             requesterOf[id] = actor;
         } catch (bytes memory reason) {
+            // The vault checks that the asset accepts the receiver before anything else can fail.
+            if (asset.blockedRecipient(actor)) return _expectOnly(reason, TOKEN_CALL_FAILED, bytes4(0), bytes4(0));
             // Off one engine share per EarnShare, an amount can convert to none or lose more than a basis point.
             _expectOnly(
                 reason,
