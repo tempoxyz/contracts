@@ -3,15 +3,11 @@ import {
   erc20Abi,
   getAbiItem,
   getAddress,
-  isAddressEqual,
-  parseEventLogs,
   type Address,
   type Hex,
-  type Log,
   type PublicClient,
 } from 'viem'
 
-import { earnRouterAbi } from '../abis/generated.js'
 import {
   tempoStateAbi,
   zoneFactoryAbi,
@@ -133,6 +129,16 @@ export async function registeredZone(l1Client: L1Client, zoneId: number) {
   }
 }
 
+/** The account each deposit pays the Portal's fee to, in the deposited token; undefined while deposits are free. */
+export async function zoneFeeRecipient(l1Client: L1Client, portal: Address) {
+  const contract = { address: portal, abi: zonePortalAbi } as const
+  const [fee, admin] = await Promise.all([
+    l1Client.readContract({ ...contract, functionName: 'calculateDepositFee' }),
+    l1Client.readContract({ ...contract, functionName: 'admin' }),
+  ])
+  return fee > 0n ? getAddress(admin) : undefined
+}
+
 function readInboxPortal(zoneClient: Pick<PublicClient, 'readContract'>) {
   return zoneClient.readContract({
     address: zoneInboxAddress,
@@ -226,38 +232,6 @@ export async function waitForWithdrawalProcessed(
     await new Promise((resolve) => setTimeout(resolve, parameters.pollingInterval))
   }
   throw new Error('Timed out waiting for the Portal to process the Zone withdrawal on Tempo L1')
-}
-
-/**
- * The EarnRouter event a processed withdrawal's callback emitted, from the processing receipt:
- * `router`'s event for `earnVault` with the action's ID. Throws when the callback emitted none.
- */
-export async function processedRouterEvent<const Name extends 'EarnDeposit' | 'EarnRedeem'>(
-  // Structural, so Tempo clients whose receipts also carry account-operation status qualify.
-  l1Client: { getTransactionReceipt(parameters: { hash: Hex }): Promise<{ logs: Log[] }> },
-  parameters: {
-    transactionHash: Hex
-    router: Address
-    earnVault: Address
-    actionId: Hex
-    eventName: Name
-  },
-) {
-  const receipt = await l1Client.getTransactionReceipt({ hash: parameters.transactionHash })
-  const event = parseEventLogs({
-    abi: earnRouterAbi,
-    eventName: parameters.eventName,
-    logs: receipt.logs,
-    strict: true,
-  }).find(
-    (log) =>
-      isAddressEqual(log.address, parameters.router) &&
-      isAddressEqual(log.args.earnVault, parameters.earnVault) &&
-      log.args.actionId === parameters.actionId,
-  )
-  if (!event)
-    throw new Error(`EarnRouter callback emitted no ${parameters.eventName} for its action`)
-  return event
 }
 
 /**

@@ -9,6 +9,12 @@ import { IEarnFees } from "../../../src/interfaces/earn/IEarnFees.sol";
 import { IEarnEngine } from "../../../src/interfaces/earn/engines/IEarnEngine.sol";
 import { IEarnEngineAsyncRedeem } from "../../../src/interfaces/earn/engines/IEarnEngineAsyncRedeem.sol";
 import { IEarnEngineFeeValuation } from "../../../src/interfaces/earn/engines/IEarnEngineFeeValuation.sol";
+import {
+    ITIP20PolicyAccess,
+    ITIP403Registry,
+    TIP403_REGISTRY_ADDRESS
+} from "../../../src/interfaces/external/tempo/ITIP403Registry.sol";
+import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../../src/interfaces/zone/IAddressRegistry.sol";
 import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import {
@@ -323,16 +329,67 @@ contract EarnVaultAsyncTest is Test {
         assertEq(share.balanceOf(user), 6 ether);
     }
 
-    function testRequestRejectsReceiverTheAssetRefuses() public {
+    /// @dev The registries are mocked here; test/spend/core/EarnRequestReceiver.t.sol runs on the real ones.
+    function testRequestRejectsReceiversATip20AssetRefuses() public {
+        uint64 policy = 7;
+        address master = address(0xAA57E2);
+        address forbidden = address(0xF0);
+        address virtualReceiver = address(0x1111);
+        address unregistered = address(0x2222);
+        address tip20 = address((uint160(0x20C000000000000000000000) << 64) | 1);
+        deployCodeTo("EarnVaultMocks.sol:CoreMockToken", abi.encode("Asset", "AST", 18), tip20);
+        asset = CoreMockToken(tip20);
+        share = new CoreMockToken("Share", "SH", 18);
+        engine = new CoreMockAsyncEngine(asset);
+        core = EarnVaultTestDeployer.deploy(address(engine), address(share), operator, earnVaultTestNoFees());
+        engine.setCore(core);
+        asset.mint(user, 100 ether);
         _deposit(10 ether);
-        vm.mockCallRevert(address(asset), abi.encodeCall(asset.transfer, (receiver, 0)), "REFUSED");
+
+        vm.mockCall(tip20, abi.encodeCall(ITIP20PolicyAccess.transferPolicyId, ()), abi.encode(policy));
+        _mockPayee(receiver, receiver);
+        _mockPayee(forbidden, forbidden);
+        _mockPayee(virtualReceiver, master);
+        vm.mockCallRevert(
+            ADDRESS_REGISTRY_ADDRESS, abi.encodeCall(IAddressRegistry.resolveRecipient, (unregistered)), "UNREGISTERED"
+        );
+        _mockRecipient(policy, receiver, true);
+        _mockRecipient(policy, forbidden, false);
+        _mockRecipient(policy, master, true);
+
         vm.startPrank(user);
         share.approve(address(core), type(uint256).max);
-        vm.expectRevert(EarnVault.TokenCallFailed.selector);
-        core.requestRedeem(4 ether, "", receiver);
-        vm.stopPrank();
+        vm.expectRevert(abi.encodeWithSelector(EarnVault.InvalidReceiver.selector, forbidden));
+        core.requestRedeem(2 ether, "", forbidden);
+        vm.expectRevert(abi.encodeWithSelector(EarnVault.InvalidReceiver.selector, unregistered));
+        core.requestRedeem(2 ether, "", unregistered);
         assertEq(core.openRedeemRequestCount(), 0);
         assertEq(share.balanceOf(user), 10 ether);
+
+        // The policy is asked about the master a virtual address credits; the request keeps the address it named.
+        core.requestRedeem(2 ether, "", receiver);
+        bytes32 id = core.requestRedeem(2 ether, "", virtualReceiver);
+        assertEq(core.pendingRedeem(id).receiver, virtualReceiver);
+
+        _mockRecipient(policy, master, false);
+        vm.expectRevert(abi.encodeWithSelector(EarnVault.InvalidReceiver.selector, virtualReceiver));
+        core.requestRedeem(2 ether, "", virtualReceiver);
+        vm.stopPrank();
+        assertEq(core.openRedeemRequestCount(), 2);
+    }
+
+    function _mockPayee(address to, address payee) internal {
+        vm.mockCall(
+            ADDRESS_REGISTRY_ADDRESS, abi.encodeCall(IAddressRegistry.resolveRecipient, (to)), abi.encode(payee)
+        );
+    }
+
+    function _mockRecipient(uint64 policy, address account, bool allowed) internal {
+        vm.mockCall(
+            TIP403_REGISTRY_ADDRESS,
+            abi.encodeCall(ITIP403Registry.isAuthorizedRecipient, (policy, account)),
+            abi.encode(allowed)
+        );
     }
 
     function testCancellationRequiresAndEnforcesReceiverMinimum() public {
@@ -1221,6 +1278,57 @@ contract EarnVaultAsyncTest is Test {
         assertEq(feeAssets, 0);
         assertEq(feeEarnShares, 0);
         assertEq(feeModule.claimableEarnShares(feeRecipient), 0);
+        assertTrue(feeCore.isAccountingAligned());
+    }
+
+    /// @notice A deposit whose checkpoint restarts pending baselines over one unit, whose value rounds down, raises
+    ///         them to the pooled value, so the next checkpoint charges none of its principal and later growth is.
+    function testDepositAfterPendingBaselineRestartRatchetsFeeBaselines() public {
+        address feeRecipient = address(0xFEE);
+        address excessRecipient = address(0xE1);
+        FeeConfig memory config;
+        config.fixedFeeCount = 1;
+        config.fixedFees[0] = FixedFeeRecipient(feeRecipient, 1_000);
+        config.excess = ExcessReturnFee(true, excessRecipient, 0, 5_000);
+        CoreMockToken feeAsset = new CoreMockToken("Fee Asset", "FAST", 18);
+        CoreMockToken feeShare = new CoreMockToken("Fee Share", "FSH", 18);
+        StaleAsyncEngine staleEngine = new StaleAsyncEngine(feeAsset);
+        EarnVault feeCore = EarnVaultTestDeployer.deploy(address(staleEngine), address(feeShare), operator, config);
+        staleEngine.setCore(feeCore);
+        feeAsset.mint(user, 200 ether);
+        IEarnFees feeModule = IEarnFees(feeCore.earnFees());
+
+        _depositInto(feeCore, 10 ether);
+        vm.prank(user);
+        bytes32 requestId = feeCore.requestRedeem(10 ether, "", receiver);
+
+        // A stale cancellation into the empty pool defers the baselines, and a stale request leaves only one unit.
+        staleEngine.setFresh(false);
+        vm.prank(user);
+        feeCore.cancelRedeem(requestId, 10 ether);
+        assertTrue(feeModule.feeBaselinesPending());
+        vm.startPrank(receiver);
+        feeShare.approve(address(feeCore), type(uint256).max);
+        feeCore.requestRedeem(10 ether - 1, "", receiver);
+        vm.stopPrank();
+        assertEq(feeCore.totalEarnShares(), 1);
+
+        // The deposit's checkpoint restarts the baselines at the one unit, valued at 1 rather than 1.2.
+        staleEngine.setRate(1.2 ether);
+        staleEngine.setFresh(true);
+        _depositInto(feeCore, 120 ether);
+        assertFalse(feeModule.feeBaselinesPending());
+        assertApproxEqAbs(feeModule.highWaterMark(), 1.2 ether * 1e18, 1e18);
+        assertEq(feeModule.targetBase(), feeModule.highWaterMark());
+
+        (uint256 feeAssets, uint256 feeEarnShares) = feeCore.accrueFees();
+        assertEq(feeAssets, 0);
+        assertEq(feeEarnShares, 0);
+
+        // 10 ether of growth pays 10% fixed, then half of the 9 ether left above the target.
+        staleEngine.setRate(1.3 ether);
+        (feeAssets,) = feeCore.accrueFees();
+        assertApproxEqAbs(feeAssets, 5.5 ether, 200);
         assertTrue(feeCore.isAccountingAligned());
     }
 

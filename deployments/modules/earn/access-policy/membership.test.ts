@@ -12,6 +12,7 @@ import {
 import { Abis, Addresses } from 'viem/tempo'
 import { describe, expect, it, vi } from 'vitest'
 
+import { zoneFactoryAddress, zoneMessengerAddress } from '../../../chain/zone.js'
 import type { EarnStack } from '../../../core/stack.js'
 import {
   assertAccessRemovalSafe,
@@ -102,6 +103,47 @@ describe('access removal safety', () => {
     }
     expect(client.getLogs).not.toHaveBeenCalled()
   })
+
+  it.each(['zone', 'zoneRouter'] as const)(
+    'protects the Portal admin while deposits pay it a fee (%s)',
+    async (kind) => {
+      const deployment = protectedDeployment()
+      const portal = address(0x5ad)
+      const admin = address(0xad)
+      if (kind === 'zone')
+        deployment.network.zone = { id: 3, portal, messenger: zoneMessengerAddress } as never
+      else Object.assign(deployment.operations, { zoneRouter: address(0x40) })
+      const client = (depositFee: bigint) => {
+        const reads: Record<string, unknown> = {
+          currentFeeConfigId: 1n,
+          feeConfig: { fixedFeeCount: 0, fixedFees: [], excess: { enabled: false } },
+          allowedZoneId: 3,
+          enabledOps: 1,
+          spenders: [],
+          zones: { zoneId: 3, portal },
+          zoneFactory: zoneFactoryAddress,
+          zoneId: 3,
+          messenger: zoneMessengerAddress,
+          encryptionKeyCount: 1n,
+          sequencerCount: 1n,
+          sequencerAt: address(0x5e9),
+          calculateDepositFee: depositFee,
+          admin,
+        }
+        return {
+          getBlockNumber: vi.fn().mockResolvedValue(BigInt(deployment.metadata.deployedAtBlock!)),
+          getLogs: vi.fn().mockResolvedValue([]),
+          readContract: vi.fn(
+            async ({ functionName }: { functionName: string }) => reads[functionName],
+          ),
+        } as unknown as Client
+      }
+      await expect(assertAccessRemovalSafe(client(1n), deployment, admin)).rejects.toThrow(
+        'Refusing to remove required protocol address',
+      )
+      await expect(assertAccessRemovalSafe(client(0n), deployment, admin)).resolves.toBeUndefined()
+    },
+  )
 
   it('rejects removal while an async claim to the account remains open', async () => {
     const deployment = protectedDeployment()

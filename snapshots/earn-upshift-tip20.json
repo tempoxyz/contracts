@@ -1,13 +1,13 @@
 {
-  "deposit.returning": "417398",
-  "deposit.returning.engine-residue": "165186",
+  "deposit.returning": "417436",
+  "deposit.returning.engine-residue": "165224",
   "engine.request.second": "1401188",
-  "floor.finalize": "100534",
-  "floor.request.first": "1127391",
-  "floor.request.second": "875584",
-  "redeem.instant": "143166",
-  "request.first": "2727431",
-  "request.second": "1731724",
-  "settle.claim": "436956",
-  "settle.operator-paid": "116886"
+  "floor.finalize": "100523",
+  "floor.request.first": "1122358",
+  "floor.request.second": "870551",
+  "redeem.instant": "143204",
+  "request.first": "2722398",
+  "request.second": "1726691",
+  "settle.claim": "436945",
+  "settle.operator-paid": "116875"
 }

@@ -23,6 +23,12 @@ import { IEarnEngineInKindDeposit } from "../../interfaces/earn/engines/IEarnEng
 import { IEarnEngineRedeem } from "../../interfaces/earn/engines/IEarnEngineRedeem.sol";
 import { IERC20Like } from "../../interfaces/external/IERC20Like.sol";
 import { IERC20Allowance } from "../../interfaces/external/IERC20Allowance.sol";
+import {
+    ITIP20PolicyAccess,
+    ITIP403Registry,
+    TIP403_REGISTRY_ADDRESS
+} from "../../interfaces/external/tempo/ITIP403Registry.sol";
+import { ADDRESS_REGISTRY_ADDRESS, IAddressRegistry } from "../../interfaces/zone/IAddressRegistry.sol";
 import { IAsyncRedeemReceiver } from "../../interfaces/earn/IAsyncRedeemReceiver.sol";
 import { IEarnVaultWithdrawCallback, IEarnWithdrawCallback } from "../../interfaces/earn/IEarnWithdrawCallback.sol";
 import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
@@ -1172,14 +1178,12 @@ contract EarnVault is IEarnVault {
     {
         if (earnShares == 0) revert ZeroAmount();
         if (receiver == address(0)) revert ZeroAddress();
-        // The payout and a cancellation's re-entry go only to this receiver, so it must be able to take both.
+        // The payout and a cancellation's re-entry go only to this receiver, so it must be able to take both. One
+        // the asset cannot pay would leave the request open, which blocks {migrateEngine}.
         address engine_ = engine;
-        if (receiver == address(this) || receiver == engine_ || _isTip20Address(receiver)) {
+        if (receiver == address(this) || receiver == engine_ || _isTip20Address(receiver) || !_assetAdmits(receiver)) {
             revert InvalidReceiver(receiver);
         }
-        // A receiver the asset refuses would leave the request open for good, which blocks {migrateEngine}. A
-        // zero transfer asks the token itself: its transfer policy, and a virtual address without a master.
-        _safeTransfer(asset, receiver, 0);
         // Async redemption stays a live check, as an engine may add or remove its queue. Installing the engine
         // proved it answers ERC-165 ({initialize}, {migrateEngine}), so only the interface itself is queried.
         if (!ERC165Checker.supportsERC165InterfaceUnchecked(engine_, type(IEarnEngineAsyncRedeem).interfaceId)) {
@@ -2266,6 +2270,21 @@ contract EarnVault is IEarnVault {
     /// @custom:ensures result == (uint160(account) >> 64 == TIP20_ADDRESS_PREFIX)
     function _isTip20Address(address account) internal pure returns (bool result) {
         return uint160(account) >> 64 == TIP20_ADDRESS_PREFIX;
+    }
+
+    /// @dev Whether `receiver` may receive the asset: a TIP-20 credits a virtual address's registered master, whom
+    ///      its transfer policy must allow as a recipient. Only reads, so neither a paused asset nor the receiver's
+    ///      own receive policy matters here. Other assets have no such rules.
+    function _assetAdmits(address receiver) internal view returns (bool) {
+        address asset_ = asset;
+        if (!_isTip20Address(asset_)) return true;
+        try IAddressRegistry(ADDRESS_REGISTRY_ADDRESS).resolveRecipient(receiver) returns (address payee) {
+            return ITIP403Registry(TIP403_REGISTRY_ADDRESS)
+                .isAuthorizedRecipient(ITIP20PolicyAccess(asset_).transferPolicyId(), payee);
+        } catch {
+            // A virtual address without a registered master.
+            return false;
+        }
     }
 
     function _requireCapability(address candidate, bytes4 interfaceId) internal view {

@@ -281,22 +281,30 @@ describe('Zone router steps', () => {
   test('whitelists the Zone principals that move EarnShare without a zone section', () => {
     const messenger = address('3e55')
     const sequencer = address('5e9')
+    const feeRecipient = address('fee')
     const members = accessMembers(
       profileWith(
         { zoneId: 7, ops: ['deposit', 'redeem'], earn: earnBinding },
         { tip403PolicyId: '469' },
       ),
-      { ...outputs, zoneRouterMessenger: messenger, zoneRouterSequencer0: sequencer },
+      {
+        ...outputs,
+        zoneRouterMessenger: messenger,
+        zoneRouterSequencer0: sequencer,
+        zoneRouterFeeRecipient: feeRecipient,
+      },
     )
     expect(members).toEqual(
       expect.arrayContaining([
         outputs.zoneRouterPortal,
         messenger,
         sequencer,
+        feeRecipient,
         getAddress(Addresses.zoneOutbox),
       ]),
     )
     expect(zoneRouterModeModule.metadataOutput?.('zoneRouterSequencer0')).toBe(true)
+    expect(zoneRouterModeModule.metadataOutput?.('zoneRouterFeeRecipient')).toBe(true)
     expect(zoneRouterModeModule.metadataOutput?.('zoneRouterPortal')).toBe(false)
   })
 

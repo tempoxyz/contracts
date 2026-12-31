@@ -100,12 +100,19 @@ export type CreationFactoryVerification = {
   sourceInputsHash: `0x${string}`
 }
 
+/**
+ * The commit a source was admitted from, kept when a later record retains it. Without one, the
+ * source was admitted from the record's own `source.commit`.
+ */
+type AdmittedCommit = DeploymentSource['commit']
+
 export type ContractSourceVerification =
   | {
       kind: 'source'
       name: string
       match: SourceMatch
       sourceInputsHash: `0x${string}`
+      commit?: AdmittedCommit
       creationFactory?: CreationFactoryVerification
     }
   | {
@@ -113,6 +120,7 @@ export type ContractSourceVerification =
       name: 'ERC1967Proxy'
       match: SourceMatch
       sourceInputsHash: `0x${string}`
+      commit?: AdmittedCommit
       creationFactory?: CreationFactoryVerification
       implementation: Address
       implementationCodeHash: `0x${string}`
@@ -370,10 +378,7 @@ function parseDeploymentSource(
   }
   const parsed: DeploymentSource = {
     factoryDeploymentId,
-    commit: nullable<`0x${string}`>(
-      'commit',
-      (entry) => typeof entry === 'string' && /^0x[0-9a-fA-F]{40}$/.test(entry),
-    ),
+    commit: nullable<`0x${string}`>('commit', isCommit),
     treeDirty: nullable<boolean>('treeDirty', (entry) => typeof entry === 'boolean'),
     foundryVersion: nullable<string>('foundryVersion', (entry) => typeof entry === 'string'),
     contractVerification: literal(source.contractVerification, `${path}.contractVerification`, [
@@ -432,6 +437,8 @@ function parseContractVerifications(value: unknown, path: string): DeploymentSou
     if (kind === 'source' || kind === 'erc1967-proxy') {
       literal(contract.match, `${contractPath}.match`, ['exact_match', 'match'] as const)
       hash('sourceInputsHash')
+      if (contract.commit !== undefined && contract.commit !== null && !isCommit(contract.commit))
+        mismatch(`${contractPath}.commit`)
       if (contract.creationFactory !== undefined) {
         const factoryPath = `${contractPath}.creationFactory`
         const factory = object(contract.creationFactory, factoryPath)
@@ -451,7 +458,7 @@ function parseContractVerifications(value: unknown, path: string): DeploymentSou
         contract,
         contractPath,
         ['kind', 'name', 'match', 'sourceInputsHash'],
-        ['creationFactory'],
+        ['creationFactory', 'commit'],
       )
       nonemptyString(contract.name, `${contractPath}.name`)
     } else if (kind === 'erc1967-proxy') {
@@ -459,7 +466,7 @@ function parseContractVerifications(value: unknown, path: string): DeploymentSou
         contract,
         contractPath,
         ['kind', 'name', 'match', 'sourceInputsHash', 'implementation', 'implementationCodeHash'],
-        ['creationFactory'],
+        ['creationFactory', 'commit'],
       )
       literal(contract.name, `${contractPath}.name`, ['ERC1967Proxy'] as const)
     } else if (kind === 'minimal-proxy') {
@@ -522,6 +529,10 @@ export function parseCompletedAction(value: unknown, path: string): CompletedDep
   )
     throw new Error(`${path} is not a completed deployment action`)
   return action as CompletedDeploymentAction
+}
+
+function isCommit(value: unknown) {
+  return typeof value === 'string' && /^0x[0-9a-fA-F]{40}$/.test(value)
 }
 
 function digest(value: unknown): value is string {

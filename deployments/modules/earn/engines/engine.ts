@@ -34,6 +34,17 @@ export type Engine = {
   engineContract: string
   /** Solidity source of `engineContract`, for source verification. */
   engineSource: string
+  /**
+   * A contract the engine's constructor creates with the engine as its every immutable. Admission of an
+   * existing engine masks the immutable naming it, so it checks that contract's code as well.
+   */
+  createdContract?:
+    | {
+        contract: string
+        source: string
+        readAddress(client: ReadClient, engine: Address): Promise<Address>
+      }
+    | undefined
   /** The venue the engine holds shares of. */
   venueLabel: string
   /**

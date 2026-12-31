@@ -9,6 +9,7 @@ interface ITIP403Registry {
     function policyExists(uint64 policyId) external view returns (bool);
     function policyData(uint64 policyId) external view returns (uint8 policyType, address administrator);
     function isAuthorized(uint64 policyId, address account) external view returns (bool);
+    function isAuthorizedRecipient(uint64 policyId, address account) external view returns (bool);
     function modifyPolicyWhitelist(uint64 policyId, address account, bool allowed) external;
 }
 
