@@ -404,6 +404,7 @@ async function inspectDeploymentSources(
     name: 'ERC1967Proxy',
     match: proxySource.match,
     sourceInputsHash: proxySource.sourceInputsHash,
+    ...(proxySource.commit === undefined ? {} : { commit: proxySource.commit }),
     ...(proxySource.creationFactory ? { creationFactory: proxySource.creationFactory } : {}),
     implementation: vaultImplementation,
     implementationCodeHash: vaultImplementationCodeHash,
@@ -793,6 +794,7 @@ function sourceMatch(
     name: target.name,
     match: contract.match,
     sourceInputsHash,
+    ...(recorded?.commit === undefined ? {} : { commit: recorded.commit }),
     ...(context.creationFactories?.has(target.address.toLowerCase())
       ? { creationFactory: context.creationFactories.get(target.address.toLowerCase())! }
       : {}),
@@ -859,7 +861,7 @@ function requireRecordedRepairSources(context: VerificationContext, target: Sour
       throw new Error('Current checkout does not reproduce the recorded source-input hash')
   } catch (cause) {
     throw new Error(
-      `Cannot repair ${target.name} ${target.address} from this checkout. Use the recorded source revision and its pinned dependencies before resubmitting.`,
+      `Cannot repair ${target.name} ${target.address} from this checkout. Use the recorded source revision${recorded.commit ? ` ${recorded.commit}` : ''} and its pinned dependencies before resubmitting.`,
       { cause },
     )
   }

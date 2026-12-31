@@ -129,7 +129,7 @@ export type CapabilityModule = {
   metadataOutput?(key: string): boolean
   /**
    * Principals a protected EarnShare must whitelist beyond step-created access members, such as a
-   * Zone's Portal and sequencers.
+   * Zone's Portal, sequencers and deposit fee recipient.
    */
   accessPrincipals?(profile: EarnDeploymentProfile, outputs: Record<string, Address>): Address[]
   /** The same principals of a deployed stack, read live. */

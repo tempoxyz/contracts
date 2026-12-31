@@ -1485,6 +1485,24 @@ describe('broadcast receipt recovery', () => {
         actions: { 'deploy-core': { ...recorded, transactions: [creation] } },
       })
       expect(loadPendingDeployment(profilePath, routerProfile)).toEqual(repaired.pending)
+
+      // Once the router's code changes, the interrupted router is dropped and this build is deployed.
+      const committed = {
+        componentDeploymentIntentHashes: componentDeploymentIntentHashes(routerProfile),
+        addresses: { ...outputs, earnRouter: address('14') },
+        actions: { 'deploy-core': { ...recorded, transactions: [creation] } },
+      }
+      const restored = restorePendingDeployment(
+        profilePath,
+        routerProfile,
+        committed,
+        new Set(['zone']),
+      )
+      expect(restored.outputs.earnRouter).toBeUndefined()
+      const replacement = await prepareLifecycleStep(options, {
+        creationBytecode: () => '0x6001600066',
+      })
+      expect(replacement).toMatchObject({ kind: 'foundry', action: { id: 'deploy-router' } })
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

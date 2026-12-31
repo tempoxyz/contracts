@@ -288,7 +288,8 @@ first. For a profile with a Zone, record evidence for each item in the release r
          EarnShare, pool, orientation, route identifier).
    - [ ] The Portal enables the private asset and EarnShare with deposits active, registers the router
          as a callback gateway when gateways are restricted, and admits the refund accounts when it
-         enforces account admission; a protected EarnShare whitelists every Zone principal.
+         enforces account admission; a protected EarnShare whitelists every Zone principal, including
+         the Portal's `admin()` before it charges a deposit fee.
 3. **Acceptance is complete.**
    - [ ] Low-value private deposit and redemption complete through the encrypted return and Zone
          credit, including a third-party recipient.

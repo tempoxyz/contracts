@@ -299,6 +299,21 @@ export function normalizeImmutableReferences(
   return `0x${normalized.join('')}`
 }
 
+/** The runtime a constructor deploys when it sets every immutable to `value`. */
+export function fillImmutableReferences(
+  bytecode: Hex,
+  references: readonly ImmutableReference[],
+  value: Address,
+): Hex {
+  let code = bytecode.slice(2)
+  for (const { start, length } of references)
+    code =
+      code.slice(0, start * 2) +
+      value.slice(2).padStart(length * 2, '0') +
+      code.slice((start + length) * 2)
+  return `0x${code.toLowerCase()}`
+}
+
 /** The compiler's CBOR metadata ending `bytecode`, with its two length bytes, or undefined without one. */
 export function trailingMetadata(bytecode: Hex): Hex | undefined {
   const start = metadataStart(bytecode.slice(2), false)

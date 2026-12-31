@@ -1,5 +1,14 @@
+import { zeroAddress, type PublicClient } from 'viem'
 import { expect, test, vi } from 'vitest'
+import { parseEarnDeploymentProfile } from '../../../core/profile.js'
+import { preflightEarnDeployment } from '../../../core/reconcile.js'
 import { inspectUpshiftEngine, upshift } from './upshift.js'
+
+const rpc = vi.hoisted(() => ({ client: undefined as PublicClient | undefined }))
+vi.mock(import('../../../chain/runtime.js'), async (original) => ({
+  ...(await original()),
+  rpcClient: () => rpc.client as never,
+}))
 
 const address = (n: number) => `0x${n.toString(16).padStart(40, '0')}` as const
 const engine = address(1)
@@ -105,3 +114,63 @@ test('quotes the pre-fee value of one receipt unit at the vault, not at the rece
 test('recognizes an Upshift engine by its receiver implementation', async () => {
   expect(await upshift.recognizes(client() as never, engine)).toBe(true)
 })
+
+// A runtime reading its one address immutable at two offsets, as compiled and as deployed.
+const receiverRuntime = (value: string) =>
+  `0x73${value.slice(2).padStart(40, '0')}7f${value.slice(2).padStart(64, '0')}00` as const
+const receiverReferences = [
+  { start: 1, length: 20 },
+  { start: 22, length: 32 },
+]
+
+test.each([
+  ['built from other code', `${receiverRuntime(engine)}00`],
+  ['bound to another engine', receiverRuntime(address(9))],
+  ['without code', undefined],
+] as const)('refuses an existing engine with a receiver %s', async (_, code) => {
+  await expect(adopt(code)).rejects.toThrow("UpshiftRedeemReceiver does not match this checkout's")
+})
+
+test('adopts an existing engine whose receiver is this build bound to it', async () => {
+  await expect(adopt(receiverRuntime(engine))).resolves.toBeUndefined()
+})
+
+/** Admits an unbound engine running this build whose receiver implementation holds `receiverCode`. */
+function adopt(receiverCode: `0x${string}` | undefined) {
+  const owner = address(6)
+  const reads = client({ owner, earnVault: zeroAddress })
+  rpc.client = {
+    ...reads,
+    getChainId: async () => 4217,
+    getCode: async ({ address: target }: { address: string }) =>
+      target === defaults.receiverImplementation ? receiverCode : '0x6000',
+  } as never
+  const profile = parseEarnDeploymentProfile(
+    {
+      version: 1,
+      id: 'upshift',
+      chainId: 4217,
+      owner,
+      engine: { kind: 'upshift', address: engine },
+    },
+    { deployer: owner, factories: { earn: address(7) } },
+  )
+  return preflightEarnDeployment(
+    profile,
+    'https://chain.invalid',
+    undefined,
+    undefined,
+    'ready',
+    {},
+    {
+      bytecode: '0x6000',
+      references: [],
+      referenceGroups: [],
+      created: {
+        bytecode: receiverRuntime('0x'),
+        references: receiverReferences,
+        referenceGroups: [receiverReferences],
+      },
+    },
+  )
+}

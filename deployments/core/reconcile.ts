@@ -24,6 +24,7 @@ import {
 } from './profile.js'
 import {
   runtimeCodeHash,
+  fillImmutableReferences,
   normalizeImmutableReferences,
   type CompiledRuntimeCode,
   validateSharedFactoryRelease,
@@ -426,7 +427,7 @@ export async function preflightEarnDeployment(
   expectedFactoryRuntimeCodeHashes?: SharedFactoryRuntimeCodeHashes,
   poolInspectionMode: 'ready' | 'bindings' = 'ready',
   outputs: Record<string, Address> = {},
-  expectedEngineRuntime?: CompiledRuntimeCode,
+  expectedEngineRuntime?: CompiledRuntimeCode & { created?: CompiledRuntimeCode },
 ) {
   const client = rpcClient(rpcUrl)
   const chainId = await client.getChainId()
@@ -454,6 +455,21 @@ export async function preflightEarnDeployment(
         throw new Error(
           'Existing engine runtime does not match this checkout; review the engine address and sources before binding custody',
         )
+      const { createdContract } = engineDefinitions[profile.engine.kind]
+      if (createdContract) {
+        const { contract } = createdContract
+        const created = required(expectedEngineRuntime.created, contract)
+        const code = await client.getCode({
+          address: await createdContract.readAddress(client, existingEngine),
+        })
+        if (
+          code?.toLowerCase() !==
+          fillImmutableReferences(created.bytecode, created.references, existingEngine)
+        )
+          throw new Error(
+            `Existing engine's ${contract} does not match this checkout's build bound to the engine; review the engine address and sources before binding custody`,
+          )
+      }
     }
     const { asset, owner, earnVault, vaultOperator } = await readEngineBinding(
       client,

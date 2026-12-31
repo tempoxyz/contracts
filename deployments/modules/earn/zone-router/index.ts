@@ -14,6 +14,7 @@ import {
   missingZoneTokens,
   registeredZone,
   zoneCallbackGatewayRegistered,
+  zoneFeeRecipient,
   zoneGatewayDepositsAdmitted,
 } from '../../../chain/zone.js'
 import {
@@ -30,7 +31,7 @@ import {
 import { zoneRouterStackFields } from './stack.js'
 import { recordedOutputs, replacedOutputs, routerGrantChecks } from './grants.js'
 import { inspectRouterBinding, inspectRouterReadiness } from './inspection.js'
-import { discoverZoneOutputs, isZoneSequencerOutput } from './outputs.js'
+import { discoverZoneOutputs, isZoneMetadataOutput } from './outputs.js'
 import { configuredZone, routerArgs, zoneIdentityAddresses } from './profile.js'
 
 /**
@@ -42,21 +43,27 @@ export const zoneRouterModule: CapabilityModule = {
   preflight: preflightRouter,
   discover: (options) => discoverZoneOutputs({ ...options, requireLiveZone: options.requireLive }),
   liveCheck: { flag: 'zone', label: 'Zone', applies: (profile) => !!configuredZone(profile) },
-  metadataOutput: isZoneSequencerOutput,
-  // The Portal, Messenger, Outbox, and sequencers move EarnShare in and out of the Zone.
+  metadataOutput: isZoneMetadataOutput,
+  // The Portal, Messenger, Outbox, and sequencers move EarnShare in and out of the Zone, and the
+  // Portal pays any deposit fee in it.
   accessPrincipals: (_profile, outputs) => [
     ...Object.keys(zoneIdentityAddresses).flatMap((key) => (outputs[key] ? [outputs[key]] : [])),
     ...Object.entries(outputs).flatMap(([key, value]) =>
-      isZoneSequencerOutput(key) && value ? [value] : [],
+      isZoneMetadataOutput(key) && value ? [value] : [],
     ),
   ],
   async stackAccessPrincipals(client, stack) {
     const zone = stack.network.zone
     if (!zone) return []
+    const [{ sequencers }, feeRecipient] = await Promise.all([
+      registeredZone(client, zone.id),
+      zoneFeeRecipient(client, zone.portal),
+    ])
     return [
       zone.portal,
       zone.messenger,
-      ...(await registeredZone(client, zone.id)).sequencers,
+      ...sequencers,
+      ...(feeRecipient ? [feeRecipient] : []),
       getAddress(Addresses.zoneOutbox),
     ]
   },

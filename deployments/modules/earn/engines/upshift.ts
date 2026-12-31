@@ -89,6 +89,17 @@ export const upshift = defineEngine({
   label: 'Upshift',
   engineContract: 'UpshiftEngine',
   engineSource: 'src/earn/engines/upshift/UpshiftEngine.sol',
+  // Every queued redemption is paid to a clone of it.
+  createdContract: {
+    contract: 'UpshiftRedeemReceiver',
+    source: 'src/earn/engines/upshift/UpshiftRedeemReceiver.sol',
+    readAddress: (client, engine) =>
+      client.readContract({
+        address: engine,
+        abi: upshiftEngineAbi,
+        functionName: 'receiverImplementation',
+      }),
+  },
   venueLabel: 'Upshift receipt token',
   idleAssetResidue: true,
   periphery: [],

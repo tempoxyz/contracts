@@ -19,12 +19,15 @@ import {
   getAddress,
   getAbiItem,
   keccak256,
+  toFunctionSelector,
   zeroAddress,
   zeroHash,
+  type Address,
   type Hex,
   type TransactionReceipt,
 } from 'viem'
 
+import * as Bundle from './bundle.js'
 import {
   loadEarnProfileBundle,
   loadProfileDeploymentRecord,
@@ -40,7 +43,7 @@ import * as Provenance from './provenance.js'
 import * as Reconcile from './reconcile.js'
 import * as Releases from './releases.js'
 import * as Verify from './verify.js'
-import { loadPendingDeployment, savePendingDeployment } from './pending.js'
+import { foundryOutputPath, loadPendingDeployment, savePendingDeployment } from './pending.js'
 import { resolveEarnFactoryRelease, sharedFactoryRuntimeCodeHashes } from './releases.js'
 import { Addresses } from 'viem/tempo'
 import { deploymentActions } from './plan.js'
@@ -52,6 +55,7 @@ import {
   deployEarnProfile,
   publicFixtureAddresses,
   formatCommitReadyOutput,
+  verifyEarnProfile,
 } from './deploy.js'
 import {
   componentDeploymentIntentHashes,
@@ -250,6 +254,138 @@ describe('deployEarnProfile adopted engine admission', () => {
       }
     },
   )
+})
+
+test('compiles an adopted Upshift engine together with the receiver its constructor creates', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'earn-adopted-receiver-'))
+  const authored = {
+    version: 1,
+    id: 'adopted-receiver',
+    chainId: 4217,
+    owner: getAddress(`0x${'ef'.repeat(20)}`),
+    engine: { kind: 'upshift', address: getAddress(`0x${'ab'.repeat(20)}`) },
+  }
+  const profile = parseEarnDeploymentProfile(authored, {
+    deployer: authored.owner,
+    factories: resolveEarnFactoryRelease(4217),
+  })
+  const profilePath = join(directory, authored.id, 'profile.json')
+  mkdirSync(join(directory, authored.id))
+  writeFileSync(profilePath, JSON.stringify(authored))
+  savePendingDeployment(profilePath, profile, loadPendingDeployment(profilePath, profile))
+  try {
+    vi.spyOn(ChildProcess, 'execFileSync').mockImplementation((_, arguments_) => {
+      const [source, name] = arguments_![1]!.split(':')
+      const output = join(directory, 'out', 'deploy', basename(source!))
+      mkdirSync(output, { recursive: true })
+      writeFileSync(join(output, `${name}.json`), '{}')
+      return name === 'UpshiftEngine' ? '0x61' : name === 'UpshiftRedeemReceiver' ? '0x62' : '0x60'
+    })
+    vi.spyOn(Runtime, 'rpcClient').mockReturnValue({} as never)
+    const preflight = vi
+      .spyOn(Reconcile, 'preflightEarnDeployment')
+      .mockRejectedValue(new Error('stop after preflight'))
+    await expect(
+      deployEarnProfile({
+        root: directory,
+        profilePath,
+        environment: {},
+        rpcUrl: 'https://chain.test',
+      }),
+    ).rejects.toThrow('stop after preflight')
+    expect(preflight.mock.calls[0]![6]).toMatchObject({
+      bytecode: '0x61',
+      created: { bytecode: '0x62' },
+    })
+  } finally {
+    vi.restoreAllMocks()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+describe('verifyEarnProfile engine readiness', () => {
+  const at = (n: number) => getAddress(`0x${n.toString(16).padStart(40, '0')}`)
+  const [asset, earnVault, creation, current, venue, receipt] = [1, 2, 3, 4, 5, 6].map(at) as [
+    Address,
+    Address,
+    Address,
+    Address,
+    Address,
+    Address,
+  ]
+  /** Reads of an Upshift engine; every other engine's marker is missing. */
+  const upshift = (fresh: boolean) => ({
+    asset,
+    earnVault,
+    vault: venue,
+    shareToken: receipt,
+    maxNavAge: 3_600n,
+    receiverImplementation: at(7),
+    isFeeValuationFresh: fresh,
+  })
+
+  test.each([
+    ['an authored engine', { kind: 'upshift', address: creation }],
+    ['an authored venue', { kind: 'erc4626', venue: at(8) }],
+  ] as const)('reports the engine %s migrated to', async (_, engine) => {
+    const reads: Record<string, Record<string, unknown>> = {
+      [earnVault]: { engine: current, engineMigrationMode: 1, asset },
+      [creation]: upshift(true),
+      [current]: upshift(false),
+      [venue]: { asset, lpTokenAddress: receipt },
+    }
+    const chain = {
+      getBlock: async () => ({ hash: zeroHash }),
+      getCode: async () => '0x60',
+      readContract: async ({
+        address,
+        functionName,
+        args,
+      }: {
+        address: string
+        functionName: string
+        args?: readonly unknown[]
+      }) => {
+        if (functionName === 'supportsInterface')
+          return args![0] !== toFunctionSelector('depositInKind(uint256,address)')
+        const value = reads[address]?.[functionName]
+        if (value === undefined) throw new Error(`Unexpected read ${address}.${functionName}`)
+        return value
+      },
+    }
+    const profile = parseEarnDeploymentProfile(
+      {
+        version: 1,
+        id: 'migrated',
+        chainId: 4217,
+        owner: at(9),
+        engine,
+        core: { migrationMode: 'OperatorEnabled' },
+      },
+      { deployer: at(9), factories: resolveEarnFactoryRelease(4217) },
+    )
+    const record = {
+      target: { chainId: 4217, genesisHash: zeroHash },
+      addresses: { asset, earnVault, engine: creation },
+      source: { factoryDeploymentId: zeroHash },
+    } as unknown as EarnDeploymentRecord
+    try {
+      vi.spyOn(Bundle, 'loadEarnProfileBundle').mockReturnValue({ profile, record } as never)
+      vi.spyOn(Runtime, 'rpcClient').mockReturnValue(chain as never)
+      vi.spyOn(Reconcile, 'verifyEarnDeploymentState').mockResolvedValue({})
+      vi.spyOn(Provenance, 'verifyDeploymentProvenance').mockResolvedValue(undefined)
+      vi.spyOn(Verify, 'verifyRecordedDeploymentSources').mockResolvedValue(undefined)
+      const { readiness } = await verifyEarnProfile({
+        environment: {},
+        profilePath: 'profile.json',
+        root,
+        rpcUrl: 'https://chain.test',
+      })
+      expect(readiness).toMatchObject({ status: 'blocked' })
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
 })
 
 describe('deployEarnProfile committed source recovery', () => {
@@ -674,6 +810,10 @@ describe('retained historical direct creation', () => {
           fixture.options.profile,
           verified,
         )
+        const controller = {
+          ...verified.source.contracts.earnContributionController,
+          commit: verified.source.commit,
+        }
         fixture.removeBoostRewards()
         const compiler = vi.spyOn(ChildProcess, 'execFileSync').mockReturnValue('0x6002' as never)
         const fetch = fixture.dependencies.fetch.getMockImplementation()!
@@ -702,9 +842,7 @@ describe('retained historical direct creation', () => {
         expect(result.state).toBe('verification-pending')
         const pending = fixture.read()
         expect(pending.source.contractVerification).toBe('pending')
-        expect(pending.source.contracts.earnContributionController).toEqual(
-          verified.source.contracts.earnContributionController,
-        )
+        expect(pending.source.contracts.earnContributionController).toEqual(controller)
         expect(pending.actions['deploy-contribution-controller']).toEqual(
           verified.actions['deploy-contribution-controller'],
         )
@@ -756,9 +894,7 @@ describe('retained historical direct creation', () => {
         // Historical checks do not read the current checkout, even after its source text has changed.
         fixture.dependencies.readSource.mockReturnValue('today’s different source')
         expect((await deployEarnProfile(fixture.options)).state).toBe('complete')
-        expect(fixture.read().source.contracts.earnContributionController).toEqual(
-          verified.source.contracts.earnContributionController,
-        )
+        expect(fixture.read().source.contracts.earnContributionController).toEqual(controller)
         expect(compiler).not.toHaveBeenCalled()
         const published = readFileSync(fixture.recordPath, 'utf8')
         expect((await deployEarnProfile(fixture.options)).state).toBe('complete')
@@ -856,9 +992,19 @@ describe('retained historical direct creation', () => {
         client: fixture.chain as never,
         record,
       })
-      const verified = { ...record, source: { ...record.source, ...source } }
+      const admitted = `0x${'a'.repeat(40)}` as const
+      const today = `0x${'b'.repeat(40)}` as const
+      const verified = {
+        ...record,
+        source: { ...record.source, ...source, commit: admitted as Hex | null },
+      }
       publishProfileDeploymentRecord(fixture.options.profilePath, fixture.options.profile, verified)
       fixture.removeBoostRewards()
+      const capture = vi.mocked(Provenance.captureDeploymentSource).getMockImplementation()!
+      vi.mocked(Provenance.captureDeploymentSource).mockImplementation((options) => ({
+        ...capture(options),
+        commit: today,
+      }))
       // The source text is unchanged, but today's compiler settings produce different initcode.
       const compiler = vi.spyOn(ChildProcess, 'execFileSync').mockReturnValue('0x6002' as never)
       const result = await deployEarnProfile(fixture.options)
@@ -871,12 +1017,74 @@ describe('retained historical direct creation', () => {
         verified.actions['deploy-contribution-controller'],
       )
       expect(retained.addresses.earnMerkleRewardDistributor).toBeUndefined()
+      // The record names today's checkout; each retained source names the commit it was admitted from.
+      expect(retained.source.commit).toBe(today)
+      for (const key of ['engine', 'earnVault', 'earnContributionController'] as const)
+        expect(retained.source.contracts[key]).toEqual({
+          ...verified.source.contracts[key],
+          commit: admitted,
+        })
       expect(compiler).not.toHaveBeenCalled()
       fixture.assertNoBroadcast()
     } finally {
       fixture.cleanup()
     }
   })
+})
+
+describe('interrupted replacement after a build change', () => {
+  test.each([true, false])(
+    'checks the build of a contract Forge wrote before its action was recorded (deployed: %s)',
+    async (deployed) => {
+      const fixture = pendingSourceDeployment({ retainedRouter: true })
+      try {
+        const record = structuredClone(fixture.record)
+        record.actions['deploy-core']!.transactions = [fixture.creation]
+        const source = await fixture.verifySources({
+          ...fixture.options,
+          client: fixture.chain as never,
+          record,
+        })
+        publishProfileDeploymentRecord(fixture.options.profilePath, fixture.options.profile, {
+          ...record,
+          source: { ...record.source, ...source },
+        })
+        // A profile outside the checkout keeps Forge's outputs in a staging copy until the next run.
+        const options = { ...fixture.options, root: join(fixture.options.root, 'checkout') }
+        const { profilePath, profile } = options
+        const interrupted = getAddress(`0x${'b9'.padStart(40, '0')}`)
+        const staged = foundryOutputPath(options.root, profilePath)
+        mkdirSync(join(staged, '..'), { recursive: true })
+        writeFileSync(
+          staged,
+          JSON.stringify({
+            ...loadPendingDeployment(profilePath, profile),
+            latestOutputs: { zoneRouter: interrupted },
+          }),
+        )
+        const getCode = fixture.chain.getCode.getMockImplementation()!
+        fixture.chain.getCode.mockImplementation(async (parameters) =>
+          !deployed && parameters.address === interrupted ? '0x' : getCode(parameters),
+        )
+        const checked = vi
+          .mocked(Provenance.replacedComponents)
+          .mockImplementation(
+            async (_client, _profile, { addresses }) =>
+              new Set(addresses.zoneRouter === interrupted ? (['zoneRouter'] as const) : []),
+          )
+        expect((await deployEarnProfile(options)).state).toBe('complete')
+        // Only deployed code has a build to compare; Forge's simulation writes addresses without any.
+        expect(checked.mock.calls.at(-1)![2].addresses.zoneRouter).toBe(
+          deployed ? interrupted : undefined,
+        )
+        const resumed = vi.mocked(Reconcile.preflightEarnDeployment).mock.calls[0]![5]!
+        expect(resumed.zoneRouter).toBe(deployed ? record.addresses.zoneRouter : interrupted)
+        fixture.assertNoBroadcast()
+      } finally {
+        fixture.cleanup()
+      }
+    },
+  )
 })
 
 describe('released router factory across mode changes', () => {
@@ -1394,6 +1602,8 @@ function pendingSourceDeployment({
             encryptionKeyCount: 1n,
             sequencerCount: 1n,
             sequencerAt: address('b3'),
+            calculateDepositFee: 0n,
+            admin: address('b4'),
           }
           if (functionName in zoneReads) return zoneReads[functionName]
           // The mode's spender binds the released factory.

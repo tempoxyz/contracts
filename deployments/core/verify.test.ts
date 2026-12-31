@@ -1820,6 +1820,17 @@ describe('verifier recovery', () => {
     await expect(
       verifyRecordedDeploymentSources(run({ source, resubmit: true }), runtime),
     ).rejects.toThrow('Use the recorded source revision')
+    // A source retained from an earlier record names its own commit, not the record's.
+    const commit = `0x${'a'.repeat(40)}` as const
+    const { earnVault: proxy } = source.contracts
+    if (proxy?.kind !== 'erc1967-proxy') throw new Error('Missing proxy source')
+    const retained = {
+      ...source,
+      contracts: { ...source.contracts, earnVault: { ...proxy, commit } },
+    }
+    await expect(
+      verifyRecordedDeploymentSources(run({ source: retained, resubmit: true }), runtime),
+    ).rejects.toThrow(`Use the recorded source revision ${commit}`)
     expect(runtime.spawn).not.toHaveBeenCalled()
   })
 

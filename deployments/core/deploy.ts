@@ -13,10 +13,11 @@ import {
   deploymentStep,
   executeAvailableAuthority,
 } from '../../deployments/modules/index.js'
-import type {
-  DiscoveryOptions,
-  InspectionReport,
-  PrivilegedPrincipal,
+import {
+  requiredOutput,
+  type DiscoveryOptions,
+  type InspectionReport,
+  type PrivilegedPrincipal,
 } from '../../deployments/modules/module.js'
 import {
   assertFoundryVersion,
@@ -65,11 +66,13 @@ import {
   configuredEngineAddress,
   deploysEngine,
   deploymentIntentHash,
+  engineAddress,
   privilegedPrincipals,
   profileEngineFactory,
   type EarnDeploymentProfile,
 } from './profile.js'
 import { inspectEarnDeployment } from './inspection.js'
+import { readCurrentEngine } from './stack.js'
 import {
   sharedFactoryRuntimeCodeHashes,
   type CompiledRuntimeCode,
@@ -182,16 +185,16 @@ async function deployEarnProfileLocked(options: LifecycleOptions): Promise<EarnD
     ? await replacedComponents(client, profile, committed, compile)
     : new Set<IntentComponent>()
   for (const component of replaced) reconciling.add(component)
+  syncFoundryOutputs(options.root, options.profilePath)
   // A paused replacement may itself predate this checkout's build, so cached contracts are checked too.
   const staleCached = committed
     ? await replacedComponents(
         client,
         profile,
-        { addresses: cachedPendingOutputs(options.profilePath, profile) },
+        { addresses: await cachedPendingOutputs(client, options.profilePath, profile) },
         compile,
       )
     : new Set<IntentComponent>()
-  syncFoundryOutputs(options.root, options.profilePath)
   let pending: PendingDeployment
   if (committed) {
     await verifyDeploymentProvenance(client, committed)
@@ -231,11 +234,20 @@ async function deployEarnProfileLocked(options: LifecycleOptions): Promise<EarnD
   const expectedEngineRuntime =
     configuredEngineAddress(profile) &&
     (!committed || (isHostedDeploymentChain(profile.chainId) && !committed.source.contracts.engine))
-      ? compiledRuntimeCode(
-          options.root,
-          `${engine.engineSource}:${engine.engineContract}`,
-          options.environment,
-        )
+      ? {
+          ...compiledRuntimeCode(
+            options.root,
+            `${engine.engineSource}:${engine.engineContract}`,
+            options.environment,
+          ),
+          ...(engine.createdContract && {
+            created: compiledRuntimeCode(
+              options.root,
+              `${engine.createdContract.source}:${engine.createdContract.contract}`,
+              options.environment,
+            ),
+          }),
+        }
       : undefined
   await preflightEarnDeployment(
     profile,
@@ -589,7 +601,13 @@ async function buildDeploymentRecord(
           ? 'pending'
           : 'not-applicable',
       }),
-      contracts,
+      // This record names today's checkout, so a retained source keeps the commit it was admitted from.
+      contracts: Object.fromEntries(
+        Object.entries(contracts).map(([key, source]) => [
+          key,
+          'sourceInputsHash' in source ? { commit: previous!.source.commit, ...source } : source,
+        ]),
+      ),
       verifierUrl: Object.keys(contracts).length > 0 ? previous!.source.verifierUrl : null,
     },
     runtimeCodeHashes: await runtimeCodeHashes(client, addresses),
@@ -655,22 +673,27 @@ export async function verifyEarnProfile(
       throw new Error(`Deployment record ${key} does not match its current discovered identity`)
     }
   }
+  const outputs = { ...record.addresses, ...discovered }
   const inspection = await verifyEarnDeploymentState(
     profile,
     options.rpcUrl,
-    { ...record.addresses, ...discovered },
+    outputs,
     record.source.factoryDeploymentId,
   )
   await verifyDeploymentProvenance(client, record)
   await verifyRecordedDeploymentSources({ ...options, client, profile, record })
+  // Deposits enter the vault's current engine, which an operator migration may have replaced.
+  const { engine, engineKind } = await readCurrentEngine(client, {
+    creationEngine: engineAddress(profile, outputs),
+    engineKind: profile.engine.kind,
+    asset: requiredOutput(outputs, 'asset'),
+    earnVault: requiredOutput(outputs, 'earnVault'),
+  })
   return {
     profile,
     deploymentIntentHash: deploymentIntentHash(profile),
     record,
-    readiness:
-      'address' in profile.engine
-        ? await inspectEngineBindings(client, profile.engine.kind, profile.engine.address)
-        : undefined,
+    readiness: await inspectEngineBindings(client, engineKind, engine),
     capabilityReadiness: inspection,
     unverified,
   }
@@ -776,13 +799,28 @@ export function publicFixtureAddresses() {
   )
 }
 
-/** The contracts a resumable pending file holds, or none when there is no usable one. */
-function cachedPendingOutputs(profilePath: string, profile: EarnDeploymentProfile) {
+/**
+ * The contracts a resumable pending file holds, including those an interrupted Forge step deployed
+ * before its action was recorded, or none when there is no usable file.
+ */
+async function cachedPendingOutputs(
+  client: Pick<PublicClient, 'getCode'>,
+  profilePath: string,
+  profile: EarnDeploymentProfile,
+): Promise<DeploymentAddresses> {
+  let pending: PendingDeployment
   try {
-    return loadPendingDeployment(profilePath, profile).outputs as DeploymentAddresses
+    pending = loadPendingDeployment(profilePath, profile)
   } catch {
     return {}
   }
+  const outputs: Record<string, Address> = { ...pending.outputs }
+  // Forge also writes these while simulating, so an address without code was never deployed.
+  for (const [key, address] of Object.entries(pending.latestOutputs ?? {})) {
+    const code = await client.getCode({ address })
+    if (code && code !== '0x') outputs[key] = address
+  }
+  return outputs
 }
 
 /** Compiles one release contract with the deploy profile and reads its immutable slots. */

@@ -208,9 +208,8 @@ export function restorePendingDeployment(
     const component = deploymentAddressComponents[key as DeploymentAddressKey]
     return component !== undefined && staleCached.has(component)
   }
-  const cachedOutputs = Object.fromEntries(
-    Object.entries(cached.outputs).filter(([key]) => !staleAddress(key)),
-  )
+  const current = (outputs: Record<string, Address>) =>
+    Object.fromEntries(Object.entries(outputs).filter(([key]) => !staleAddress(key)))
   const cachedActions = Object.fromEntries(
     Object.entries(cached.actions).filter(
       ([id]) =>
@@ -221,8 +220,9 @@ export function restorePendingDeployment(
   ) as PendingDeployment['actions']
   const pending: PendingDeployment = {
     ...cached,
-    outputs: { ...cachedOutputs, ...committedAddresses },
+    outputs: { ...current(cached.outputs), ...committedAddresses },
     actions: { ...cachedActions, ...committedDeploymentActions },
+    ...(cached.latestOutputs ? { latestOutputs: current(cached.latestOutputs) } : {}),
   }
   savePendingDeployment(profilePath, profile, pending)
   return pending

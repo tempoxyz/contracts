@@ -207,6 +207,22 @@ describe('deployment records', () => {
     }
   })
 
+  test.each(['engine', 'earnVault'] as const)(
+    'round-trips the commit %s was admitted from',
+    (key) => {
+      const value = record()
+      const source = value.source.contracts[key]
+      if (source?.kind !== 'source' && source?.kind !== 'erc1967-proxy')
+        throw new Error('Missing source')
+      for (const commit of [`0x${'5'.repeat(40)}` as const, null]) {
+        source.commit = commit
+        expect(parseEarnDeploymentRecord(value, profile)).toEqual(value)
+      }
+      source.commit = '0x1234'
+      expect(() => parseEarnDeploymentRecord(value, profile)).toThrow(`${key}.commit`)
+    },
+  )
+
   test('rejects a Zone target that is not the profile Zone identity', () => {
     const deployed = record({
       deploymentId: zoneProfile.id,
