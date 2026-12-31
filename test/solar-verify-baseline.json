@@ -1720,13 +1720,16 @@
           "contract invariant not preserved: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId != 0 ==> _specInstalled(_pendingFeeSnapshots[r].feeConfigId)",
           "contract invariant not preserved: forall uint64 c :: _feeConfigs[c].excess.fixedFeeCount <= MAX_FIXED_FEE_RECIPIENTS",
           "contract invariant not preserved: forall uint64 c, uint256 k :: c > _currentFeeConfigId ==> _feeConfigs[c].fixedFees[k].account == address(0) && _feeConfigs[c].fixedFees[k].rateBps == 0",
-          "postcondition not satisfied: !_feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == old(targetBase()) && targetStartedAt == old(targetStartedAt)",
           "postcondition not satisfied: !old(_specFeesActive()) ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))",
+          "postcondition not satisfied: !old(feeBaselinesPending) ==> highWaterMark() >= old(highWaterMark())",
+          "postcondition not satisfied: (!old(feeBaselinesPending) && !_feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetBase() == old(targetBase()) && targetStartedAt == old(targetStartedAt)",
+          "postcondition not satisfied: (!old(feeBaselinesPending) && targetBase() != old(targetBase())) ==> targetBase() > old(_specTargetNow()) && targetStartedAt == uint40(block.timestamp)",
+          "postcondition not satisfied: (old(_specFeesActive()) && old(feeBaselinesPending) && !feeBaselinesPending) ==> highWaterMark() == EarnFeeMath.ceilDiv(activeAssets * _valueScale(), activeSupply)",
+          "postcondition not satisfied: (old(feeBaselinesPending) && feeBaselinesPending) ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))",
           "postcondition not satisfied: _currentFeeConfigId == old(_currentFeeConfigId) && totalClaimableEarnShares() == old(totalClaimableEarnShares())",
           "postcondition not satisfied: earnVault == old(earnVault) && earnShare == old(earnShare) && _valueScale() == old(_valueScale())",
-          "postcondition not satisfied: highWaterMark() >= old(highWaterMark())",
-          "postcondition not satisfied: msg.sender == earnVault",
-          "postcondition not satisfied: targetBase() != old(targetBase()) ==> targetBase() > old(_specTargetNow()) && targetStartedAt == uint40(block.timestamp)"
+          "postcondition not satisfied: feeBaselinesPending ==> old(feeBaselinesPending)",
+          "postcondition not satisfied: msg.sender == earnVault"
         ],
         "EarnFees.pendingFeeSnapshot": [
           "contract invariant not preserved: _totalClaimableEarnShares == 0 ==> (sumClaimable == 0 && forall address a :: _claimableEarnShares[a] == 0)",
@@ -2442,13 +2445,16 @@
           "@custom:ensures totalClaimableEarnShares() == old(totalClaimableEarnShares()) Not proved: the verifier does not finish this function within its time limit."
         ],
         "EarnFees.initializeBaselines": [
-          "@custom:ensures !_feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == old(targetBase()) && targetStartedAt == old(targetStartedAt)",
           "@custom:ensures !old(_specFeesActive()) ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))",
+          "@custom:ensures !old(feeBaselinesPending) ==> highWaterMark() >= old(highWaterMark())",
+          "@custom:ensures (!old(feeBaselinesPending) && !_feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetBase() == old(targetBase()) && targetStartedAt == old(targetStartedAt)",
+          "@custom:ensures (!old(feeBaselinesPending) && targetBase() != old(targetBase())) ==> targetBase() > old(_specTargetNow()) && targetStartedAt == uint40(block.timestamp)",
+          "@custom:ensures (old(_specFeesActive()) && old(feeBaselinesPending) && !feeBaselinesPending) ==> highWaterMark() == EarnFeeMath.ceilDiv(activeAssets * _valueScale(), activeSupply)",
+          "@custom:ensures (old(feeBaselinesPending) && feeBaselinesPending) ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))",
           "@custom:ensures _currentFeeConfigId == old(_currentFeeConfigId) && totalClaimableEarnShares() == old(totalClaimableEarnShares())",
           "@custom:ensures earnVault == old(earnVault) && earnShare == old(earnShare) && _valueScale() == old(_valueScale())",
-          "@custom:ensures highWaterMark() >= old(highWaterMark())",
-          "@custom:ensures msg.sender == earnVault",
-          "@custom:ensures targetBase() != old(targetBase()) ==> targetBase() > old(_specTargetNow()) && targetStartedAt == uint40(block.timestamp)"
+          "@custom:ensures feeBaselinesPending ==> old(feeBaselinesPending)",
+          "@custom:ensures msg.sender == earnVault"
         ],
         "EarnFees.previewAccruedFees": [
           "@custom:ensures (!_specFeesActive() || feeBaselinesPending) ==> EarnFeeMath.chargesNothing(result) && result.activeAssets == 0",
