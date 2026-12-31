@@ -160,12 +160,12 @@ export async function quoteEarnDepositRange(
     // The vault admits a restart only when the stranded position and the unbacked supply's dilution are
     // each within one basis point of the entry, for every entry the deposit can mint. The stranded
     // allowance is least at the smallest entry.
-    if (
-      restarts &&
-      (held > minted.least / 10_000n ||
-        !dilutesNegligibly(minted, engineScale, earnShareScale, projectedSupply))
-    )
+    if (!restarts) return earnShares
+    const dilution = dilutesNegligibly(minted, engineScale, earnShareScale, projectedSupply)
+    if (held > minted.least / 10_000n || dilution === false)
       throw new Error('EarnVault has active supply without managed backing')
+    if (dilution === undefined)
+      throw new Error('Could not confirm the restart dilution for this amount; try another amount')
     return earnShares
   }
 
@@ -176,7 +176,8 @@ export async function quoteEarnDepositRange(
 
 /**
  * Whether unbacked supply dilutes every entry in the range by at most one basis point, as the vault's
- * restart guard checks with the EarnShare each entry mints at the empty-pool rate.
+ * restart guard checks with the EarnShare each entry mints at the empty-pool rate. Undefined when the
+ * range could not be resolved within the work budget.
  */
 function dilutesNegligibly(
   minted: { least: bigint; most: bigint },
@@ -187,14 +188,32 @@ function dilutesNegligibly(
   const shares = (entry: bigint) => (entry * earnShareScale) / engineScale
   const loss = (entry: bigint, earnShares: bigint) =>
     entry - (entry * earnShares) / (earnShares + supply)
-  // More EarnShare only shrinks dilution, so an interval's largest entry at its smallest entry's
-  // EarnShare bounds every loss in it, held to the smallest entry's allowance. A single entry is
-  // exact. Where the bound fails the interval is halved, within a budget past which it refuses.
+  const fits = (entry: bigint) => loss(entry, shares(entry)) <= entry / 10_000n
+  // An entry fits when entry * supply - allowance * EarnShare <= allowance * supply. Within one
+  // allowance, each next entry adds supply to the left side and allowance times its EarnShare step,
+  // `step` or `step + 1`, to the subtracted term. Where supply is at least the largest such
+  // increment the left side never falls, so the interval's largest entry decides; where it is at most
+  // the smallest it never rises, so the smallest decides.
+  const step = earnShareScale / engineScale
+  const largest = earnShareScale % engineScale === 0n ? step : step + 1n
   const pending = [[minted.least, minted.most] as const]
   for (let budget = 4_096; pending.length > 0; budget--) {
-    if (budget === 0) return false
+    if (budget === 0) return undefined
     const [low, high] = pending.pop()!
-    if (loss(high, shares(low)) <= low / 10_000n) continue
+    const allowance = low / 10_000n
+    if (high / 10_000n === allowance) {
+      if (supply >= allowance * largest) {
+        if (!fits(high)) return false
+        continue
+      }
+      if (supply <= allowance * step) {
+        if (!fits(low)) return false
+        continue
+      }
+    }
+    // More EarnShare only shrinks dilution, so the largest entry at the smallest entry's EarnShare
+    // bounds every loss in the interval, held to the smallest entry's allowance.
+    if (loss(high, shares(low)) <= allowance) continue
     if (low === high) return false
     const middle = (low + high) / 2n
     pending.push([middle + 1n, high], [low, middle])

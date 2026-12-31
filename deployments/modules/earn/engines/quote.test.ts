@@ -189,6 +189,15 @@ describe('quoteEarnDeposit', () => {
         100_000_000n,
       ),
     ).toBe(100_000_000n)
+    // The same holds over a bracket of thousands of entries: each of the 2,499,760,000 to
+    // 2,499,762,499 units loses exactly its allowance to 250,001 units of supply.
+    expect(
+      await quoteEarnDeposit(
+        quoteClient({ ...supply, totalEarnShares: 250_001n }),
+        upshift,
+        2_499_760_000n,
+      ),
+    ).toBe(2_499_760_000n)
   })
 })
 
