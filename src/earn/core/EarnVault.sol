@@ -2278,13 +2278,35 @@ contract EarnVault is IEarnVault {
     function _assetAdmits(address receiver) internal view returns (bool) {
         address asset_ = asset;
         if (!_isTip20Address(asset_)) return true;
-        try IAddressRegistry(ADDRESS_REGISTRY_ADDRESS).resolveRecipient(receiver) returns (address payee) {
-            return ITIP403Registry(TIP403_REGISTRY_ADDRESS)
-                .isAuthorizedRecipient(ITIP20PolicyAccess(asset_).transferPolicyId(), payee);
-        } catch {
-            // A virtual address without a registered master.
-            return false;
+        (bool resolved, address payee) = _payeeOf(receiver);
+        // A virtual address without a registered master.
+        if (!resolved) return false;
+        return ITIP403Registry(TIP403_REGISTRY_ADDRESS)
+            .isAuthorizedRecipient(ITIP20PolicyAccess(asset_).transferPolicyId(), payee);
+    }
+
+    /// @dev Who a TIP-20 transfer to `to` credits: its TIP-1022 master if it is a virtual address, else `to`.
+    ///      Read with a raw staticcall, as a typed call cannot catch the decode failure of an empty return:
+    ///      without the registry (no return data) the payee is `to`; a revert or malformed answer is unresolved.
+    function _payeeOf(address to) internal view returns (bool resolved, address payee) {
+        address registry = ADDRESS_REGISTRY_ADDRESS;
+        bytes4 selector = IAddressRegistry.resolveRecipient.selector;
+        uint256 size;
+        uint256 word;
+        bool ok;
+        assembly ("memory-safe") {
+            mstore(0x00, selector)
+            mstore(0x04, to)
+            ok := staticcall(gas(), registry, 0x00, 0x24, 0x00, 0x20)
+            size := returndatasize()
+            word := mload(0x00)
         }
+        if (!ok) return (false, address(0));
+        if (size == 0) return (true, to);
+        if (size != 32 || word >> 160 != 0) return (false, address(0));
+        // casting to 'uint160' is safe because the word was just checked to have no bits above 160
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return (true, address(uint160(word)));
     }
 
     function _requireCapability(address candidate, bytes4 interfaceId) internal view {

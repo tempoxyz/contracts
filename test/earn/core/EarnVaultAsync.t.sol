@@ -381,6 +381,31 @@ contract EarnVaultAsyncTest is Test {
         assertEq(core.openRedeemRequestCount(), 2);
     }
 
+    /// @dev Without the TIP-1022 registry a receiver credits itself, so the request still queues.
+    function testRequestQueuesWithoutTheAddressRegistry() public {
+        uint64 policy = 7;
+        address tip20 = address((uint160(0x20C000000000000000000000) << 64) | 1);
+        deployCodeTo("EarnVaultMocks.sol:CoreMockToken", abi.encode("Asset", "AST", 18), tip20);
+        asset = CoreMockToken(tip20);
+        share = new CoreMockToken("Share", "SH", 18);
+        engine = new CoreMockAsyncEngine(asset);
+        core = EarnVaultTestDeployer.deploy(address(engine), address(share), operator, earnVaultTestNoFees());
+        engine.setCore(core);
+        asset.mint(user, 100 ether);
+        _deposit(10 ether);
+
+        vm.etch(ADDRESS_REGISTRY_ADDRESS, "");
+        vm.mockCall(tip20, abi.encodeCall(ITIP20PolicyAccess.transferPolicyId, ()), abi.encode(policy));
+        _mockRecipient(policy, receiver, true);
+
+        vm.startPrank(user);
+        share.approve(address(core), type(uint256).max);
+        bytes32 id = core.requestRedeem(2 ether, "", receiver);
+        vm.stopPrank();
+        assertEq(core.pendingRedeem(id).receiver, receiver);
+        assertEq(core.openRedeemRequestCount(), 1);
+    }
+
     function _mockPayee(address to, address payee) internal {
         vm.mockCall(
             ADDRESS_REGISTRY_ADDRESS, abi.encodeCall(IAddressRegistry.resolveRecipient, (to)), abi.encode(payee)
