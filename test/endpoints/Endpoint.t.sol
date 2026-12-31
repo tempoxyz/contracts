@@ -462,6 +462,16 @@ contract EndpointTest is EndpointFixture, IExactInputMarket {
         assertFalse(admitted);
     }
 
+    function test_aSeedMustArrive() public {
+        bytes memory payment = abi.encodeCall(ITIP20.transferFrom, (address(this), address(earn), 1));
+        vm.mockCall(address(usd), payment, abi.encode(true));
+        vm.expectRevert(ZoneEndpoint.InvalidSeed.selector);
+        earn.seed(address(usd));
+        vm.mockCall(address(usd), payment, abi.encode(false));
+        vm.expectRevert(ZoneEndpoint.InvalidSeed.selector);
+        earn.seed(address(usd));
+    }
+
     /// @dev Seeded endpoints settle every flow as before, keep their seeds and leave one standing unit per spender.
     function test_seededEndpointsSettleAndKeepTheirSeeds() public {
         _seed(address(earn), usd);
