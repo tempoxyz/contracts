@@ -554,9 +554,9 @@ contract EarnVaultFeesTest is Test {
         assertEq(feeAssets, 1e6);
     }
 
-    /// @notice A deposit whose checkpoint restarts pending baselines returns no floor, so the entry neither
-    ///         ratchets them nor values the pool a second time.
-    function testDepositRestartingPendingBaselinesValuesThePoolOnce() public {
+    /// @notice A deposit whose checkpoint restarts pending baselines values the pool again to compare its entry with
+    ///         them, and leaves them where the checkpoint set them when the entry is priced at that value.
+    function testDepositRestartingPendingBaselinesAtParSkipsTheRatchet() public {
         CoreMockEngine e = _deployCoreEngine(true);
         _pinBaselinesAndEmptyPool();
         e.setFeeValuation(true, false);
@@ -564,13 +564,48 @@ contract EarnVaultFeesTest is Test {
         assertTrue(fees.feeBaselinesPending());
 
         e.setFeeValuation(true, true);
-        vm.expectCall(address(e), abi.encodeWithSelector(CoreMockEngine.valueOf.selector), 1);
+        vm.expectCall(address(e), abi.encodeWithSelector(CoreMockEngine.valueOf.selector), 2);
+        vm.expectCall(address(fees), abi.encodeWithSelector(IEarnFees.initializeBaselines.selector), 0);
         _deposit(user, 100e6);
         assertFalse(fees.feeBaselinesPending());
+        assertEq(fees.highWaterMark(), 1e6 * VALUE_PRECISION);
     }
 
-    /// @notice A venue-share entry after a checkpoint that returns no floor, as one restarting pending baselines
-    ///         does, neither ratchets the baselines nor values the pool a second time.
+    /// @notice A venue-share entry whose checkpoint restarts pending baselines over one unit, whose value rounds
+    ///         down, raises them to the pooled value, so the next checkpoint charges none of its principal.
+    function testVenueShareDepositRestartingPendingBaselinesIsNotChargedAsYield() public {
+        _deploy(earnVaultTestNoFees());
+        _deposit(user, 100 ether);
+        vm.startPrank(secondUser);
+        asset.approve(address(venue), type(uint256).max);
+        venue.approve(address(engine), type(uint256).max);
+        uint256 venueShares = venue.deposit(100 ether, secondUser);
+        vm.stopPrank();
+        vm.prank(user);
+        earnVault.redeem(100 ether - 1, user, 1);
+        assertEq(earnVault.totalEarnShares(), 1);
+
+        // A venue loss rounds the last unit's value to zero, so activating fees defers the baselines.
+        vm.prank(address(venue));
+        asset.burn(10 ether);
+        earnVault.setFeeConfig(_fixedConfig(fixedRecipient, 1_000));
+        assertTrue(fees.feeBaselinesPending());
+
+        // The venue recovers to 1.2 assets a share, which the one unit's value rounds down to 1.
+        asset.mint(address(venue), 30 ether);
+        assertEq(earnVault.totalAssets(), 1);
+        vm.prank(secondUser);
+        earnVault.depositVenueShares(venueShares, secondUser, 1);
+        assertFalse(fees.feeBaselinesPending());
+
+        (uint256 feeAssets, uint256 feeEarnShares) = earnVault.accrueFees();
+        assertEq(feeAssets, 0);
+        assertEq(feeEarnShares, 0);
+        assertEq(fees.claimableEarnShares(fixedRecipient), 0);
+    }
+
+    /// @notice A venue-share entry after a checkpoint that returns no floor neither ratchets the baselines nor values
+    ///         the pool a second time.
     function testVenueShareDepositWithoutABaselineFloorValuesThePoolOnce() public {
         _deposit(user, 100 ether);
         vm.mockCall(address(fees), abi.encodeWithSelector(IEarnFees.accrueFees.selector), abi.encode(0, 0, 0, 0));
@@ -975,6 +1010,33 @@ contract EarnVaultFeesTest is Test {
         asset.mint(address(venue), 10 ether);
         (feeAssets, feeEarnShares) = earnVault.accrueFees();
         assertApproxEqAbs(feeAssets, 10 ether, 2);
+        assertGt(feeEarnShares, 0);
+        assertEq(fees.claimableEarnShares(fixedRecipient), feeEarnShares);
+    }
+
+    /// @notice Baselines left pending under a configuration that then stops charging are settled when a charging one
+    ///         prices the pool, so growth after the reactivation is charged.
+    function testReactivationAtPositiveValueSettlesPendingBaselines() public {
+        _deposit(user, 100 ether);
+        vm.prank(address(venue));
+        asset.burn(100 ether);
+        earnVault.disableFees();
+        earnVault.setFeeConfig(_fixedConfig(fixedRecipient, 1_000));
+        assertTrue(fees.feeBaselinesPending());
+
+        // The pool still has no value, so installing a configuration without fees leaves the baselines pending.
+        earnVault.setFeeConfig(earnVaultTestNoFees());
+        assertTrue(fees.feeBaselinesPending());
+
+        // Once value returns, a charging configuration starts the baselines there.
+        asset.mint(address(venue), 100 ether);
+        earnVault.setFeeConfig(_fixedConfig(fixedRecipient, 1_000));
+        assertEq(fees.highWaterMark(), 1 ether * VALUE_PRECISION);
+        assertFalse(fees.feeBaselinesPending());
+
+        asset.mint(address(venue), 10 ether);
+        (uint256 feeAssets, uint256 feeEarnShares) = earnVault.accrueFees();
+        assertApproxEqAbs(feeAssets, 1 ether, 2);
         assertGt(feeEarnShares, 0);
         assertEq(fees.claimableEarnShares(fixedRecipient), feeEarnShares);
     }

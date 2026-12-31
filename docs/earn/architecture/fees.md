@@ -20,6 +20,9 @@ New entrants share the existing mark, even during a drawdown.
 ## High-water mark and target
 
 The [target](../../../src/earn/core/EarnFeeMath.sol) is a pool benchmark, not a promised return per wallet.
+Each checkpoint charges the excess fee against the target grown to that moment and never refunds it. Anyone can
+checkpoint, so growth that runs ahead of the target and later falls behind it can pay an excess fee that one later
+checkpoint would not have charged.
 
 ## Fee-share accounting
 

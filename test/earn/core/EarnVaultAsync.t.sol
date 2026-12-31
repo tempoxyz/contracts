@@ -1212,6 +1212,57 @@ contract EarnVaultAsyncTest is Test {
         assertTrue(feeCore.isAccountingAligned());
     }
 
+    /// @notice A deposit whose checkpoint restarts pending baselines over one unit, whose value rounds down, raises
+    ///         them to the pooled value, so the next checkpoint charges none of its principal and later growth is.
+    function testDepositAfterPendingBaselineRestartRatchetsFeeBaselines() public {
+        address feeRecipient = address(0xFEE);
+        address excessRecipient = address(0xE1);
+        FeeConfig memory config;
+        config.fixedFeeCount = 1;
+        config.fixedFees[0] = FixedFeeRecipient(feeRecipient, 1_000);
+        config.excess = ExcessReturnFee(true, excessRecipient, 0, 5_000);
+        CoreMockToken feeAsset = new CoreMockToken("Fee Asset", "FAST", 18);
+        CoreMockToken feeShare = new CoreMockToken("Fee Share", "FSH", 18);
+        StaleAsyncEngine staleEngine = new StaleAsyncEngine(feeAsset);
+        EarnVault feeCore = EarnVaultTestDeployer.deploy(address(staleEngine), address(feeShare), operator, config);
+        staleEngine.setCore(feeCore);
+        feeAsset.mint(user, 200 ether);
+        IEarnFees feeModule = IEarnFees(feeCore.earnFees());
+
+        _depositInto(feeCore, 10 ether);
+        vm.prank(user);
+        bytes32 requestId = feeCore.requestRedeem(10 ether, "", receiver);
+
+        // A stale cancellation into the empty pool defers the baselines, and a stale request leaves only one unit.
+        staleEngine.setFresh(false);
+        vm.prank(user);
+        feeCore.cancelRedeem(requestId, 10 ether);
+        assertTrue(feeModule.feeBaselinesPending());
+        vm.startPrank(receiver);
+        feeShare.approve(address(feeCore), type(uint256).max);
+        feeCore.requestRedeem(10 ether - 1, "", receiver);
+        vm.stopPrank();
+        assertEq(feeCore.totalEarnShares(), 1);
+
+        // The deposit's checkpoint restarts the baselines at the one unit, valued at 1 rather than 1.2.
+        staleEngine.setRate(1.2 ether);
+        staleEngine.setFresh(true);
+        _depositInto(feeCore, 120 ether);
+        assertFalse(feeModule.feeBaselinesPending());
+        assertApproxEqAbs(feeModule.highWaterMark(), 1.2 ether * 1e18, 1e18);
+        assertEq(feeModule.targetBase(), feeModule.highWaterMark());
+
+        (uint256 feeAssets, uint256 feeEarnShares) = feeCore.accrueFees();
+        assertEq(feeAssets, 0);
+        assertEq(feeEarnShares, 0);
+
+        // 10 ether of growth pays 10% fixed, then half of the 9 ether left above the target.
+        staleEngine.setRate(1.3 ether);
+        (feeAssets,) = feeCore.accrueFees();
+        assertApproxEqAbs(feeAssets, 5.5 ether, 200);
+        assertTrue(feeCore.isAccountingAligned());
+    }
+
     function testRequestWorthMoreThanTheSnapshotBoundReverts() public {
         address feeRecipient = address(0xFEE);
         (CoreMockToken feeAsset,, CoreMockAsyncEngine feeEngine, EarnVault feeCore) = _newFeeAsync(feeRecipient);
