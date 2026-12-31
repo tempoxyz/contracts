@@ -87,6 +87,11 @@ test('quotes a deposit at the NAV per receipt token, rounding down', async () =>
   const stack = { asset: address(2), engine, venue: address(3) }
   // 1.25 assets per receipt token: 10 assets buy 8 receipt tokens.
   expect(await upshift.quoteDeposit(client() as never, stack, 10000000n)).toBe(8000000n)
+  // The rounded-down NAV may sit up to a unit below the true one, so the mint can be a little less.
+  expect(await upshift.quoteDepositRange!(client() as never, stack, 10000000n)).toEqual({
+    least: 7_999_993n,
+    most: 8_000_000n,
+  })
   await expect(
     upshift.quoteDeposit(client({ previewRedemption: [0n, 0n] }) as never, stack, 1n),
   ).rejects.toThrow('zero NAV')

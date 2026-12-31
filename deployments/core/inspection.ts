@@ -27,6 +27,7 @@ export async function inspectEarnDeployment(
   profile: EarnDeploymentProfile,
   outputs: Record<string, Address>,
   factoryDeploymentId: `0x${string}` | null = profileFactoryDeploymentId(profile),
+  expectedEngine?: Address,
 ): Promise<InspectionReport> {
   if (!factoryDeploymentId) {
     throw new Error('Factory deployment ID is required for deployment inspection')
@@ -45,6 +46,10 @@ export async function inspectEarnDeployment(
       functionName: 'engine',
     }),
   )
+  // A caller that reports on one engine pins inspection to it, so a migration away and back between
+  // its reads cannot pass off another engine's checks.
+  if (expectedEngine && currentEngine !== getAddress(expectedEngine))
+    throw new Error('EarnVault engine changed during verification; rerun verify')
   if (currentEngine !== creationEngine && profile.core.migrationMode !== 'OperatorEnabled')
     throw new Error('Profile does not allow operator engine migration')
   const { engine, engineKind } =

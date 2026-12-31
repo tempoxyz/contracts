@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { EarnShares } from 'viem/tempo'
 
-import { quoteEarnDeposit } from './index.js'
+import { quoteEarnDeposit, quoteEarnDepositRange } from './index.js'
 
 const address = `0x${'1'.repeat(40)}` as const
 const stack = {
@@ -51,6 +51,66 @@ describe('quoteEarnDeposit', () => {
     expect(
       await quoteEarnDeposit(quoteClient({ ...empty, previewDeposit: 5_000n }), stack, 5_000n),
     ).toBe(50n)
+  })
+  test('holds an inexact quote to every amount the engine can mint', async () => {
+    const upshift = { ...stack, engineKind: 'upshift' } as const
+    const atPar = { vault: address, previewRedemption: [1_000_000n, 1_000_000n] }
+    const noFees = { previewAccruedFees: { totalFeeEarnShares: 0n } }
+    // Upshift's NAV inversion brackets the mint: 22 assets mint 21 or 22 receipt units.
+    // At 1.05 engine shares per EarnShare unit 21 convert exactly, but 22 lose a unit to rounding.
+    const rate = { ...noFees, totalEarnShares: 1_000_000_000n, engineShares: 1_050_000_000n }
+    await expect(
+      quoteEarnDeposit(quoteClient({ ...rate, ...atPar }), upshift, 22n),
+    ).rejects.toThrow('Deposit is too small')
+    // When every amount converts, the quote is the output of the smallest, so the minimum holds.
+    expect(
+      await quoteEarnDeposit(
+        quoteClient({ ...noFees, ...atPar, engineShares: 100_000_000n }),
+        upshift,
+        22n,
+      ),
+    ).toBe(21n)
+    // The range's top bounds what the deposit can mint.
+    expect(
+      await quoteEarnDepositRange(
+        quoteClient({ ...noFees, ...atPar, engineShares: 100_000_000n }),
+        upshift,
+        22n,
+      ),
+    ).toEqual({ least: 21n, most: 22n })
+    // A deposit that may mint nothing is refused: the engine reverts on a zero mint.
+    const thin = { ...noFees, ...atPar, totalEarnShares: 3n, engineShares: 2n, totalAssets: 2n }
+    await expect(quoteEarnDeposit(quoteClient(thin), upshift, 1n)).rejects.toThrow(
+      'Deposit is too small',
+    )
+    // An 18-decimal receipt for a 6-decimal asset widens the bracket with the deposit; large mints
+    // round within one basis point at any amount in it.
+    const wide = {
+      ...noFees,
+      vault: address,
+      shareScale: 10n ** 18n,
+      previewRedemption: [1_000_000n, 1_000_000n],
+      totalEarnShares: 100_000_000n,
+      engineShares: 100n * 10n ** 18n,
+    }
+    const least = (6_000_000n * 10n ** 18n) / 1_000_001n
+    expect(await quoteEarnDeposit(quoteClient(wide), upshift, 6_000_000n)).toBe(
+      (least * 100_000_000n) / (100n * 10n ** 18n),
+    )
+    // A small first deposit spans billions of receipt amounts within a few EarnShare outputs, so the
+    // check walks outputs, not amounts.
+    const first = {
+      ...noFees,
+      vault: address,
+      shareScale: 10n ** 18n,
+      previewRedemption: [1_250_000n, 1_250_000n],
+      totalEarnShares: 0n,
+    }
+    const range = await quoteEarnDepositRange(quoteClient(first), upshift, 12_001n)
+    expect(range).toEqual({
+      least: (12_001n * 10n ** 18n) / 1_250_001n / 10n ** 12n,
+      most: (12_001n * 10n ** 18n) / 1_250_000n / 10n ** 12n,
+    })
   })
   test('rejects an engine migration between stack inspection and snapshot', async () => {
     await expect(
@@ -111,6 +171,33 @@ describe('quoteEarnDeposit', () => {
         10_000_000n,
       ),
     ).rejects.toThrow('without managed backing')
+    // Dilution must stay within one basis point of every entry an inexact quote can mint, not only the
+    // smallest: of the 99,990,000 to 99,990,099 receipt units this deposit can mint, the smallest loses
+    // 9,999 against its 9,999 allowance, but the largest loses 10,000.
+    const upshift = { ...stack, engineKind: 'upshift' } as const
+    const nav = { vault: address, previewRedemption: [999_999n, 999_999n] }
+    const supply = { ...unbacked, totalEarnShares: 10_000n, engineShares: 0n, ...nav }
+    await expect(quoteEarnDeposit(quoteClient(supply), upshift, 99_990_000n)).rejects.toThrow(
+      'without managed backing',
+    )
+    // Each entry is held to its own EarnShare and allowance: every one of the 100,000,000 to
+    // 100,000,100 units this deposit can mint loses exactly its 10,000 allowance, so it restarts.
+    expect(
+      await quoteEarnDeposit(
+        quoteClient({ ...supply, totalEarnShares: 10_001n }),
+        upshift,
+        100_000_000n,
+      ),
+    ).toBe(100_000_000n)
+    // The same holds over a bracket of thousands of entries: each of the 2,499,760,000 to
+    // 2,499,762,499 units loses exactly its allowance to 250,001 units of supply.
+    expect(
+      await quoteEarnDeposit(
+        quoteClient({ ...supply, totalEarnShares: 250_001n }),
+        upshift,
+        2_499_760_000n,
+      ),
+    ).toBe(2_499_760_000n)
   })
 })
 

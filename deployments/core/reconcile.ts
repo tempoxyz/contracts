@@ -517,6 +517,7 @@ export async function verifyEarnDeploymentState(
   outputs: Record<string, Address>,
   factoryDeploymentId?: `0x${string}` | null,
   actions = deploymentActions(profile),
+  expectedEngine?: Address,
 ) {
   await preflightEarnDeployment(profile, rpcUrl, outputs.earnVault, undefined, 'bindings', outputs)
   const client = rpcClient(rpcUrl)
@@ -524,7 +525,7 @@ export async function verifyEarnDeploymentState(
     const satisfied = await deploymentStep(action.id).satisfied(client, profile, outputs)
     if (!satisfied) throw new Error(`Deployment action ${action.id} is not satisfied onchain`)
   }
-  return await inspectEarnDeployment(client, profile, outputs, factoryDeploymentId)
+  return await inspectEarnDeployment(client, profile, outputs, factoryDeploymentId, expectedEngine)
 }
 
 /** Resume caches may contain discovery metadata; only contract identity is commit-ready output. */

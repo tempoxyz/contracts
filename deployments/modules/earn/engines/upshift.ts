@@ -128,24 +128,35 @@ export const upshift = defineEngine({
     ),
   inspectBindings: async (client, engine, mode) =>
     (await inspectUpshiftEngine(client, engine, mode)).readiness,
-  /**
-   * Receipt tokens at the vault's NAV per receipt token. The vault exposes no deposit preview, so this
-   * inverts its redemption value before fees, which rounds the price down and the estimate up by at
-   * most a unit; callers bound it with slippage.
-   */
-  async quoteDeposit(client, { engine }, assets) {
-    const contract = { address: engine, abi: upshiftEngineAbi } as const
-    const [vault, shareScale] = await Promise.all([
-      client.readContract({ ...contract, functionName: 'vault' }),
-      client.readContract({ ...contract, functionName: 'shareScale' }),
-    ])
-    const [navPerShare] = await client.readContract({
-      address: vault,
-      abi: upshiftVaultAbi,
-      functionName: 'previewRedemption',
-      args: [shareScale, false],
-    })
-    if (navPerShare === 0n) throw new Error('Upshift vault quoted a zero NAV per receipt token')
-    return (assets * shareScale) / navPerShare
-  },
+  quoteDeposit: async (client, { engine }, assets) =>
+    (await quoteUpshiftDeposit(client, engine, assets)).most,
+  quoteDepositRange: (client, { engine }, assets) => quoteUpshiftDeposit(client, engine, assets),
 })
+
+/**
+ * Receipt tokens at the vault's NAV per receipt token. The vault exposes no deposit preview, so this
+ * inverts its redemption value before fees. That value rounds down, so the true NAV lies in
+ * [navPerShare, navPerShare + 1) and the mint between the two inversions.
+ */
+async function quoteUpshiftDeposit(
+  client: Pick<PublicClient, 'readContract'>,
+  engine: Address,
+  assets: bigint,
+) {
+  const contract = { address: engine, abi: upshiftEngineAbi } as const
+  const [vault, shareScale] = await Promise.all([
+    client.readContract({ ...contract, functionName: 'vault' }),
+    client.readContract({ ...contract, functionName: 'shareScale' }),
+  ])
+  const [navPerShare] = await client.readContract({
+    address: vault,
+    abi: upshiftVaultAbi,
+    functionName: 'previewRedemption',
+    args: [shareScale, false],
+  })
+  if (navPerShare === 0n) throw new Error('Upshift vault quoted a zero NAV per receipt token')
+  return {
+    least: (assets * shareScale) / (navPerShare + 1n),
+    most: (assets * shareScale) / navPerShare,
+  }
+}

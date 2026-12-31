@@ -9,7 +9,7 @@ import {
 } from '../../harness/support/public.js'
 import { earnVaultAbi } from '@tempoxyz/contracts/abis'
 import { mintVaultAsset, tokenBalance } from '../../harness/support/funding.js'
-import { previewEarnDeposit, previewEarnRedeem } from '../../harness/support/slippage.js'
+import { previewEarnDepositRange, previewEarnRedeem } from '../../harness/support/slippage.js'
 import { expectRevertedWrite } from '../../harness/support/transactions.js'
 import { assert, E2ePrerequisiteError } from '../../harness/support/utils.js'
 import { e2eEngines } from '../../engines/index.js'
@@ -153,11 +153,12 @@ export const cases: readonly E2eCase[] = [
       const earn = context.actors.user.wallet.earn
       await mintVaultAsset(context, 3n * DEPOSIT)
 
-      const expectedEarnShares = await previewEarnDeposit(context, DEPOSIT)
+      // One unit above the most the deposit can mint, so the bound fails on every engine.
+      const { most } = await previewEarnDepositRange(context, DEPOSIT)
       const depositRequest = {
         assetAmount: DEPOSIT,
         recipient: context.user.address,
-        shareAmountMin: expectedEarnShares + 1n,
+        shareAmountMin: most + 1n,
         vault: earnVault,
       }
       await expectRollback(

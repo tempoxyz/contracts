@@ -1,14 +1,19 @@
 import { earnVaultAbi } from '@tempoxyz/contracts/abis'
-import { quoteEarnDeposit } from '@tempoxyz/contracts/deployments'
+import { quoteEarnDepositRange } from '@tempoxyz/contracts/deployments'
 import { EarnShares } from 'viem/tempo'
 import type { E2eContext } from '../context.js'
 
 const LIVE_SLIPPAGE_BPS = 50
 
-/** EarnShare a deposit of `assets` mints at the current state, through the engine's shared quote. */
-export function previewEarnDeposit(context: E2eContext, assets: bigint) {
+/** EarnShare a deposit of `assets` is sure to mint at the current state, through the engine's shared quote. */
+export async function previewEarnDeposit(context: E2eContext, assets: bigint) {
+  return (await previewEarnDepositRange(context, assets)).least
+}
+
+/** The least and most EarnShare a deposit of `assets` can mint at the current state. */
+export function previewEarnDepositRange(context: E2eContext, assets: bigint) {
   const { engine, venue, earnVault } = context.contracts
-  return quoteEarnDeposit(
+  return quoteEarnDepositRange(
     context.l1Public,
     {
       engineKind: context.engineKind,
