@@ -158,15 +158,12 @@ export async function quoteEarnDepositRange(
     const earnShareScale = 10n ** BigInt(decimals)
     const earnShares = acceptableEarnShares(minted, engineScale, earnShareScale)
     // The vault admits a restart only when the stranded position and the unbacked supply's dilution are
-    // each within one basis point of the entry, for every entry the deposit can mint. The allowance is
-    // least at the smallest entry. More EarnShare only shrinks dilution, so the largest entry at the
-    // smallest entry's EarnShare bounds the loss of every entry in the range.
-    const allowance = minted.least / 10_000n
+    // each within one basis point of the entry, for every entry the deposit can mint. The stranded
+    // allowance is least at the smallest entry.
     if (
       restarts &&
-      (held > allowance ||
-        minted.most - (minted.most * earnShares.least) / (earnShares.least + projectedSupply) >
-          allowance)
+      (held > minted.least / 10_000n ||
+        !dilutesNegligibly(minted, engineScale, earnShareScale, projectedSupply))
     )
       throw new Error('EarnVault has active supply without managed backing')
     return earnShares
@@ -175,6 +172,34 @@ export async function quoteEarnDepositRange(
   if (held === 0n) throw new Error('EarnVault has active supply without managed backing')
   // Deposit accrues fee shares and reanchors to managed custody before converting venue output.
   return acceptableEarnShares(minted, held, projectedSupply)
+}
+
+/**
+ * Whether unbacked supply dilutes every entry in the range by at most one basis point, as the vault's
+ * restart guard checks with the EarnShare each entry mints at the empty-pool rate.
+ */
+function dilutesNegligibly(
+  minted: { least: bigint; most: bigint },
+  engineScale: bigint,
+  earnShareScale: bigint,
+  supply: bigint,
+) {
+  const shares = (entry: bigint) => (entry * earnShareScale) / engineScale
+  const loss = (entry: bigint, earnShares: bigint) =>
+    entry - (entry * earnShares) / (earnShares + supply)
+  // More EarnShare only shrinks dilution, so an interval's largest entry at its smallest entry's
+  // EarnShare bounds every loss in it, held to the smallest entry's allowance. A single entry is
+  // exact. Where the bound fails the interval is halved, within a budget past which it refuses.
+  const pending = [[minted.least, minted.most] as const]
+  for (let budget = 4_096; pending.length > 0; budget--) {
+    if (budget === 0) return false
+    const [low, high] = pending.pop()!
+    if (loss(high, shares(low)) <= low / 10_000n) continue
+    if (low === high) return false
+    const middle = (low + high) / 2n
+    pending.push([middle + 1n, high], [low, middle])
+  }
+  return true
 }
 
 /**

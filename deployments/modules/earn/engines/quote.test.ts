@@ -180,6 +180,15 @@ describe('quoteEarnDeposit', () => {
     await expect(quoteEarnDeposit(quoteClient(supply), upshift, 99_990_000n)).rejects.toThrow(
       'without managed backing',
     )
+    // Each entry is held to its own EarnShare and allowance: every one of the 100,000,000 to
+    // 100,000,100 units this deposit can mint loses exactly its 10,000 allowance, so it restarts.
+    expect(
+      await quoteEarnDeposit(
+        quoteClient({ ...supply, totalEarnShares: 10_001n }),
+        upshift,
+        100_000_000n,
+      ),
+    ).toBe(100_000_000n)
   })
 })
 
