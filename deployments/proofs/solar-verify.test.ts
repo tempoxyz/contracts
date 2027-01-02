@@ -22,6 +22,7 @@ import {
   specAnnotations,
   specContracts,
   staleness,
+  verifierReport,
   type ContractBaseline,
   type Result,
 } from './solar-verify.js'
@@ -593,5 +594,58 @@ describe('committed baseline', () => {
       'C: no obligations recorded for C.b, C.hard, C.slow, C.asm',
       'C: obligations recorded for C.extra, which has no result',
     ])
+  })
+})
+
+describe('verifierReport', () => {
+  const file = 'src/C.sol'
+  const row = {
+    file,
+    fn: 'C.f',
+    sig: 'C.f()',
+    decl: 'src/C.sol:2:3',
+    status: 'verified',
+    checks: 1,
+    msgs: [],
+  }
+  const line = `JSON ${JSON.stringify([{ ...row, obligations: [] }])}\n`
+  const summary = 'verification results:: 1 verified, 0 errors\n'
+  const report = Buffer.from(line + summary)
+
+  test('keeps split stdout JSON separate from diagnostics, even a second report', () => {
+    const stdout = [report.subarray(0, 15), report.subarray(15)]
+    expect(verifierReport(stdout, [Buffer.from('error: diagnostic\n'), report], 0, file)).toEqual([
+      row,
+    ])
+  })
+
+  test('refuses every proper prefix, invalid UTF-8, mixed, doubled or crashed reports', () => {
+    for (let end = 0; end < report.length; ++end)
+      expect(() => verifierReport([report.subarray(0, end)], [], 0, file)).toThrow()
+    for (const text of [
+      line + line + summary,
+      line + summary + 'JSON [',
+      line + summary.replace('1', '0'),
+      line.slice(0, 20) + 'error: diagnostic\n' + line.slice(20) + summary,
+      line.replace('verified', 'other') + summary,
+    ])
+      expect(() => verifierReport([Buffer.from(text)], [], 0, file)).toThrow()
+    for (const code of [1, 2, 101, null])
+      expect(() => verifierReport([report], [], code, file)).toThrow()
+    expect(() => verifierReport([], [report], 0, file)).toThrow()
+    expect(() => verifierReport([Buffer.from([255]), report], [], 0, file)).toThrow()
+  })
+
+  test('matches each overload to the dry run, not just the count', () => {
+    const other = { ...row, decl: 'src/C.sol:3:3', sig: 'C.f(uint256)' }
+    expect(() => verifierReport([report], [], 0, 'other.sol')).toThrow()
+    expect(() => verifierReport([report], [], 0, file, [row, other])).toThrow()
+    expect(() => verifierReport([report], [], 0, file, [other])).toThrow()
+    expect(() => verifierReport([report], [], 0, file, [{ ...row, sig: other.sig }])).toThrow()
+    const repeated = { ...row, obligations: [] }
+    const duplicate = Buffer.from(
+      `JSON ${JSON.stringify([repeated, repeated])}\n${summary.replace('1', '2')}`,
+    )
+    expect(() => verifierReport([duplicate], [], 0, file, [row, other])).toThrow()
   })
 })
