@@ -202,7 +202,7 @@
     {
       "contract": "EarnFees",
       "function": "EarnFees.recordRedeemRequest",
-      "mutation": "ROR > -> >=: if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max)",
+      "mutation": "ROR > -> >=: if (burnedEarnShares > type(uint128).max || maxValue > type(uint96).max) revert InvalidFeeConfiguration();",
       "reason": "unreachable: EarnVault caps a request's EarnShare at uint88, far below uint128"
     },
     {

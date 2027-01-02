@@ -543,14 +543,15 @@ contract EarnFees is IEarnFees {
         if (pending.feeConfigId != 0) revert InvalidFeeConfiguration();
 
         uint24 configId = _currentFeeConfigId;
+        uint256 scale = _valueScale();
         (uint256 mark, uint256 base) = _baselines();
+        uint256 target;
         StoredExcessFee memory excess = _feeConfigs[configId].excess;
-        uint256 target = excess.enabled
-            ? EarnFeeMath.targetAt(base, excess.annualTargetRateBps, targetStartedAt, block.timestamp)
-            : 0;
-
+        if (excess.enabled) {
+            target = EarnFeeMath.targetAt(base, excess.annualTargetRateBps, targetStartedAt, block.timestamp);
+        }
         // Retain the request limits on both rounded asset totals.
-        uint256 maxValue = Math.mulDiv(Math.max(mark, target), burnedEarnShares, _valueScale(), Math.Rounding.Ceil);
+        uint256 maxValue = Math.mulDiv(Math.max(mark, target), burnedEarnShares, scale, Math.Rounding.Ceil);
         if (burnedEarnShares > type(uint128).max || maxValue > type(uint96).max) revert InvalidFeeConfiguration();
 
         if (mark >= WIDE_SNAPSHOT) {
@@ -577,22 +578,21 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures old(_pendingFeeSnapshots[requestId].feeConfigId) != 0 ==> _specClosed(requestId, old(_pendingFeeSnapshots[requestId].feeConfigId), old(_feeConfigs[_pendingFeeSnapshots[requestId].feeConfigId].excess.openRequests))
     /// @custom:ensures old(_pendingFeeSnapshots[requestId].feeConfigId) == 0 ==> _pendingFeeSnapshots[requestId].requestedAt == old(_pendingFeeSnapshots[requestId].requestedAt)
     function closeRedeemRequest(bytes32 requestId) external onlyEarnVault {
+        _closeRedeemRequest(requestId);
+    }
+
+    function _closeRedeemRequest(bytes32 requestId) internal {
         StoredFeeSnapshot storage pending = _pendingFeeSnapshots[requestId];
         uint64 configId = pending.feeConfigId;
         if (configId == 0) return;
-        _clearSnapshot(pending);
-        _feeConfigs[configId].excess.openRequests -= 1;
-        _waiveClosedHistoricalRemainders(configId);
-    }
-
-    /// @dev Clear only the slots this request used.
-    function _clearSnapshot(StoredFeeSnapshot storage pending) internal {
         if (pending.mark == WIDE_SNAPSHOT) delete pending.wideMark;
         if (pending.target == WIDE_SNAPSHOT) delete pending.wideTarget;
         delete pending.mark;
         delete pending.target;
         delete pending.feeConfigId;
         delete pending.requestedAt;
+        _feeConfigs[configId].excess.openRequests -= 1;
+        _waiveClosedHistoricalRemainders(configId);
     }
 
     /// @notice Charges a cancelled request's snapshot on the value it returns, crediting at most the re-entry EarnShare.
@@ -661,10 +661,7 @@ contract EarnFees is IEarnFees {
             }
         }
 
-        if (!pendingOpen) return 0;
-        _clearSnapshot(pending);
-        _feeConfigs[configId].excess.openRequests -= 1;
-        _waiveClosedHistoricalRemainders(configId);
+        _closeRedeemRequest(requestId);
     }
 
     /// @notice A recipient claims its own recorded fee EarnShare to any receiver but zero, this contract or the vault.
@@ -1070,13 +1067,15 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures (normalization != 0 && _feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetBase() >= _specSnapshotTargetNow(pending)
     function _restoreReopenedBaselines(StoredFeeSnapshot storage pending, uint256 normalization) internal {
         if (normalization == 0) return;
-        uint256 currentValue = EarnFeeMath.valuePerEarnShareUp(_activeAssets(), _valueScale(), normalization);
+        uint256 scale = _valueScale();
+        uint256 currentValue = EarnFeeMath.valuePerEarnShareUp(_activeAssets(), scale, normalization);
         uint256 pendingHighWater = _snapshotMark(pending);
         _setHighWaterMark(currentValue > pendingHighWater ? currentValue : pendingHighWater);
 
         if (_feeConfigs[_currentFeeConfigId].excess.enabled) {
+            uint256 pendingTarget = _snapshotTarget(pending);
             uint256 grownTarget = EarnFeeMath.targetAt(
-                _snapshotTarget(pending),
+                pendingTarget,
                 _feeConfigs[pending.feeConfigId].excess.annualTargetRateBps,
                 pending.requestedAt,
                 block.timestamp
