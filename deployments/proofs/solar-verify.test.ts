@@ -5,6 +5,7 @@ import {
   compare,
   compareFingerprints,
   contractBaseline,
+  functionResult,
   importClosure,
   importPaths,
   lockedCommit,
@@ -647,5 +648,29 @@ describe('verifierReport', () => {
       `JSON ${JSON.stringify([repeated, repeated])}\n${summary.replace('1', '2')}`,
     )
     expect(() => verifierReport([duplicate], [], 0, file, [row, other])).toThrow()
+  })
+})
+
+describe('functionResult', () => {
+  const row = { checks: 1, fn: 'C.f', msgs: [], status: 'verified' }
+
+  test("keeps a rejected report as that function's error", async () => {
+    const error = new Error('verifier exited 101: panicked')
+    expect(await functionResult('C.f', Promise.reject(error))).toEqual({
+      checks: 0,
+      messages: ['verifier exited 101: panicked'],
+      status: 'error',
+    })
+  })
+
+  test('never passes a report without the function', async () => {
+    const report = Promise.resolve({ rows: [row], timedOut: false })
+    expect((await functionResult('C.g', report)).status).toBe('error')
+  })
+
+  test('reads a verified row and a timeout', async () => {
+    const run = (timedOut: boolean) => Promise.resolve({ rows: timedOut ? [] : [row], timedOut })
+    expect((await functionResult('C.f', run(false))).status).toBe('verified')
+    expect((await functionResult('C.f', run(true))).status).toBe('timeout')
   })
 })

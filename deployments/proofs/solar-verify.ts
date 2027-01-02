@@ -820,6 +820,23 @@ function run(args: readonly string[], timeoutMs: number, expected?: readonly Rep
   })
 }
 
+/** The result of one function's run. A rejected report is that function's error, so the others still finish. */
+export async function functionResult(
+  fn: string,
+  report: Promise<{ rows: Row[]; timedOut: boolean }>,
+): Promise<Result> {
+  try {
+    const { rows, timedOut } = await report
+    if (timedOut) return { checks: 0, messages: [], status: 'timeout' }
+    const result = results(rows).get(fn)
+    if (!result) throw new Error('the report has no row for the function')
+    return result
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return { checks: 0, messages: [message], status: 'error' }
+  }
+}
+
 /**
  * Lists every function of a file with its obligations, without solving. A function without
  * obligations is verified, and an unsupported construct is found before solving.
@@ -876,10 +893,7 @@ async function verify(options: {
       const { contract, file, fn, expected } = tasks[next++]!
       const started = Date.now()
       const args = ['--json', '--timeout', String(solverTimeoutMs), '--only', fn, ...imports, file]
-      const { rows, timedOut } = await run(args, functionTimeoutSeconds * 1000, expected)
-      const result: Result = timedOut
-        ? { checks: 0, messages: [], status: 'timeout' }
-        : results(rows).get(fn)!
+      const result = await functionResult(fn, run(args, functionTimeoutSeconds * 1000, expected))
       found.get(contract)!.set(fn, result)
       progress?.(found, listed)
       log(`${result.status.padEnd(11)} ${fn} (${Math.round((Date.now() - started) / 1000)}s)`)
