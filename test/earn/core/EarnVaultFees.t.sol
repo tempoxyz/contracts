@@ -1838,6 +1838,24 @@ contract EarnFeesBoundaryTest is Test {
         fees.recordRedeemRequest(keccak256("over"), 1e18);
     }
 
+    function testOnlyTheGrownTargetNeedsAWideSnapshot() public {
+        _initialize(0, _excessConfig());
+        fees.initializeBaselines(1e18, 75e27 + 1);
+        vm.warp(block.timestamp + 365 days);
+
+        // At the full supply only the target exceeds the request's asset limit.
+        vm.expectRevert(EarnFees.InvalidFeeConfiguration.selector);
+        fees.recordRedeemRequest(keccak256("over"), 1e18);
+
+        // One unit fits. Its rounded totals must not replace either per-share value.
+        bytes32 requestId = keccak256("one");
+        fees.recordRedeemRequest(requestId, 1);
+        assetsNow = 1;
+        fees.settleCancelledRedeem(requestId, 1, 1, 0, 0, 1);
+        assertEq(fees.highWaterMark(), 75e27 + 1);
+        assertEq(fees.targetBase(), 82.5e27 + 1);
+    }
+
     function testCancelledRequestBelowTargetPaysNoExcessFee() public {
         _initialize(0, _excessConfig());
         fees.initializeBaselines(1e18, 100e18);
@@ -1898,15 +1916,32 @@ contract EarnFeesBoundaryTest is Test {
         uint256 burned = 1e18 + 1;
         fees.recordRedeemRequest(requestId, burned);
 
-        // It returns 10% under its snapshot a year later: no fee, and the restored baselines are the snapshot's,
-        // rebuilt rounding up, with the target grown over the year it was queued.
+        // A loss restores the request's exact per-share baselines, with a year of growth on the target.
         vm.warp(block.timestamp + 365 days);
         assetsNow = 3e18 + 3;
         uint256 feeEarnShares = fees.settleCancelledRedeem(requestId, burned, 3e18 + 3, 0, 3e18 + 3, burned);
         assertEq(feeEarnShares, 0);
-        assertEq(fees.highWaterMark(), 3_333_333_333_333_333_335);
-        assertEq(fees.targetBase(), 3_767_123_287_671_232_878);
+        assertEq(fees.highWaterMark(), 3_333_333_333_333_333_334);
+        assertEq(fees.targetBase(), 3_767_123_287_671_232_877);
         assertEq(fees.targetStartedAt(), block.timestamp);
+    }
+
+    function testCancelledLossRestoresWideBaselinesAtTheRequestRate() public {
+        _initialize(36, _excessConfig());
+        fees.initializeBaselines(10, 11);
+        bytes32 requestId = keccak256("wide");
+        fees.recordRedeemRequest(requestId, 1);
+
+        // Another pool and a new target rate must not change the queued request's terms.
+        fees.reopenBaselines(10, 30);
+        FeeConfig memory config = _excessConfig();
+        config.excess.annualTargetRateBps = 2_000;
+        fees.setFeeConfig(config);
+        vm.warp(block.timestamp + 365 days);
+        assetsNow = 1;
+        assertEq(fees.settleCancelledRedeem(requestId, 1, 1, 0, 0, 1), 0);
+        assertEq(fees.highWaterMark(), 1.1e54);
+        assertEq(fees.targetBase(), 1.21e54);
     }
 
     function testCancelledRequestWithoutSnapshotReopensAtValueRoundedUp() public {
