@@ -226,11 +226,21 @@ export function normalizeMessage(message: string): string {
 
 /** The rows of the `JSON [...]` line `solar-verify --json` prints, if it printed one. */
 export function parseRows(output: string): Row[] | undefined {
-  const line = output.split('\n').find((text) => text.startsWith('JSON '))
+  return readRows(output, false)
+}
+
+type ReportRow = Row & { decl: string; file: string; sig: string }
+
+function readRows(output: string, strict: true): ReportRow[] | undefined
+function readRows(output: string, strict: false): Row[] | undefined
+function readRows(output: string, strict: boolean): Row[] | undefined {
+  const lines = output.split('\n').filter((text) => text.startsWith('JSON '))
+  if (lines.length > 1) throw new Error('multiple verifier JSON reports')
+  const line = lines[0]
   if (line === undefined) return undefined
   return array(JSON.parse(line.slice(5)), 'rows').map((value, index) => {
     const row = object(value, `rows[${index}]`)
-    return {
+    const parsed = {
       checks: nonnegativeInteger(row.checks, `rows[${index}].checks`),
       fn: nonemptyString(row.fn, `rows[${index}].fn`),
       msgs: array(row.msgs, `rows[${index}].msgs`).map((msg) =>
@@ -238,6 +248,18 @@ export function parseRows(output: string): Row[] | undefined {
       ),
       status: nonemptyString(row.status, `rows[${index}].status`),
     }
+    if (!strict) return parsed
+    const decl = nonemptyString(row.decl, `rows[${index}].decl`)
+    const file = nonemptyString(row.file, `rows[${index}].file`)
+    const sig = nonemptyString(row.sig, `rows[${index}].sig`)
+    if (
+      !sig.startsWith(parsed.fn + '(') ||
+      !['verified', 'failed', 'unknown', 'unsupported'].includes(parsed.status) ||
+      (parsed.status === 'verified') !== (parsed.msgs.length === 0) ||
+      array(row.obligations, `rows[${index}].obligations`).length !== parsed.msgs.length
+    )
+      throw new Error(`inconsistent verifier row ${index}`)
+    return { ...parsed, decl, file, sig }
   })
 }
 
@@ -715,19 +737,63 @@ export function contractBaseline(
   return { accepted, file, obligations, specs: sortedSpecs, verified }
 }
 
+/** Never splice diagnostics into a JSON line, even when it spans several pipe reads. */
+export function verifierReport(
+  stdout: Buffer[],
+  stderr: Buffer[],
+  code: number | null,
+  file: string,
+  expected?: readonly ReportRow[],
+): ReportRow[] {
+  if (code !== 0 && code !== 1)
+    throw new Error(
+      `verifier exited ${code}: ${Buffer.concat(stderr).toString('utf8').slice(-1000)}`,
+    )
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(stdout))
+  const rows = readRows(text, true)
+  if (!rows?.length) throw new Error('missing verifier rows')
+  const declarations = new Set(rows.map((row) => row.decl))
+  if (rows.some((row) => row.file !== file) || declarations.size !== rows.length)
+    throw new Error('wrong file or duplicate verifier declaration')
+  if (expected) {
+    const byDecl = new Map(expected.map((row) => [row.decl, row]))
+    if (
+      rows.length !== expected.length ||
+      rows.some(({ decl, fn, sig }) => {
+        const want = byDecl.get(decl)
+        return !want || want.fn !== fn || want.sig !== sig
+      })
+    )
+      throw new Error('wrong verifier declarations')
+  }
+  const ok = rows.filter((row) => row.status === 'verified').length
+  const failed = rows.length - ok
+  const summary = `verification results:: ${ok} verified, ${failed} errors`
+  const lines = text.split(/\r?\n/)
+  if (
+    code !== (failed ? 1 : 0) ||
+    lines.at(-1) !== '' ||
+    lines.at(-2) !== summary ||
+    !lines.at(-3)?.startsWith('JSON ') ||
+    lines.filter((line) => line.startsWith('verification results::')).length !== 1
+  )
+    throw new Error('incomplete or inconsistent verifier report')
+  return rows
+}
+
 /** Runs the verifier, killing its process group (with its z3 children) at the deadline. */
-function run(args: readonly string[], timeoutMs: number) {
-  return new Promise<{ output: string; timedOut: boolean }>((resolve, reject) => {
+function run(args: readonly string[], timeoutMs: number, expected?: readonly ReportRow[]) {
+  return new Promise<{ rows: ReportRow[]; timedOut: boolean }>((resolve, reject) => {
     const child = spawn(process.env.SOLAR_VERIFY ?? 'solar-verify', args, {
       cwd: root,
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
-    // Decoded once at the end, so a character split across chunks stays whole.
-    const chunks: Buffer[] = []
+    const stdout: Buffer[] = []
+    const stderr: Buffer[] = []
     let timedOut = false
-    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk))
-    child.stderr.on('data', (chunk: Buffer) => chunks.push(chunk))
+    child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk))
+    child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
     const timer = setTimeout(() => {
       timedOut = true
       try {
@@ -740,21 +806,44 @@ function run(args: readonly string[], timeoutMs: number) {
       clearTimeout(timer)
       reject(error)
     })
-    child.on('close', () => {
+    child.stdout.on('error', reject)
+    child.stderr.on('error', reject)
+    child.on('close', (code) => {
       clearTimeout(timer)
-      resolve({ output: Buffer.concat(chunks).toString('utf8'), timedOut })
+      try {
+        const rows = timedOut ? [] : verifierReport(stdout, stderr, code, args.at(-1)!, expected)
+        resolve({ rows, timedOut })
+      } catch (error) {
+        reject(error)
+      }
     })
   })
+}
+
+/** The result of one function's run. A rejected report is that function's error, so the others still finish. */
+export async function functionResult(
+  fn: string,
+  report: Promise<{ rows: Row[]; timedOut: boolean }>,
+): Promise<Result> {
+  try {
+    const { rows, timedOut } = await report
+    if (timedOut) return { checks: 0, messages: [], status: 'timeout' }
+    const result = results(rows).get(fn)
+    if (!result) throw new Error('the report has no row for the function')
+    return result
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return { checks: 0, messages: [message], status: 'error' }
+  }
 }
 
 /**
  * Lists every function of a file with its obligations, without solving. A function without
  * obligations is verified, and an unsupported construct is found before solving.
  */
-async function dryRun(file: string, imports: readonly string[]): Promise<Row[]> {
-  const { output } = await run(['--dry-run', '--json', ...imports, file], 600_000)
-  const rows = parseRows(output)
-  if (!rows) throw new Error(`solar-verify listed no functions for ${file}:\n${output}`)
+async function dryRun(file: string, imports: readonly string[]): Promise<ReportRow[]> {
+  const { rows, timedOut } = await run(['--dry-run', '--json', ...imports, file], 600_000)
+  if (timedOut) throw new Error(`solar-verify timed out listing ${file}`)
   return rows
 }
 
@@ -774,7 +863,7 @@ async function verify(options: {
   const imports = remappings()
   const found: Found = new Map()
   const listed: Listed = new Map()
-  const tasks: { contract: string; file: string; fn: string }[] = []
+  const tasks: { contract: string; file: string; fn: string; expected: ReportRow[] }[] = []
   for (const [contract, file] of Object.entries(contracts)) {
     // Settled functions (no obligations, or an unsupported construct) need no solver run.
     const rows = await dryRun(file, imports)
@@ -794,24 +883,17 @@ async function verify(options: {
           (row) => row.status === 'unsupported' || (row.status === 'verified' && row.checks === 0),
         )
       if (settled) contractResults.set(fn, result)
-      else tasks.push({ contract, file, fn })
+      else tasks.push({ contract, file, fn, expected: rows.filter((row) => row.fn === fn) })
     }
   }
   progress?.(found, listed)
   let next = 0
   const worker = async () => {
     while (next < tasks.length) {
-      const { contract, file, fn } = tasks[next++]!
+      const { contract, file, fn, expected } = tasks[next++]!
       const started = Date.now()
       const args = ['--json', '--timeout', String(solverTimeoutMs), '--only', fn, ...imports, file]
-      const { output, timedOut } = await run(args, functionTimeoutSeconds * 1000)
-      const result: Result = timedOut
-        ? { checks: 0, messages: [], status: 'timeout' }
-        : (results(parseRows(output) ?? []).get(fn) ?? {
-            checks: 0,
-            messages: [output.trim().split('\n').slice(-5).join(' ') || 'no output'],
-            status: 'error',
-          })
+      const result = await functionResult(fn, run(args, functionTimeoutSeconds * 1000, expected))
       found.get(contract)!.set(fn, result)
       progress?.(found, listed)
       log(`${result.status.padEnd(11)} ${fn} (${Math.round((Date.now() - started) / 1000)}s)`)
