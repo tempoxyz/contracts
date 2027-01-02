@@ -1358,9 +1358,9 @@
         ],
         "EarnFees._restoreReopenedBaselines": [
           "postcondition not satisfied: !_feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == old(targetBase()) && targetStartedAt == old(targetStartedAt)",
-          "postcondition not satisfied: (normalization != 0 && _feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetBase() >= _specSnapshotTargetNow(pending, burnedEarnShares)",
+          "postcondition not satisfied: (normalization != 0 && _feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetBase() >= _specSnapshotTargetNow(pending)",
           "postcondition not satisfied: (normalization != 0 && _feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetStartedAt == uint40(block.timestamp)",
-          "postcondition not satisfied: normalization != 0 ==> highWaterMark() >= _specSnapshotHighWater(pending, burnedEarnShares)",
+          "postcondition not satisfied: normalization != 0 ==> highWaterMark() >= _specSnapshotHighWater(pending)",
           "postcondition not satisfied: normalization == 0 ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))"
         ],
         "EarnFees._setBaselines": [
@@ -1760,7 +1760,7 @@
           "postcondition not satisfied: !old(_specFeesActive()) ==> _pendingFeeSnapshots[requestId].feeConfigId == old(_pendingFeeSnapshots[requestId].feeConfigId)",
           "postcondition not satisfied: _currentFeeConfigId == old(_currentFeeConfigId) && totalClaimableEarnShares() == old(totalClaimableEarnShares())",
           "postcondition not satisfied: _pendingFeeSnapshots[requestId].feeConfigId != old(_pendingFeeSnapshots[requestId].feeConfigId) ==> _feeConfigs[_currentFeeConfigId].excess.openRequests == old(_feeConfigs[_currentFeeConfigId].excess.openRequests) + 1",
-          "postcondition not satisfied: _pendingFeeSnapshots[requestId].feeConfigId != old(_pendingFeeSnapshots[requestId].feeConfigId) ==> _specRecorded(requestId, burnedEarnShares)",
+          "postcondition not satisfied: _pendingFeeSnapshots[requestId].feeConfigId != old(_pendingFeeSnapshots[requestId].feeConfigId) ==> _specRecorded(requestId)",
           "postcondition not satisfied: _pendingFeeSnapshots[requestId].feeConfigId == old(_pendingFeeSnapshots[requestId].feeConfigId) ==> _feeConfigs[_currentFeeConfigId].excess.openRequests == old(_feeConfigs[_currentFeeConfigId].excess.openRequests)",
           "postcondition not satisfied: _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))",
           "postcondition not satisfied: earnVault == old(earnVault) && earnShare == old(earnShare) && _valueScale() == old(_valueScale())",
@@ -1803,7 +1803,7 @@
           "postcondition not satisfied: earnVault == old(earnVault) && earnShare == old(earnShare) && _valueScale() == old(_valueScale())",
           "postcondition not satisfied: forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a))",
           "postcondition not satisfied: forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId == old(_pendingFeeSnapshots[r].feeConfigId) && _pendingFeeSnapshots[r].requestedAt == old(_pendingFeeSnapshots[r].requestedAt)",
-          "postcondition not satisfied: forall bytes32 r :: _pendingFeeSnapshots[r].highWaterValue == old(_pendingFeeSnapshots[r].highWaterValue) && _pendingFeeSnapshots[r].targetValue == old(_pendingFeeSnapshots[r].targetValue)",
+          "postcondition not satisfied: forall bytes32 r :: _snapshotMark(_pendingFeeSnapshots[r]) == old(_snapshotMark(_pendingFeeSnapshots[r])) && _snapshotTarget(_pendingFeeSnapshots[r]) == old(_snapshotTarget(_pendingFeeSnapshots[r]))",
           "postcondition not satisfied: forall uint64 c :: c != configId ==> _feeConfigs[c].excess.annualTargetRateBps == old(_feeConfigs[c].excess.annualTargetRateBps) && _feeConfigs[c].excess.excessFeeRateBps == old(_feeConfigs[c].excess.excessFeeRateBps)",
           "postcondition not satisfied: forall uint64 c :: c != configId ==> _feeConfigs[c].excess.fixedFeeCount == old(_feeConfigs[c].excess.fixedFeeCount) && _feeConfigs[c].excess.enabled == old(_feeConfigs[c].excess.enabled) && _feeConfigs[c].excess.account == old(_feeConfigs[c].excess.account)",
           "postcondition not satisfied: forall uint64 c, uint256 k :: (c != configId && k < MAX_FIXED_FEE_RECIPIENTS) ==> _feeConfigs[c].fixedFees[k].account == old(_feeConfigs[c].fixedFees[k].account) && _feeConfigs[c].fixedFees[k].rateBps == old(_feeConfigs[c].fixedFees[k].rateBps)",
@@ -2059,9 +2059,9 @@
         ],
         "EarnFees._restoreReopenedBaselines": [
           "@custom:ensures !_feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == old(targetBase()) && targetStartedAt == old(targetStartedAt)",
-          "@custom:ensures (normalization != 0 && _feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetBase() >= _specSnapshotTargetNow(pending, burnedEarnShares)",
+          "@custom:ensures (normalization != 0 && _feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetBase() >= _specSnapshotTargetNow(pending)",
           "@custom:ensures (normalization != 0 && _feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetStartedAt == uint40(block.timestamp)",
-          "@custom:ensures normalization != 0 ==> highWaterMark() >= _specSnapshotHighWater(pending, burnedEarnShares)",
+          "@custom:ensures normalization != 0 ==> highWaterMark() >= _specSnapshotHighWater(pending)",
           "@custom:ensures normalization == 0 ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))"
         ],
         "EarnFees._setBaselines": [
@@ -2106,7 +2106,7 @@
         ],
         "EarnFees._specClosed": [
           "@custom:spec The request's snapshot is deleted and its configuration has one open request fewer; a historical configuration left without open requests has its remainders waived.",
-          "body sha256:5c2478471823ad41"
+          "body sha256:af2537eade71624e"
         ],
         "EarnFees._specCoversCharged": [
           "@custom:spec The high-water mark values `supply` plus the fee mint at no less than the old mark's value of `supply` plus the charged accrual, so no charged value is charged again.",
@@ -2220,7 +2220,7 @@
         ],
         "EarnFees._specRecorded": [
           "@custom:spec The request's snapshot was just recorded from the current fee state (fees.md, \"Queued withdrawals\").",
-          "body sha256:50f7b4afc172b303"
+          "body sha256:af3d41057f6ea2cd"
         ],
         "EarnFees._specRemainder": [
           "@custom:spec Remainder slot `k` of configuration `configId`; zero past the excess slot.",
@@ -2240,12 +2240,12 @@
           "body sha256:35f5b9cde754c246"
         ],
         "EarnFees._specSnapshotHighWater": [
-          "@custom:spec The snapshot's high-water mark per EarnShare, rounded up.",
-          "body sha256:642d25edda943943"
+          "@custom:spec The snapshot's exact high-water mark per EarnShare.",
+          "body sha256:5316520f3d94897c"
         ],
         "EarnFees._specSnapshotTargetNow": [
           "@custom:spec The snapshot's target per EarnShare, grown from the request time to now.",
-          "body sha256:561bf393cb352168"
+          "body sha256:c830b215219d979b"
         ],
         "EarnFees._specStored": [
           "@custom:spec Configuration `configId` holds exactly `config`.",
@@ -2465,7 +2465,7 @@
           "@custom:ensures !old(_specFeesActive()) ==> _pendingFeeSnapshots[requestId].feeConfigId == old(_pendingFeeSnapshots[requestId].feeConfigId)",
           "@custom:ensures _currentFeeConfigId == old(_currentFeeConfigId) && totalClaimableEarnShares() == old(totalClaimableEarnShares())",
           "@custom:ensures _pendingFeeSnapshots[requestId].feeConfigId != old(_pendingFeeSnapshots[requestId].feeConfigId) ==> _feeConfigs[_currentFeeConfigId].excess.openRequests == old(_feeConfigs[_currentFeeConfigId].excess.openRequests) + 1",
-          "@custom:ensures _pendingFeeSnapshots[requestId].feeConfigId != old(_pendingFeeSnapshots[requestId].feeConfigId) ==> _specRecorded(requestId, burnedEarnShares)",
+          "@custom:ensures _pendingFeeSnapshots[requestId].feeConfigId != old(_pendingFeeSnapshots[requestId].feeConfigId) ==> _specRecorded(requestId)",
           "@custom:ensures _pendingFeeSnapshots[requestId].feeConfigId == old(_pendingFeeSnapshots[requestId].feeConfigId) ==> _feeConfigs[_currentFeeConfigId].excess.openRequests == old(_feeConfigs[_currentFeeConfigId].excess.openRequests)",
           "@custom:ensures _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))",
           "@custom:ensures earnVault == old(earnVault) && earnShare == old(earnShare) && _valueScale() == old(_valueScale())",
@@ -2495,7 +2495,7 @@
           "@custom:ensures earnVault == old(earnVault) && earnShare == old(earnShare) && _valueScale() == old(_valueScale())",
           "@custom:ensures forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a))",
           "@custom:ensures forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId == old(_pendingFeeSnapshots[r].feeConfigId) && _pendingFeeSnapshots[r].requestedAt == old(_pendingFeeSnapshots[r].requestedAt)",
-          "@custom:ensures forall bytes32 r :: _pendingFeeSnapshots[r].highWaterValue == old(_pendingFeeSnapshots[r].highWaterValue) && _pendingFeeSnapshots[r].targetValue == old(_pendingFeeSnapshots[r].targetValue)",
+          "@custom:ensures forall bytes32 r :: _snapshotMark(_pendingFeeSnapshots[r]) == old(_snapshotMark(_pendingFeeSnapshots[r])) && _snapshotTarget(_pendingFeeSnapshots[r]) == old(_snapshotTarget(_pendingFeeSnapshots[r]))",
           "@custom:ensures forall uint64 c :: c != configId ==> _feeConfigs[c].excess.annualTargetRateBps == old(_feeConfigs[c].excess.annualTargetRateBps) && _feeConfigs[c].excess.excessFeeRateBps == old(_feeConfigs[c].excess.excessFeeRateBps)",
           "@custom:ensures forall uint64 c :: c != configId ==> _feeConfigs[c].excess.fixedFeeCount == old(_feeConfigs[c].excess.fixedFeeCount) && _feeConfigs[c].excess.enabled == old(_feeConfigs[c].excess.enabled) && _feeConfigs[c].excess.account == old(_feeConfigs[c].excess.account)",
           "@custom:ensures forall uint64 c, uint256 k :: (c != configId && k < MAX_FIXED_FEE_RECIPIENTS) ==> _feeConfigs[c].fixedFees[k].account == old(_feeConfigs[c].fixedFees[k].account) && _feeConfigs[c].fixedFees[k].rateBps == old(_feeConfigs[c].fixedFees[k].rateBps)",

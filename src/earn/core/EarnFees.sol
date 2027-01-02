@@ -111,14 +111,16 @@ contract EarnFees is IEarnFees {
     ///      while the configuration can still accrue; waiving clears it, since a waived configuration never accrues.
     mapping(uint64 configId => uint256 packed) private _feeRemainders;
 
-    /// @dev Stored form of {PendingFeeSnapshot} in one slot. A nonzero `feeConfigId` marks it open (installed
-    ///      configuration ids start at 1). The burned EarnShare stays in the EarnVault's request record, which
-    ///      passes it back on cancellation.
+    /// @dev Keep the exact per-share baselines. Rounding up to asset units protects a queued request, but
+    ///      dividing those units back by a small burn can raise the mark for the entire reopened pool.
+    ///      Both baselines normally fit alongside the configuration and timestamp in one slot.
     struct StoredFeeSnapshot {
-        uint96 highWaterValue;
-        uint96 targetValue;
+        uint96 mark;
+        uint96 target;
         uint24 feeConfigId;
         uint40 requestedAt;
+        uint256 wideMark;
+        uint256 wideTarget;
     }
 
     mapping(bytes32 requestId => StoredFeeSnapshot snapshot) private _pendingFeeSnapshots;
@@ -132,6 +134,8 @@ contract EarnFees is IEarnFees {
 
     /// @dev Marks a baseline half that holds no value of its own: the value is in its wide slot.
     uint256 private constant WIDE_BASELINE = type(uint128).max;
+    /// @dev The corresponding per-share baseline is in the snapshot's wide slot.
+    uint96 private constant WIDE_SNAPSHOT = type(uint96).max;
     uint256 private constant REMAINDER_BITS = 48;
     uint256 private constant REMAINDER_MASK = (1 << REMAINDER_BITS) - 1;
     uint256 private constant REMAINDERS_MARKER = 1 << 255;
@@ -270,14 +274,24 @@ contract EarnFees is IEarnFees {
     function pendingFeeSnapshot(bytes32 requestId) external view returns (PendingFeeSnapshot memory) {
         StoredFeeSnapshot storage pending = _pendingFeeSnapshots[requestId];
         bool open = pending.feeConfigId != 0;
+        uint256 burned = open ? _vaultBurnedEarnShares(requestId) : 0;
+        uint256 scale = _valueScale();
         return PendingFeeSnapshot({
-            burnedEarnShares: open ? _vaultBurnedEarnShares(requestId) : 0,
-            highWaterValue: pending.highWaterValue,
-            targetValue: pending.targetValue,
+            burnedEarnShares: burned,
+            highWaterValue: Math.mulDiv(_snapshotMark(pending), burned, scale, Math.Rounding.Ceil),
+            targetValue: Math.mulDiv(_snapshotTarget(pending), burned, scale, Math.Rounding.Ceil),
             feeConfigId: pending.feeConfigId,
             requestedAt: pending.requestedAt,
             open: open
         });
+    }
+
+    function _snapshotMark(StoredFeeSnapshot storage pending) internal view returns (uint256) {
+        return pending.mark == WIDE_SNAPSHOT ? pending.wideMark : pending.mark;
+    }
+
+    function _snapshotTarget(StoredFeeSnapshot storage pending) internal view returns (uint256) {
+        return pending.target == WIDE_SNAPSHOT ? pending.wideTarget : pending.target;
     }
 
     function _vaultBurnedEarnShares(bytes32 requestId) internal view returns (uint256 burnedEarnShares) {
@@ -380,7 +394,7 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures forall address a :: claimableEarnShares(a) == old(claimableEarnShares(a))
     /// @custom:ensures _lastDisabledAt == old(_lastDisabledAt)
     /// @custom:ensures forall bytes32 r :: _pendingFeeSnapshots[r].feeConfigId == old(_pendingFeeSnapshots[r].feeConfigId) && _pendingFeeSnapshots[r].requestedAt == old(_pendingFeeSnapshots[r].requestedAt)
-    /// @custom:ensures forall bytes32 r :: _pendingFeeSnapshots[r].highWaterValue == old(_pendingFeeSnapshots[r].highWaterValue) && _pendingFeeSnapshots[r].targetValue == old(_pendingFeeSnapshots[r].targetValue)
+    /// @custom:ensures forall bytes32 r :: _snapshotMark(_pendingFeeSnapshots[r]) == old(_snapshotMark(_pendingFeeSnapshots[r])) && _snapshotTarget(_pendingFeeSnapshots[r]) == old(_snapshotTarget(_pendingFeeSnapshots[r]))
     /// @custom:ensures forall uint64 c :: c != configId ==> _feeConfigs[c].excess.fixedFeeCount == old(_feeConfigs[c].excess.fixedFeeCount) && _feeConfigs[c].excess.enabled == old(_feeConfigs[c].excess.enabled) && _feeConfigs[c].excess.account == old(_feeConfigs[c].excess.account)
     /// @custom:ensures forall uint64 c :: c != configId ==> _feeConfigs[c].excess.annualTargetRateBps == old(_feeConfigs[c].excess.annualTargetRateBps) && _feeConfigs[c].excess.excessFeeRateBps == old(_feeConfigs[c].excess.excessFeeRateBps)
     /// @custom:ensures forall uint64 c, uint256 k :: (c != configId && k < MAX_FIXED_FEE_RECIPIENTS) ==> _feeConfigs[c].fixedFees[k].account == old(_feeConfigs[c].fixedFees[k].account) && _feeConfigs[c].fixedFees[k].rateBps == old(_feeConfigs[c].fixedFees[k].rateBps)
@@ -520,7 +534,7 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures !old(_specFeesActive()) ==> _pendingFeeSnapshots[requestId].feeConfigId == old(_pendingFeeSnapshots[requestId].feeConfigId)
     /// @custom:ensures old(_pendingFeeSnapshots[requestId].feeConfigId) != 0 ==> _pendingFeeSnapshots[requestId].feeConfigId != 0
     /// @custom:ensures _pendingFeeSnapshots[requestId].feeConfigId == old(_pendingFeeSnapshots[requestId].feeConfigId) ==> _feeConfigs[_currentFeeConfigId].excess.openRequests == old(_feeConfigs[_currentFeeConfigId].excess.openRequests)
-    /// @custom:ensures _pendingFeeSnapshots[requestId].feeConfigId != old(_pendingFeeSnapshots[requestId].feeConfigId) ==> _specRecorded(requestId, burnedEarnShares)
+    /// @custom:ensures _pendingFeeSnapshots[requestId].feeConfigId != old(_pendingFeeSnapshots[requestId].feeConfigId) ==> _specRecorded(requestId)
     /// @custom:ensures _pendingFeeSnapshots[requestId].feeConfigId != old(_pendingFeeSnapshots[requestId].feeConfigId) ==> _feeConfigs[_currentFeeConfigId].excess.openRequests == old(_feeConfigs[_currentFeeConfigId].excess.openRequests) + 1
     function recordRedeemRequest(bytes32 requestId, uint256 burnedEarnShares) external onlyEarnVault {
         // Pending baselines are no measure of this request's value: they belong to an earlier pool.
@@ -531,24 +545,27 @@ contract EarnFees is IEarnFees {
         uint24 configId = _currentFeeConfigId;
         uint256 scale = _valueScale();
         (uint256 mark, uint256 base) = _baselines();
-        uint256 highWaterValue = Math.mulDiv(mark, burnedEarnShares, scale, Math.Rounding.Ceil);
-        uint256 targetValue;
+        uint256 target;
         StoredExcessFee memory excess = _feeConfigs[configId].excess;
         if (excess.enabled) {
-            uint256 currentTarget =
-                EarnFeeMath.targetAt(base, excess.annualTargetRateBps, targetStartedAt, block.timestamp);
-            targetValue = Math.mulDiv(currentTarget, burnedEarnShares, scale, Math.Rounding.Ceil);
+            target = EarnFeeMath.targetAt(base, excess.annualTargetRateBps, targetStartedAt, block.timestamp);
         }
-        // A snapshot too large for the packed record reverts rather than truncating.
-        if (burnedEarnShares > type(uint128).max || highWaterValue > type(uint96).max || targetValue > type(uint96).max)
-        {
-            revert InvalidFeeConfiguration();
+        // Retain the request limits on both rounded asset totals.
+        uint256 maxValue = Math.mulDiv(Math.max(mark, target), burnedEarnShares, scale, Math.Rounding.Ceil);
+        if (burnedEarnShares > type(uint128).max || maxValue > type(uint96).max) revert InvalidFeeConfiguration();
+
+        if (mark >= WIDE_SNAPSHOT) {
+            pending.wideMark = mark;
+            mark = WIDE_SNAPSHOT;
         }
-        // Bounded above, so the narrowing conversions cannot truncate; a uint40 timestamp never truncates.
+        if (target >= WIDE_SNAPSHOT) {
+            pending.wideTarget = target;
+            target = WIDE_SNAPSHOT;
+        }
         // forge-lint: disable-next-line(unsafe-typecast)
-        pending.highWaterValue = uint96(highWaterValue);
+        pending.mark = uint96(mark);
         // forge-lint: disable-next-line(unsafe-typecast)
-        pending.targetValue = uint96(targetValue);
+        pending.target = uint96(target);
         pending.feeConfigId = configId;
         pending.requestedAt = uint40(block.timestamp);
         _feeConfigs[configId].excess.openRequests += 1;
@@ -561,10 +578,19 @@ contract EarnFees is IEarnFees {
     /// @custom:ensures old(_pendingFeeSnapshots[requestId].feeConfigId) != 0 ==> _specClosed(requestId, old(_pendingFeeSnapshots[requestId].feeConfigId), old(_feeConfigs[_pendingFeeSnapshots[requestId].feeConfigId].excess.openRequests))
     /// @custom:ensures old(_pendingFeeSnapshots[requestId].feeConfigId) == 0 ==> _pendingFeeSnapshots[requestId].requestedAt == old(_pendingFeeSnapshots[requestId].requestedAt)
     function closeRedeemRequest(bytes32 requestId) external onlyEarnVault {
+        _closeRedeemRequest(requestId);
+    }
+
+    function _closeRedeemRequest(bytes32 requestId) internal {
         StoredFeeSnapshot storage pending = _pendingFeeSnapshots[requestId];
         uint64 configId = pending.feeConfigId;
         if (configId == 0) return;
-        delete _pendingFeeSnapshots[requestId];
+        if (pending.mark == WIDE_SNAPSHOT) delete pending.wideMark;
+        if (pending.target == WIDE_SNAPSHOT) delete pending.wideTarget;
+        delete pending.mark;
+        delete pending.target;
+        delete pending.feeConfigId;
+        delete pending.requestedAt;
         _feeConfigs[configId].excess.openRequests -= 1;
         _waiveClosedHistoricalRemainders(configId);
     }
@@ -626,7 +652,7 @@ contract EarnFees is IEarnFees {
             // fresh value to start from defers them to the next checkpoint that finds value.
             if (chargePending) {
                 feeBaselinesPending = false;
-                _restoreReopenedBaselines(pending, burnedEarnShares, totalReentryEarnShares);
+                _restoreReopenedBaselines(pending, totalReentryEarnShares);
             } else if (!valuationFresh || _activeAssets() == 0) {
                 feeBaselinesPending = true;
             } else {
@@ -635,10 +661,7 @@ contract EarnFees is IEarnFees {
             }
         }
 
-        if (!pendingOpen) return 0;
-        delete _pendingFeeSnapshots[requestId];
-        _feeConfigs[configId].excess.openRequests -= 1;
-        _waiveClosedHistoricalRemainders(configId);
+        _closeRedeemRequest(requestId);
     }
 
     /// @notice A recipient claims its own recorded fee EarnShare to any receiver but zero, this contract or the vault.
@@ -902,6 +925,13 @@ contract EarnFees is IEarnFees {
         return mark > type(uint256).max - (VALUE_PRECISION - 1) ? type(uint256).max : mark + (VALUE_PRECISION - 1);
     }
 
+    /// @dev Only the queued fee uses the request's rounded-up asset totals, as reported by pendingFeeSnapshot.
+    function _queuedBaseline(uint256 valuePerShare, uint256 burned, uint256 scale) internal pure returns (uint256) {
+        if (burned == 0) return 0;
+        uint256 assets = Math.mulDiv(valuePerShare, burned, scale, Math.Rounding.Ceil);
+        return EarnFeeMath.valuePerEarnShareUp(assets, scale, burned);
+    }
+
     /// @custom:ensures result.allocationCount <= MAX_FIXED_FEE_RECIPIENTS + 1
     /// @custom:ensures result.totalFeeAssets <= EarnFeeMath.allocatedFeeAssets(result)
     /// @custom:ensures result.totalFeeAssets <= result.positiveAccrualAssets && result.activeAssets == returnedValue
@@ -915,11 +945,8 @@ contract EarnFees is IEarnFees {
         uint64 configId = pending.feeConfigId;
         StoredFeeConfig storage storedConfig = _feeConfigs[configId];
         uint256 scale = _valueScale();
-        uint256 pendingHighWater = burnedEarnShares == 0
-            ? 0
-            : Math.mulDiv(pending.highWaterValue, scale, burnedEarnShares, Math.Rounding.Ceil);
-        uint256 pendingTarget =
-            burnedEarnShares == 0 ? 0 : Math.mulDiv(pending.targetValue, scale, burnedEarnShares, Math.Rounding.Ceil);
+        uint256 pendingHighWater = _queuedBaseline(_snapshotMark(pending), burnedEarnShares, scale);
+        uint256 pendingTarget = _queuedBaseline(_snapshotTarget(pending), burnedEarnShares, scale);
         /// @custom:use _specLemmaAccrualWithinGrowth(returnedValue, burnedEarnShares, _valueScale(), pendingHighWater)
         return EarnFeeMath.preview(
             EarnFeeMath.Input({
@@ -1034,23 +1061,19 @@ contract EarnFees is IEarnFees {
 
     /// @notice A charged reopening restores the snapshot's high-water mark and grown target when they are higher.
     /// @custom:ensures normalization == 0 ==> _specBaselines(old(highWaterMark()), old(targetBase()), old(targetStartedAt))
-    /// @custom:ensures normalization != 0 ==> highWaterMark() >= _specSnapshotHighWater(pending, burnedEarnShares)
+    /// @custom:ensures normalization != 0 ==> highWaterMark() >= _specSnapshotHighWater(pending)
     /// @custom:ensures !_feeConfigs[_currentFeeConfigId].excess.enabled ==> targetBase() == old(targetBase()) && targetStartedAt == old(targetStartedAt)
     /// @custom:ensures (normalization != 0 && _feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetStartedAt == uint40(block.timestamp)
-    /// @custom:ensures (normalization != 0 && _feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetBase() >= _specSnapshotTargetNow(pending, burnedEarnShares)
-    function _restoreReopenedBaselines(
-        StoredFeeSnapshot storage pending,
-        uint256 burnedEarnShares,
-        uint256 normalization
-    ) internal {
+    /// @custom:ensures (normalization != 0 && _feeConfigs[_currentFeeConfigId].excess.enabled) ==> targetBase() >= _specSnapshotTargetNow(pending)
+    function _restoreReopenedBaselines(StoredFeeSnapshot storage pending, uint256 normalization) internal {
         if (normalization == 0) return;
         uint256 scale = _valueScale();
         uint256 currentValue = EarnFeeMath.valuePerEarnShareUp(_activeAssets(), scale, normalization);
-        uint256 pendingHighWater = Math.mulDiv(pending.highWaterValue, scale, burnedEarnShares, Math.Rounding.Ceil);
+        uint256 pendingHighWater = _snapshotMark(pending);
         _setHighWaterMark(currentValue > pendingHighWater ? currentValue : pendingHighWater);
 
         if (_feeConfigs[_currentFeeConfigId].excess.enabled) {
-            uint256 pendingTarget = Math.mulDiv(pending.targetValue, scale, burnedEarnShares, Math.Rounding.Ceil);
+            uint256 pendingTarget = _snapshotTarget(pending);
             uint256 grownTarget = EarnFeeMath.targetAt(
                 pendingTarget,
                 _feeConfigs[pending.feeConfigId].excess.annualTargetRateBps,
@@ -1602,21 +1625,20 @@ contract EarnFees is IEarnFees {
     }
 
     /// @custom:spec The request's snapshot was just recorded from the current fee state (fees.md, "Queued withdrawals").
-    function _specRecorded(bytes32 requestId, uint256 burnedEarnShares) internal view returns (bool) {
+    function _specRecorded(bytes32 requestId) internal view returns (bool) {
         return _pendingFeeSnapshots[requestId].feeConfigId == _currentFeeConfigId
             && _pendingFeeSnapshots[requestId].requestedAt == uint40(block.timestamp)
-            && _pendingFeeSnapshots[requestId].highWaterValue
-                == EarnFeeMath.ceilDiv(highWaterMark() * burnedEarnShares, _valueScale())
-            && (!_feeConfigs[_currentFeeConfigId].excess.enabled
-                || _pendingFeeSnapshots[requestId].targetValue
-                    == EarnFeeMath.ceilDiv(_specTargetNow() * burnedEarnShares, _valueScale()));
+            && _snapshotMark(_pendingFeeSnapshots[requestId]) == highWaterMark()
+            && _snapshotTarget(_pendingFeeSnapshots[requestId])
+                == (_feeConfigs[_currentFeeConfigId].excess.enabled ? _specTargetNow() : 0);
     }
 
     /// @custom:spec The request's snapshot is deleted and its configuration has one open request fewer; a
     ///     historical configuration left without open requests has its remainders waived.
     function _specClosed(bytes32 requestId, uint64 configId, uint256 openBefore) internal view returns (bool) {
         return _pendingFeeSnapshots[requestId].feeConfigId == 0 && _pendingFeeSnapshots[requestId].requestedAt == 0
-            && _pendingFeeSnapshots[requestId].highWaterValue == 0 && _pendingFeeSnapshots[requestId].targetValue == 0
+            && _snapshotMark(_pendingFeeSnapshots[requestId]) == 0
+            && _snapshotTarget(_pendingFeeSnapshots[requestId]) == 0
             && _feeConfigs[configId].excess.openRequests == openBefore - 1
             && (!_specHistoricalAndClosed(configId) || _specRemaindersWaived(configId));
     }
@@ -1626,23 +1648,15 @@ contract EarnFees is IEarnFees {
         return configId != 0 && configId != _currentFeeConfigId && _feeConfigs[configId].excess.openRequests == 0;
     }
 
-    /// @custom:spec The snapshot's high-water mark per EarnShare, rounded up.
-    function _specSnapshotHighWater(StoredFeeSnapshot memory pending, uint256 burnedEarnShares)
-        internal
-        view
-        returns (uint256)
-    {
-        return EarnFeeMath.ceilDiv(pending.highWaterValue * _valueScale(), burnedEarnShares);
+    /// @custom:spec The snapshot's exact high-water mark per EarnShare.
+    function _specSnapshotHighWater(StoredFeeSnapshot memory pending) internal pure returns (uint256) {
+        return pending.mark == WIDE_SNAPSHOT ? pending.wideMark : pending.mark;
     }
 
     /// @custom:spec The snapshot's target per EarnShare, grown from the request time to now.
-    function _specSnapshotTargetNow(StoredFeeSnapshot memory pending, uint256 burnedEarnShares)
-        internal
-        view
-        returns (uint256)
-    {
+    function _specSnapshotTargetNow(StoredFeeSnapshot memory pending) internal view returns (uint256) {
         return EarnFeeMath.targetFrom(
-            EarnFeeMath.ceilDiv(pending.targetValue * _valueScale(), burnedEarnShares),
+            pending.target == WIDE_SNAPSHOT ? pending.wideTarget : pending.target,
             _feeConfigs[pending.feeConfigId].excess.annualTargetRateBps,
             pending.requestedAt,
             block.timestamp

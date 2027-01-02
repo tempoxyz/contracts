@@ -1108,6 +1108,30 @@ contract EarnVaultAsyncTest is Test {
         assertTrue(feeCore.isAccountingAligned());
     }
 
+    function testTinyCancellationDoesNotRaiseTheMarkForLaterDeposits() public {
+        (,, CoreMockAsyncEngine feeEngine, EarnVault feeCore) = _newFeeAsyncWithDecimals(address(0xFEE), 6);
+        IEarnFees feeModule = IEarnFees(feeCore.earnFees());
+        feeEngine.setRate(1.1 ether);
+        _depositInto(feeCore, 11e6);
+
+        // One unit rounds up to two asset units for the request, but the pool's mark is still 1.1.
+        vm.startPrank(user);
+        bytes32 requestId = feeCore.requestRedeem(1, "", user);
+        assertEq(feeModule.pendingFeeSnapshot(requestId).highWaterValue, 2);
+        feeCore.requestRedeem(10e6 - 1, "", user);
+        assertEq(feeCore.totalEarnShares(), 0);
+        feeCore.cancelRedeem(requestId, 1);
+        vm.stopPrank();
+        assertEq(feeModule.highWaterMark(), 1.1e24);
+
+        // The fixed fee is 10% of the next 110,000 in growth.
+        _depositInto(feeCore, 1_100_000e6 - 1);
+        assertEq(feeCore.totalAssets(), 1_100_000e6);
+        feeEngine.setRate(1.21 ether);
+        (uint256 feeAssets,) = feeCore.accrueFees();
+        assertEq(feeAssets, 11_000e6);
+    }
+
     function testRequestThenCancelDoesNotEscapeWaitingFees() public {
         address feeRecipient = address(0xFEE);
         uint256 principal = 2_000_000e6;
